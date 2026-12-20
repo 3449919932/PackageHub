@@ -1,0 +1,221 @@
+import Foundation
+import SwiftUI
+
+@MainActor
+final class AuthManager: ObservableObject {
+    @Published private(set) var token: String?
+    @Published var user: GitHubUser?
+    @Published var isRestoring = true
+    @Published var isLoggingIn = false
+    @Published var deviceInfo: DeviceCodeInfo?
+    @Published var loginError: String?
+
+    private var pollTask: Task<Void, Never>?
+    private var didRestore = false
+
+    private enum PollResult {
+        case success
+        case pending
+        case slowDown
+        case failure(String)
+    }
+
+    init() {
+        token = KeychainStore.readToken()
+        if let data = UserDefaults.standard.data(forKey: "cached_user"),
+           let u = try? JSONDecoder().decode(GitHubUser.self, from: data) {
+            user = u
+        }
+    }
+
+    var isLoggedIn: Bool { token != nil }
+
+    // MARK: - Session
+
+    func restoreSession() async {
+        guard !didRestore else { return }
+        didRestore = true
+        defer { isRestoring = false }
+        guard let t = token else { return }
+        do {
+            let u = try await GitHubAPI(token: t).currentUser()
+            updateUser(u)
+            LogStore.shared.info("令牌校验通过：\(u.login)")
+        } catch APIError.unauthorized {
+            LogStore.shared.error("本地令牌已失效，清除登录状态")
+            clearSession(clearCache: false)
+        } catch {
+            LogStore.shared.error("恢复会话失败（保留离线登录状态）: \(error.localizedDescription)")
+        }
+    }
+
+    private func updateUser(_ u: GitHubUser) {
+        user = u
+        if let data = try? JSONEncoder().encode(u) {
+            UserDefaults.standard.set(data, forKey: "cached_user")
+        }
+    }
+
+    // MARK: - Device Flow
+
+    func startDeviceFlow() async {
+        loginError = nil
+        guard AppConfig.isClientIDConfigured else {
+            loginError = "还没有配置 GitHub OAuth Client ID（OAuth App 里要勾选 Enable Device Flow）"
+            return
+        }
+        pollTask?.cancel()
+        pollTask = nil
+        isLoggingIn = true
+        deviceInfo = nil
+
+        guard let url = URL(string: "https://github.com/login/device/code") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: String] = ["client_id": AppConfig.gitHubClientID, "scope": "repo"]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200...299).contains(status) else {
+                throw APIError.http(status: status, message: "申请设备码失败（检查 Client ID 以及 Enable Device Flow 是否已开启）")
+            }
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let info = try decoder.decode(DeviceCodeInfo.self, from: data)
+            deviceInfo = info
+            LogStore.shared.info("Device Flow 已启动，等待浏览器授权")
+            startPolling(deviceCode: info.deviceCode, interval: max(5, info.interval))
+        } catch {
+            isLoggingIn = false
+            loginError = "登录启动失败：\(error.localizedDescription)"
+            LogStore.shared.error("Device Flow 启动失败: \(error.localizedDescription)")
+        }
+    }
+
+    private func startPolling(deviceCode: String, interval: Int) {
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            var waitSeconds = max(5, interval)
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(waitSeconds) * 1_000_000_000)
+                if Task.isCancelled { return }
+                guard let self = self else { return }
+                let result = await self.pollOnce(deviceCode: deviceCode)
+                if Task.isCancelled { return }
+                switch result {
+                case .success:
+                    await self.finishLogin()
+                    return
+                case .pending:
+                    continue
+                case .slowDown:
+                    waitSeconds += 5
+                case .failure(let message):
+                    self.isLoggingIn = false
+                    self.deviceInfo = nil
+                    self.loginError = message
+                    return
+                }
+            }
+        }
+    }
+
+    private func pollOnce(deviceCode: String) async -> PollResult {
+        guard let url = URL(string: "https://github.com/login/oauth/access_token") else {
+            return .failure("无效的 URL")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: String] = [
+            "client_id": AppConfig.gitHubClientID,
+            "device_code": deviceCode,
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code"
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200...299).contains(status) else {
+                return .failure("轮询失败（HTTP \(status)）")
+            }
+            guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return .failure("轮询响应解析失败")
+            }
+            if let accessToken = obj["access_token"] as? String, !accessToken.isEmpty {
+                KeychainStore.saveToken(accessToken)
+                token = accessToken
+                LogStore.shared.info("Device Flow 授权成功，令牌已写入 Keychain")
+                return .success
+            }
+            let err = (obj["error"] as? String) ?? "unknown"
+            switch err {
+            case "authorization_pending":
+                return .pending
+            case "slow_down":
+                return .slowDown
+            case "expired_token":
+                return .failure("验证码已过期（约 15 分钟），请重新发起登录")
+            case "access_denied":
+                return .failure("你已取消授权")
+            default:
+                let desc = (obj["error_description"] as? String) ?? err
+                return .failure("授权失败：\(desc)")
+            }
+        } catch {
+            return .failure("网络错误：\(error.localizedDescription)")
+        }
+    }
+
+    private func finishLogin() async {
+        pollTask = nil
+        isLoggingIn = false
+        deviceInfo = nil
+        loginError = nil
+        guard let t = token else { return }
+        do {
+            let u = try await GitHubAPI(token: t).currentUser()
+            updateUser(u)
+        } catch {
+            LogStore.shared.error("获取用户信息失败: \(error.localizedDescription)")
+        }
+    }
+
+    func cancelLogin() {
+        pollTask?.cancel()
+        pollTask = nil
+        isLoggingIn = false
+        deviceInfo = nil
+    }
+
+    // MARK: - Logout
+
+    func logout() {
+        cancelLogin()
+        clearSession(clearCache: true)
+    }
+
+    func handleUnauthorized() {
+        LogStore.shared.error("API 返回 401，已退出登录")
+        clearSession(clearCache: true)
+    }
+
+    private func clearSession(clearCache: Bool) {
+        KeychainStore.deleteToken()
+        token = nil
+        user = nil
+        UserDefaults.standard.removeObject(forKey: "cached_user")
+        if clearCache {
+            CacheStore.shared.clearMetadataCache()
+            LogStore.shared.info("已退出登录并清空元数据缓存")
+        }
+    }
+}
