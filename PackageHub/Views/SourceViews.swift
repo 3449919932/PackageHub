@@ -38,6 +38,39 @@ final class SourcesStore: ObservableObject {
     }
 }
 
+/// 包显示名称（别名）本地存储：key = sourceID|真实包名，只存本机，不改源仓库。
+final class PackageAliasStore: ObservableObject {
+    static let shared = PackageAliasStore()
+
+    @Published private(set) var aliases: [String: String] = [:]
+    private let fileName = "package_aliases.json"
+
+    private init() {
+        if let dict = CacheStore.shared.load([String: String].self, from: fileName) {
+            aliases = dict
+        }
+    }
+
+    private func key(_ source: RepoSource, _ packageName: String) -> String {
+        "\(source.id.uuidString)|\(packageName)"
+    }
+
+    func alias(for source: RepoSource, packageName: String) -> String? {
+        aliases[key(source, packageName)]
+    }
+
+    func setAlias(_ alias: String?, for source: RepoSource, packageName: String) {
+        let k = key(source, packageName)
+        let clean = (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty {
+            aliases[k] = nil
+        } else {
+            aliases[k] = clean
+        }
+        CacheStore.shared.save(aliases, to: fileName)
+    }
+}
+
 struct SourceListView: View {
     @ObservedObject var store = SourcesStore.shared
     @State private var showAdd = false
@@ -188,6 +221,7 @@ struct SourceDetailView: View {
     let source: RepoSource
     @EnvironmentObject var auth: AuthManager
     @ObservedObject var dm = DownloadManager.shared
+    @ObservedObject var aliasStore = PackageAliasStore.shared
 
     @State private var packages: [SourcePackage] = []
     @State private var fetchedAt: Date?
@@ -219,6 +253,7 @@ struct SourceDetailView: View {
         guard !q.isEmpty else { return packages }
         return packages.filter {
             $0.name.lowercased().contains(q)
+                || (aliasStore.alias(for: source, packageName: $0.name) ?? "").lowercased().contains(q)
                 || $0.version.lowercased().contains(q)
                 || ($0.description ?? "").lowercased().contains(q)
                 || $0.filename.lowercased().contains(q)
@@ -349,49 +384,20 @@ struct SourceDetailView: View {
                     .padding(.vertical, 4)
                 }
             } else {
-                ForEach(groupedPackages, id: \.name) { group in
-                    Section(header:
-                        HStack(spacing: 6) {
-                            Image(systemName: "shippingbox.fill")
-                                .font(.system(size: 11))
-                                .foregroundColor(.accentColor)
-                            Text(group.name)
-                                .font(.subheadline.bold())
-                                .foregroundColor(.primary)
-                            Spacer()
-                            Text("\(group.items.count) 个")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                        }
-                        .textCase(nil)
-                    ) {
-                        ForEach(group.items) { pkg in
-                            SourcePackageRow(pkg: pkg, source: source, onShare: { url in
-                                shareItem = ShareSheetItem(url: url)
-                            })
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                if canManage && !deleting {
-                                    Button(role: .destructive) {
-                                        deleteTarget = pkg
-                                    } label: {
-                                        Label("删除", systemImage: "trash")
-                                    }
-                                }
-                            }
-                            .contextMenu {
-                                if canManage && !deleting {
-                                    Button(role: .destructive) {
-                                        deleteTarget = pkg
-                                    } label: {
-                                        Label("从源中删除", systemImage: "trash")
-                                    }
-                                }
-                                Button {
-                                    UIPasteboard.general.string = pkg.name
-                                } label: {
-                                    Label("复制包名", systemImage: "doc.on.doc")
-                                }
-                            }
+                Section(header: Text("包列表（\(groupedPackages.count) 个包名 · \(filteredPackages.count) 个文件）")) {
+                    ForEach(groupedPackages, id: \.name) { group in
+                        NavigationLink(destination: PackageGroupDetailView(
+                            source: source,
+                            packageName: group.name,
+                            packages: $packages,
+                            canManage: canManage,
+                            deleting: deleting,
+                            manageMessage: manageMessage ?? uploadStatus,
+                            manageError: manageError ?? uploadError,
+                            onDelete: { pkg in deletePackage(pkg) },
+                            onShare: { url in shareItem = ShareSheetItem(url: url) }
+                        )) {
+                            PackageGroupRow(source: source, name: group.name, items: group.items)
                         }
                     }
                 }
@@ -408,7 +414,7 @@ struct SourceDetailView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(source.label)
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索包名 / 版本 / 描述")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索包名 / 别名 / 版本 / 描述")
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
@@ -424,8 +430,11 @@ struct SourceDetailView: View {
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
         }
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
-            handlePicked(result)
+        .sheet(isPresented: $showImporter) {
+            AnyFilePicker(allowedTypes: [.data]) { urls in
+                showImporter = false
+                handlePicked(urls)
+            }
         }
         .confirmationDialog("同名文件已存在", isPresented: $showOverwriteConfirm, titleVisibility: .visible) {
             Button("覆盖上传", role: .destructive) {
@@ -488,53 +497,48 @@ struct SourceDetailView: View {
 
     // MARK: - Upload
 
-    private func handlePicked(_ result: Result<[URL], Error>) {
+    private func handlePicked(_ urls: [URL]) {
         uploadError = nil
         uploadStatus = nil
         manageMessage = nil
         manageError = nil
 
-        switch result {
-        case .failure(let err):
-            uploadError = err.localizedDescription
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            let name = url.lastPathComponent
-            guard name.lowercased().hasSuffix(".deb") else {
-                uploadError = "只能上传 .deb 文件（选中的是 \(name)）"
+        guard let url = urls.first else { return }
+        let name = url.lastPathComponent
+        guard name.lowercased().hasSuffix(".deb") else {
+            uploadError = "只能上传 .deb 文件（选中的是 \(name)）"
+            return
+        }
+        guard let ref = repoRef, let token = auth.token else {
+            uploadError = "请先用仓库 owner 账号登录"
+            return
+        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            guard data.count <= 50 * 1024 * 1024 else {
+                uploadError = "文件有 \(Fmt.bytes(Int64(data.count)))，超过 50 MB 不支持在 App 内上传"
                 return
             }
-            guard let ref = repoRef, let token = auth.token else {
-                uploadError = "请先用仓库 owner 账号登录"
-                return
-            }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let data = try Data(contentsOf: url)
-                guard data.count <= 50 * 1024 * 1024 else {
-                    uploadError = "文件有 \(Fmt.bytes(Int64(data.count)))，超过 50 MB 不支持在 App 内上传"
-                    return
-                }
-                Task {
-                    do {
-                        let info = try await GitHubAPI(token: token).fileInfo(owner: ref.owner, repo: ref.repo, path: "debs/\(name)")
-                        await MainActor.run {
-                            let item = PendingSourceUpload(name: name, data: data, existingSHA: info?.sha)
-                            pendingUpload = item
-                            if info != nil {
-                                showOverwriteConfirm = true
-                            } else {
-                                performUpload(item)
-                            }
+            Task {
+                do {
+                    let info = try await GitHubAPI(token: token).fileInfo(owner: ref.owner, repo: ref.repo, path: "debs/\(name)")
+                    await MainActor.run {
+                        let item = PendingSourceUpload(name: name, data: data, existingSHA: info?.sha)
+                        pendingUpload = item
+                        if info != nil {
+                            showOverwriteConfirm = true
+                        } else {
+                            performUpload(item)
                         }
-                    } catch {
-                        await MainActor.run { uploadError = "检查同名文件失败: \(error.localizedDescription)" }
                     }
+                } catch {
+                    await MainActor.run { uploadError = "检查同名文件失败: \(error.localizedDescription)" }
                 }
-            } catch {
-                uploadError = "读取文件失败: \(error.localizedDescription)"
             }
+        } catch {
+            uploadError = "读取文件失败: \(error.localizedDescription)"
         }
     }
 
@@ -733,5 +737,264 @@ struct SourcePackageRow: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+
+// MARK: - 包分组列表行 / 包详情页
+
+struct PackageGroupRow: View {
+    let source: RepoSource
+    let name: String
+    let items: [SourcePackage]
+    @ObservedObject var aliasStore = PackageAliasStore.shared
+
+    private var alias: String? { aliasStore.alias(for: source, packageName: name) }
+    private var displayName: String { alias ?? name }
+
+    private var summary: String {
+        if let d = items.compactMap({ $0.description }).first(where: { !$0.isEmpty }) {
+            return d
+        }
+        return "暂无简介"
+    }
+
+    private var tint: Color {
+        let colors: [Color] = [.blue, .purple, .teal, .orange, .pink, .indigo]
+        let sum = name.unicodeScalars.reduce(0) { $0 + Int($1.value) }
+        return colors[sum % colors.count]
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(tint.opacity(0.15))
+                    .frame(width: 40, height: 40)
+                Image(systemName: "shippingbox.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(tint)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(displayName)
+                        .font(.headline)
+                        .lineLimit(1)
+                    if alias != nil {
+                        Image(systemName: "pencil.circle.fill")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Text("\(items.count) 个包")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(tint.opacity(0.15))
+                        .foregroundColor(tint)
+                        .clipShape(Capsule())
+                }
+                if alias != nil {
+                    Text(name)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Text(summary)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+struct PackageGroupDetailView: View {
+    let source: RepoSource
+    let packageName: String
+    @Binding var packages: [SourcePackage]
+    let canManage: Bool
+    let deleting: Bool
+    let manageMessage: String?
+    let manageError: String?
+    var onDelete: (SourcePackage) -> Void
+    var onShare: (URL) -> Void
+
+    @ObservedObject var aliasStore = PackageAliasStore.shared
+    @State private var showRename = false
+    @State private var renameText = ""
+    @State private var deleteTarget: SourcePackage?
+    @State private var copied = false
+
+    private var items: [SourcePackage] {
+        packages.filter { $0.name == packageName }
+            .sorted { $0.version.localizedStandardCompare($1.version) == .orderedDescending }
+    }
+
+    private var alias: String? { aliasStore.alias(for: source, packageName: packageName) }
+    private var displayName: String { alias ?? packageName }
+
+    private var summary: String? {
+        items.compactMap { $0.description }.first(where: { !$0.isEmpty })
+    }
+
+    var body: some View {
+        List {
+            Section {
+                HStack(alignment: .top, spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.15))
+                            .frame(width: 48, height: 48)
+                        Image(systemName: "shippingbox.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundColor(.accentColor)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(displayName)
+                            .font(.title3.bold())
+                        Button {
+                            UIPasteboard.general.string = packageName
+                            copied = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(packageName)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                Image(systemName: copied ? "checkmark.circle.fill" : "doc.on.doc")
+                                    .font(.caption2)
+                                    .foregroundColor(copied ? .green : .secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                    Button {
+                        renameText = alias ?? ""
+                        showRename = true
+                    } label: {
+                        Label("改名", systemImage: "pencil")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                if let d = summary {
+                    Text(d)
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+                HStack(spacing: 8) {
+                    Label("共 \(items.count) 个包", systemImage: "shippingbox")
+                    if let section = items.compactMap({ $0.section }).first(where: { !$0.isEmpty }) {
+                        Text("·")
+                        Text(section)
+                    }
+                }
+                .font(.caption)
+                .foregroundColor(.secondary)
+            }
+
+            if let msg = manageMessage, !msg.isEmpty {
+                Section {
+                    Label(msg, systemImage: "checkmark.circle")
+                        .font(.caption)
+                        .foregroundColor(.green)
+                }
+            }
+            if let err = manageError, !err.isEmpty {
+                Section {
+                    Label(err, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundColor(.red)
+                }
+            }
+
+            Section(header: Text("版本（\(items.count) 个包）")) {
+                if deleting {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在删除并提交…")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                if items.isEmpty {
+                    Text("这个包已经没有版本了（可能刚被删除）")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+                ForEach(items) { pkg in
+                    SourcePackageRow(pkg: pkg, source: source, onShare: onShare)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if canManage && !deleting {
+                                Button(role: .destructive) {
+                                    deleteTarget = pkg
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                        }
+                        .contextMenu {
+                            if canManage && !deleting {
+                                Button(role: .destructive) {
+                                    deleteTarget = pkg
+                                } label: {
+                                    Label("从源中删除", systemImage: "trash")
+                                }
+                            }
+                            Button {
+                                UIPasteboard.general.string = pkg.name
+                            } label: {
+                                Label("复制包名", systemImage: "doc.on.doc")
+                            }
+                        }
+                }
+            }
+
+            Section {
+                Text("点右上角「改名」可以给这个包起一个好记的显示名称，只保存在本机，不会改动源里的真实包名。")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(displayName)
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("修改显示名称", isPresented: $showRename) {
+            TextField("显示名称，如 AirBridge 全家桶", text: $renameText)
+            Button("保存") {
+                aliasStore.setAlias(renameText, for: source, packageName: packageName)
+                LogStore.shared.info("修改包显示名称: \(packageName) → \(renameText)")
+            }
+            Button("恢复默认", role: .destructive) {
+                aliasStore.setAlias(nil, for: source, packageName: packageName)
+                LogStore.shared.info("恢复包默认名称: \(packageName)")
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("只改 App 里显示的名字；留空保存或点「恢复默认」会还原成真实包名。")
+        }
+        .confirmationDialog(
+            "从源中删除这个包？",
+            isPresented: Binding(
+                get: { deleteTarget != nil },
+                set: { if !$0 { deleteTarget = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                if let pkg = deleteTarget {
+                    deleteTarget = nil
+                    onDelete(pkg)
+                }
+            }
+            Button("取消", role: .cancel) { deleteTarget = nil }
+        } message: {
+            if let pkg = deleteTarget {
+                Text("会删除仓库里的 \(pkg.filename)，并触发 Actions 重建索引。会立即影响软件源，不能撤销。")
+            }
+        }
     }
 }

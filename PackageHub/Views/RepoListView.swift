@@ -426,8 +426,11 @@ struct NetdiskView: View {
             .sheet(item: $shareItem) { item in
                 ShareSheet(items: [item.url])
             }
-            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
-                handlePicked(result)
+            .sheet(isPresented: $showImporter) {
+                AnyFilePicker(allowedTypes: [.data]) { urls in
+                    showImporter = false
+                    handlePicked(urls)
+                }
             }
             .alert("新建私有仓库当网盘", isPresented: $showNewRepoAlert) {
                 TextField("仓库名（如 Files）", text: $newRepoName)
@@ -586,21 +589,16 @@ struct NetdiskView: View {
 
     // MARK: - Upload
 
-    private func handlePicked(_ result: Result<[URL], Error>) {
+    private func handlePicked(_ urls: [URL]) {
         uploadError = nil
         statusMessage = nil
-        switch result {
-        case .failure(let err):
-            uploadError = err.localizedDescription
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            let name = url.lastPathComponent
-            if let existing = assets.first(where: { $0.name == name }) {
-                pendingUploadURL = url
-                confirmOverwriteAsset = existing
-            } else {
-                performUpload(url)
-            }
+        guard let url = urls.first else { return }
+        let name = url.lastPathComponent
+        if let existing = assets.first(where: { $0.name == name }) {
+            pendingUploadURL = url
+            confirmOverwriteAsset = existing
+        } else {
+            performUpload(url)
         }
     }
 
@@ -636,7 +634,13 @@ struct NetdiskView: View {
         statusMessage = nil
         Task {
             let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                // 选择器 asCopy 复制的临时文件，上传完清理掉
+                if url.path.hasPrefix(NSTemporaryDirectory()) {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
             do {
                 let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
                 let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
