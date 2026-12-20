@@ -136,6 +136,52 @@ struct GitHubAPI {
         _ = try await perform(req)
     }
 
+    // MARK: - Source repo file management
+
+    struct FileInfo: Decodable {
+        let sha: String
+        let size: Int64?
+    }
+
+    /// 读取仓库某文件的信息；不存在（404）返回 nil。
+    func fileInfo(owner: String, repo: String, path: String) async throws -> FileInfo? {
+        guard let req = makeRequest("repos/\(owner)/\(repo)/contents/\(path)") else {
+            throw APIError.invalidResponse
+        }
+        do {
+            let (data, _) = try await perform(req)
+            return try decode(FileInfo.self, from: data)
+        } catch APIError.http(let status, _) where status == 404 {
+            return nil
+        }
+    }
+
+    /// 通过 Contents API 新建/覆盖文件（base64）。branch 不传时提交到默认分支。
+    func putFile(owner: String, repo: String, path: String, data: Data, message: String, sha: String?) async throws {
+        guard var req = makeRequest("repos/\(owner)/\(repo)/contents/\(path)", method: "PUT") else {
+            throw APIError.invalidResponse
+        }
+        req.timeoutInterval = 300
+        var body: [String: Any] = [
+            "message": message,
+            "content": data.base64EncodedString()
+        ]
+        if let sha = sha, !sha.isEmpty { body["sha"] = sha }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        _ = try await perform(req)
+    }
+
+    /// 通过 Contents API 删除文件，需要该文件当前的 blob sha。
+    func deleteFile(owner: String, repo: String, path: String, message: String, sha: String) async throws {
+        guard var req = makeRequest("repos/\(owner)/\(repo)/contents/\(path)", method: "DELETE") else {
+            throw APIError.invalidResponse
+        }
+        req.timeoutInterval = 120
+        let body: [String: Any] = ["message": message, "sha": sha]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        _ = try await perform(req)
+    }
+
     static func nextPage(from linkHeader: String?) -> Int? {
         guard let link = linkHeader else { return nil }
         for part in link.split(separator: ",") {

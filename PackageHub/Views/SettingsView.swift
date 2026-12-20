@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var showClearConfirm = false
     @State private var cacheBytes: Int64 = 0
     @State private var clientID: String = UserDefaults.standard.string(forKey: "oauth_client_id") ?? ""
+    @ObservedObject var dm = DownloadManager.shared
 
     var body: some View {
         NavigationView {
@@ -57,14 +58,18 @@ struct SettingsView: View {
                 }
 
                 Section(header: Text("本地存储")) {
-                    HStack {
-                        Text("已下载文件")
-                        Spacer()
-                        Text(Fmt.bytes(cacheBytes)).foregroundColor(.secondary)
+                    NavigationLink(destination: DownloadedFilesView()) {
+                        HStack {
+                            Label("已下载文件", systemImage: "arrow.down.circle")
+                            Spacer()
+                            Text(dm.index.isEmpty ? "无" : "\(dm.index.count) 个 · \(Fmt.bytes(cacheBytes))")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
                     }
                     Button("刷新占用") { cacheBytes = CacheStore.shared.downloadsSize }
                     Button("清除已下载文件", role: .destructive) { showClearConfirm = true }
-                        .disabled(cacheBytes == 0)
+                        .disabled(cacheBytes == 0 && dm.index.isEmpty)
                 }
 
                 Section(header: Text("开发者")) {
@@ -155,5 +160,187 @@ struct LogView: View {
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
         }
+    }
+}
+
+// MARK: - 已下载文件
+
+struct DownloadedFileItem: Identifiable {
+    let id: String
+    let relativePath: String
+    let name: String
+    let size: Int64
+    let modified: Date?
+}
+
+struct DownloadedFilesView: View {
+    @ObservedObject var dm = DownloadManager.shared
+    @State private var query = ""
+    @State private var showClearConfirm = false
+    @State private var shareItem: ShareSheetItem?
+
+    private var items: [DownloadedFileItem] {
+        let docs = CacheStore.shared.documents
+        let fm = FileManager.default
+        return dm.index.map { key, rel in
+            let url = docs.appendingPathComponent(rel)
+            let attrs = try? fm.attributesOfItem(atPath: url.path)
+            let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+            let date = attrs?[.modificationDate] as? Date
+            return DownloadedFileItem(
+                id: key,
+                relativePath: rel,
+                name: (rel as NSString).lastPathComponent,
+                size: size,
+                modified: date
+            )
+        }.sorted { $0.relativePath.localizedCaseInsensitiveCompare($1.relativePath) == .orderedAscending }
+    }
+
+    private var filtered: [DownloadedFileItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return items }
+        return items.filter { $0.name.lowercased().contains(q) || $0.relativePath.lowercased().contains(q) }
+    }
+
+    private var totalSize: Int64 { items.reduce(0) { $0 + $1.size } }
+
+    var body: some View {
+        List {
+            if items.isEmpty {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("还没有已下载的文件").font(.headline)
+                        Text("在项目或软件源里下载的 deb / ipa 会保存在这里，可左滑删除单个文件。")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.vertical, 6)
+                }
+            } else {
+                Section(header: Text("共 \(items.count) 个文件 · \(Fmt.bytes(totalSize))")) {
+                    ForEach(filtered) { item in
+                        DownloadedFileRow(item: item, dm: dm) { url in
+                            shareItem = ShareSheetItem(url: url)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                withAnimation { dm.deleteLocal(key: item.id) }
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+
+                Section(footer: Text("左滑单个文件可单独删除；删除后不可恢复。")) {
+                    Button(role: .destructive) {
+                        showClearConfirm = true
+                    } label: {
+                        Label("删除全部已下载文件", systemImage: "trash")
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("已下载文件")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索文件名")
+        .confirmationDialog("确定删除全部已下载文件？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+            Button("全部删除", role: .destructive) {
+                CacheStore.shared.clearDownloads()
+                dm.resetAfterClearingDownloads()
+                LogStore.shared.info("已删除全部已下载文件")
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会删除所有已下载的 deb / ipa 文件，共 \(items.count) 个，不能恢复。")
+        }
+        .sheet(item: $shareItem) { item in
+            ShareSheet(items: [item.url])
+        }
+    }
+}
+
+struct DownloadedFileRow: View {
+    let item: DownloadedFileItem
+    @ObservedObject var dm: DownloadManager
+    var onShare: (URL) -> Void
+
+    private var url: URL { CacheStore.shared.documents.appendingPathComponent(item.relativePath) }
+    private var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
+    private var ext: String { (item.name as NSString).pathExtension.lowercased() }
+
+    private var icon: String {
+        switch ext {
+        case "ipa": return "shippingbox.fill"
+        case "deb": return "cube.fill"
+        default: return "doc.fill"
+        }
+    }
+
+    private var tint: Color {
+        switch ext {
+        case "ipa": return .blue
+        case "deb": return .purple
+        default: return .gray
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(tint.opacity(0.15))
+                        .frame(width: 34, height: 34)
+                    Image(systemName: icon)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(tint)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                    Text(item.relativePath)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+            }
+
+            HStack(spacing: 10) {
+                Text(Fmt.bytes(item.size))
+                if let d = item.modified { Text(Fmt.dateTime(d)) }
+                if !exists {
+                    Label("文件已丢失", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundColor(.orange)
+                }
+                Spacer()
+                if exists {
+                    Button {
+                        dm.verify(key: item.id, expected: nil)
+                    } label: {
+                        Image(systemName: "checkmark.seal")
+                    }
+                    .buttonStyle(.borderless)
+
+                    Button {
+                        onShare(url)
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            .font(.caption2)
+            .foregroundColor(.secondary)
+
+            if let vs = dm.verifyStates[item.id] {
+                VerifyBadge(state: vs)
+            }
+        }
+        .padding(.vertical, 3)
     }
 }

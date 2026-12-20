@@ -1,5 +1,20 @@
 import SwiftUI
 
+enum RepoFilter: String, CaseIterable, Identifiable {
+    case all
+    case privateOnly
+    case publicOnly
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .privateOnly: return "私有"
+        case .publicOnly: return "公开"
+        }
+    }
+}
+
 struct RepoListView: View {
     @EnvironmentObject var auth: AuthManager
     @EnvironmentObject var settings: AppSettings
@@ -13,6 +28,24 @@ struct RepoListView: View {
     @State private var loaded = false
     @State private var fromCache = false
     @State private var cacheFetchedAt: Date?
+    @State private var query = ""
+    @State private var filter: RepoFilter = .all
+
+    private var isSearching: Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filter != .all
+    }
+
+    private var filteredRepos: [Repo] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return repos.filter { repo in
+            if filter == .privateOnly && !repo.isPrivate { return false }
+            if filter == .publicOnly && repo.isPrivate { return false }
+            if q.isEmpty { return true }
+            return repo.name.lowercased().contains(q)
+                || repo.fullName.lowercased().contains(q)
+                || (repo.description ?? "").lowercased().contains(q)
+        }
+    }
 
     var body: some View {
         NavigationView {
@@ -48,20 +81,38 @@ struct RepoListView: View {
                     }
                 }
 
-                Section {
+                if !repos.isEmpty {
+                    Section {
+                        Picker("筛选", selection: $filter) {
+                            ForEach(RepoFilter.allCases) { f in
+                                Text(f.title).tag(f)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                    }
+                }
+
+                Section(header: repos.isEmpty ? nil : Text(isSearching ? "匹配 \(filteredRepos.count) / 共 \(repos.count) 个项目" : "共 \(repos.count) 个项目")) {
                     if repos.isEmpty && loading {
                         HStack { Spacer(); ProgressView(); Spacer() }
                     } else if repos.isEmpty && loaded {
                         Text("没有仓库").foregroundColor(.secondary)
+                    } else if filteredRepos.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("没有匹配的项目").font(.subheadline)
+                            Text("换个关键词，或把筛选切回「全部」").font(.caption).foregroundColor(.secondary)
+                        }
+                        .padding(.vertical, 4)
                     }
 
-                    ForEach(repos) { repo in
+                    ForEach(filteredRepos) { repo in
                         NavigationLink(destination: RepoDetailView(repo: repo)) {
                             RepoRow(repo: repo)
                         }
                     }
 
-                    if let page = nextPage, !repos.isEmpty {
+                    if !isSearching, let page = nextPage, !repos.isEmpty {
                         Button {
                             Task { await loadMore(page) }
                         } label: {
@@ -80,6 +131,7 @@ struct RepoListView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索项目名称或描述")
             .navigationTitle("我的项目")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -161,29 +213,45 @@ struct RepoListView: View {
 struct RepoRow: View {
     let repo: Repo
 
+    private var tint: Color {
+        let colors: [Color] = [.blue, .purple, .teal, .orange, .pink, .indigo]
+        let sum = repo.name.unicodeScalars.reduce(0) { $0 + Int($1.value) }
+        return colors[sum % colors.count]
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Image(systemName: repo.isPrivate ? "lock.fill" : "book.closed")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                Text(repo.name)
-                    .font(.headline)
-                    .lineLimit(1)
-                if repo.isPrivate {
-                    Badge(text: "私有", color: .orange)
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(tint.opacity(0.15))
+                    .frame(width: 40, height: 40)
+                Image(systemName: repo.isPrivate ? "lock.fill" : "shippingbox.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(tint)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(repo.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                    if repo.isPrivate {
+                        Badge(text: "私有", color: .orange)
+                    }
                 }
-            }
-            if let desc = repo.description, !desc.isEmpty {
-                Text(desc)
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .lineLimit(2)
-            }
-            Text("更新于 \(Fmt.day(repo.updatedAt))")
-                .font(.caption)
+                if let desc = repo.description, !desc.isEmpty {
+                    Text(desc)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
+                }
+                HStack(spacing: 4) {
+                    Image(systemName: "clock").font(.system(size: 10))
+                    Text("更新于 \(Fmt.day(repo.updatedAt))")
+                }
+                .font(.caption2)
                 .foregroundColor(.secondary)
+            }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
     }
 }

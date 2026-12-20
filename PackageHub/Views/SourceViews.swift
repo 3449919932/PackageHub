@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
 final class SourcesStore: ObservableObject {
     static let shared = SourcesStore()
@@ -55,18 +57,33 @@ struct SourceListView: View {
                     }
                 }
 
-                ForEach(store.sources) { source in
-                    NavigationLink(destination: SourceDetailView(source: source)) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(source.label).font(.headline)
-                            Text(source.baseUrl)
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
+                if !store.sources.isEmpty {
+                    Section(header: Text("共 \(store.sources.count) 个源")) {
+                        ForEach(store.sources) { source in
+                            NavigationLink(destination: SourceDetailView(source: source)) {
+                                HStack(spacing: 12) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(Color.accentColor.opacity(0.15))
+                                            .frame(width: 38, height: 38)
+                                        Image(systemName: "tray.full.fill")
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundColor(.accentColor)
+                                    }
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(source.label).font(.headline).lineLimit(1)
+                                        Text(source.baseUrl)
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .padding(.vertical, 3)
+                            }
                         }
+                        .onDelete { store.remove(at: $0) }
                     }
                 }
-                .onDelete { store.remove(at: $0) }
             }
             .listStyle(.insetGrouped)
             .navigationTitle("软件源")
@@ -137,8 +154,39 @@ struct AddSourceSheet: View {
     }
 }
 
+// MARK: - Source detail
+
+enum SourceRepoResolver {
+    /// 把 GitHub Pages / GitHub 仓库地址解析成 owner/repo。
+    static func parse(_ baseUrl: String) -> (owner: String, repo: String)? {
+        guard let url = URL(string: baseUrl), let host = url.host?.lowercased() else { return nil }
+        if host.hasSuffix(".github.io") {
+            let owner = String(host.dropLast(".github.io".count))
+            guard !owner.isEmpty, !owner.contains(".") else { return nil }
+            let parts = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+            let repo = parts.first ?? "\(owner).github.io"
+            return (owner, repo)
+        }
+        if host == "github.com" {
+            let parts = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+            if parts.count >= 2 {
+                return (parts[0], parts[1].replacingOccurrences(of: ".git", with: ""))
+            }
+        }
+        return nil
+    }
+}
+
+private struct PendingSourceUpload: Identifiable {
+    let id = UUID()
+    let name: String
+    let data: Data
+    let existingSHA: String?
+}
+
 struct SourceDetailView: View {
     let source: RepoSource
+    @EnvironmentObject var auth: AuthManager
     @ObservedObject var dm = DownloadManager.shared
 
     @State private var packages: [SourcePackage] = []
@@ -146,6 +194,43 @@ struct SourceDetailView: View {
     @State private var loading = false
     @State private var errorMessage: String?
     @State private var shareItem: ShareSheetItem?
+    @State private var query = ""
+
+    @State private var showImporter = false
+    @State private var uploading = false
+    @State private var uploadStatus: String?
+    @State private var uploadError: String?
+    @State private var pendingUpload: PendingSourceUpload?
+    @State private var showOverwriteConfirm = false
+    @State private var deleteTarget: SourcePackage?
+    @State private var deleting = false
+    @State private var manageMessage: String?
+    @State private var manageError: String?
+
+    private var repoRef: (owner: String, repo: String)? { SourceRepoResolver.parse(source.baseUrl) }
+
+    private var canManage: Bool {
+        guard let r = repoRef, let login = auth.user?.login, auth.token != nil else { return false }
+        return login.lowercased() == r.owner.lowercased()
+    }
+
+    private var filteredPackages: [SourcePackage] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return packages }
+        return packages.filter {
+            $0.name.lowercased().contains(q)
+                || $0.version.lowercased().contains(q)
+                || ($0.description ?? "").lowercased().contains(q)
+                || $0.filename.lowercased().contains(q)
+                || $0.architecture.lowercased().contains(q)
+        }
+    }
+
+    private var groupedPackages: [(name: String, items: [SourcePackage])] {
+        let dict = Dictionary(grouping: filteredPackages, by: { $0.name })
+        return dict.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            .map { (name: $0, items: dict[$0] ?? []) }
+    }
 
     var body: some View {
         List {
@@ -204,21 +289,118 @@ struct SourceDetailView: View {
                 }
             }
 
-            Section(header: Text("包列表（\(packages.count)）")) {
-                if packages.isEmpty && !loading {
-                    Text("暂无包数据，点击「同步索引」")
+            if canManage, let ref = repoRef {
+                Section(
+                    header: Text("源管理"),
+                    footer: Text("直接提交到 GitHub 仓库 \(ref.owner)/\(ref.repo) 的 debs/ 目录，提交后由 Actions 自动重建索引（约 1 分钟）。支持 .deb，最大 50 MB。")
+                ) {
+                    Button {
+                        uploadError = nil
+                        uploadStatus = nil
+                        manageMessage = nil
+                        manageError = nil
+                        showImporter = true
+                    } label: {
+                        Label(uploading ? "正在上传…" : "上传 deb 到源", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(uploading || deleting)
+
+                    if uploading || deleting {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text(uploading ? "正在上传并提交到仓库…" : "正在删除并提交…")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    if let msg = uploadStatus {
+                        Label(msg, systemImage: "checkmark.circle").font(.caption).foregroundColor(.green)
+                    }
+                    if let msg = manageMessage {
+                        Label(msg, systemImage: "checkmark.circle").font(.caption).foregroundColor(.green)
+                    }
+                    if let err = uploadError {
+                        Label(err, systemImage: "exclamationmark.triangle").font(.caption).foregroundColor(.red)
+                    }
+                    if let err = manageError {
+                        Label(err, systemImage: "exclamationmark.triangle").font(.caption).foregroundColor(.red)
+                    }
+                }
+            } else if let ref = repoRef {
+                Section {
+                    Text("这个源对应 GitHub 仓库 \(ref.owner)/\(ref.repo)，用该仓库 owner 账号登录后即可在这里上传 / 删除包。")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if packages.isEmpty {
+                Section(header: Text("包列表")) {
+                    Text(loading ? "正在读取索引…" : "暂无包数据，点击「同步索引」")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }
-                ForEach(packages) { pkg in
-                    SourcePackageRow(pkg: pkg, source: source, onShare: { url in
-                        shareItem = ShareSheetItem(url: url)
-                    })
+            } else if filteredPackages.isEmpty {
+                Section(header: Text("包列表（0 / \(packages.count)）")) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("没有匹配「\(query)」的包").font(.subheadline)
+                        Text("试试搜索包名（com.xxx）、版本、架构或描述").font(.caption).foregroundColor(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                }
+            } else {
+                ForEach(groupedPackages, id: \.name) { group in
+                    Section(header:
+                        HStack(spacing: 6) {
+                            Image(systemName: "shippingbox.fill")
+                                .font(.system(size: 11))
+                                .foregroundColor(.accentColor)
+                            Text(group.name)
+                                .font(.subheadline.bold())
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text("\(group.items.count) 个")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        .textCase(nil)
+                    ) {
+                        ForEach(group.items) { pkg in
+                            SourcePackageRow(pkg: pkg, source: source, onShare: { url in
+                                shareItem = ShareSheetItem(url: url)
+                            })
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                if canManage && !deleting {
+                                    Button(role: .destructive) {
+                                        deleteTarget = pkg
+                                    } label: {
+                                        Label("删除", systemImage: "trash")
+                                    }
+                                }
+                            }
+                            .contextMenu {
+                                if canManage && !deleting {
+                                    Button(role: .destructive) {
+                                        deleteTarget = pkg
+                                    } label: {
+                                        Label("从源中删除", systemImage: "trash")
+                                    }
+                                }
+                                Button {
+                                    UIPasteboard.general.string = pkg.name
+                                } label: {
+                                    Label("复制包名", systemImage: "doc.on.doc")
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
             Section {
-                Text("上传新 deb / 清理旧包建议放到仓库的 GitHub Actions 里完成（dpkg-deb -f 读取元数据 + dpkg-scanpackages 重建 Packages 并推 Pages）。当前版本 App 内只做只读解析与下载。")
+                Text(canManage
+                     ? "提示：左滑某个包可以把它从源里删除；上传/删除后会等 GitHub Actions 自动重建 Packages，约 1 分钟内生效。"
+                     : "上传新 deb / 删除旧包需要用仓库 owner 账号登录；或者在仓库的 GitHub Actions 里重建索引。")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -226,6 +408,7 @@ struct SourceDetailView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(source.label)
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索包名 / 版本 / 描述")
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
@@ -241,7 +424,40 @@ struct SourceDetailView: View {
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
         }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
+            handlePicked(result)
+        }
+        .confirmationDialog("同名文件已存在", isPresented: $showOverwriteConfirm, titleVisibility: .visible) {
+            Button("覆盖上传", role: .destructive) {
+                if let item = pendingUpload { performUpload(item) }
+            }
+            Button("取消", role: .cancel) { pendingUpload = nil }
+        } message: {
+            Text(pendingUpload.map { "源里已有 \($0.name)，要覆盖吗？" } ?? "")
+        }
+        .confirmationDialog(
+            "从源中删除这个包？",
+            isPresented: Binding(
+                get: { deleteTarget != nil },
+                set: { if !$0 { deleteTarget = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                if let pkg = deleteTarget {
+                    deleteTarget = nil
+                    deletePackage(pkg)
+                }
+            }
+            Button("取消", role: .cancel) { deleteTarget = nil }
+        } message: {
+            if let pkg = deleteTarget {
+                Text("会删除仓库里的 \(pkg.filename)，并触发 Actions 重建索引。会立即影响软件源，不能撤销。")
+            }
+        }
     }
+
+    // MARK: - Sync
 
     private func sync(force: Bool) async {
         let cacheName = "source_\(source.id.uuidString).json"
@@ -269,6 +485,163 @@ struct SourceDetailView: View {
             LogStore.shared.error("软件源索引同步失败: \(error.localizedDescription)")
         }
     }
+
+    // MARK: - Upload
+
+    private func handlePicked(_ result: Result<[URL], Error>) {
+        uploadError = nil
+        uploadStatus = nil
+        manageMessage = nil
+        manageError = nil
+
+        switch result {
+        case .failure(let err):
+            uploadError = err.localizedDescription
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let name = url.lastPathComponent
+            guard name.lowercased().hasSuffix(".deb") else {
+                uploadError = "只能上传 .deb 文件（选中的是 \(name)）"
+                return
+            }
+            guard let ref = repoRef, let token = auth.token else {
+                uploadError = "请先用仓库 owner 账号登录"
+                return
+            }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let data = try Data(contentsOf: url)
+                guard data.count <= 50 * 1024 * 1024 else {
+                    uploadError = "文件有 \(Fmt.bytes(Int64(data.count)))，超过 50 MB 不支持在 App 内上传"
+                    return
+                }
+                Task {
+                    do {
+                        let info = try await GitHubAPI(token: token).fileInfo(owner: ref.owner, repo: ref.repo, path: "debs/\(name)")
+                        await MainActor.run {
+                            let item = PendingSourceUpload(name: name, data: data, existingSHA: info?.sha)
+                            pendingUpload = item
+                            if info != nil {
+                                showOverwriteConfirm = true
+                            } else {
+                                performUpload(item)
+                            }
+                        }
+                    } catch {
+                        await MainActor.run { uploadError = "检查同名文件失败: \(error.localizedDescription)" }
+                    }
+                }
+            } catch {
+                uploadError = "读取文件失败: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func performUpload(_ item: PendingSourceUpload) {
+        guard let ref = repoRef, let token = auth.token else { return }
+        uploading = true
+        uploadError = nil
+        uploadStatus = nil
+        manageMessage = nil
+        manageError = nil
+        Task {
+            do {
+                try await GitHubAPI(token: token).putFile(
+                    owner: ref.owner,
+                    repo: ref.repo,
+                    path: "debs/\(item.name)",
+                    data: item.data,
+                    message: "feat(src): upload \(item.name)",
+                    sha: item.existingSHA
+                )
+                LogStore.shared.info("源上传成功: \(item.name)（\(item.data.count) bytes）→ \(ref.owner)/\(ref.repo)")
+                await MainActor.run {
+                    uploading = false
+                    pendingUpload = nil
+                    uploadStatus = "已上传 \(item.name)，Actions 正在重建索引，稍后自动刷新…"
+                }
+                scheduleRebuildCheck(expectFileName: item.name, expectGoneName: nil)
+            } catch {
+                LogStore.shared.error("源上传失败: \(error.localizedDescription)")
+                await MainActor.run {
+                    uploading = false
+                    uploadError = "上传失败: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    // MARK: - Delete
+
+    private func deletePackage(_ pkg: SourcePackage) {
+        guard let ref = repoRef, let token = auth.token else { return }
+        let path = pkg.filename
+        guard !path.isEmpty else {
+            manageError = "这个包没有 Filename 字段，无法定位仓库文件"
+            return
+        }
+        deleting = true
+        manageError = nil
+        manageMessage = nil
+        uploadError = nil
+        uploadStatus = nil
+        Task {
+            do {
+                let api = GitHubAPI(token: token)
+                guard let info = try await api.fileInfo(owner: ref.owner, repo: ref.repo, path: path) else {
+                    await MainActor.run {
+                        deleting = false
+                        manageError = "仓库里找不到 \(path)，可能已经被删过"
+                    }
+                    return
+                }
+                try await api.deleteFile(
+                    owner: ref.owner,
+                    repo: ref.repo,
+                    path: path,
+                    message: "chore(src): delete \(path)",
+                    sha: info.sha
+                )
+                LogStore.shared.info("源删除成功: \(path)")
+                await MainActor.run {
+                    deleting = false
+                    withAnimation { packages.removeAll { $0.id == pkg.id } }
+                    manageMessage = "已删除 \(path)，Actions 正在重建索引…"
+                }
+                scheduleRebuildCheck(expectFileName: nil, expectGoneName: (path as NSString).lastPathComponent)
+            } catch {
+                LogStore.shared.error("源删除失败: \(error.localizedDescription)")
+                await MainActor.run {
+                    deleting = false
+                    manageError = "删除失败: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    /// 上传/删除后后台轮询 Packages，等 Actions 重建完成自动刷新。
+    private func scheduleRebuildCheck(expectFileName: String?, expectGoneName: String?) {
+        Task {
+            for _ in 0..<12 {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                await sync(force: true)
+                var done = false
+                if let want = expectFileName {
+                    done = packages.contains { ($0.filename as NSString).lastPathComponent == want }
+                } else if let gone = expectGoneName {
+                    done = !packages.contains { ($0.filename as NSString).lastPathComponent == gone }
+                }
+                if done {
+                    await MainActor.run {
+                        uploadStatus = nil
+                        manageMessage = "索引已更新（共 \(packages.count) 个包）"
+                    }
+                    break
+                }
+            }
+        }
+    }
 }
 
 struct SourcePackageRow: View {
@@ -280,22 +653,43 @@ struct SourcePackageRow: View {
 
     private var key: String { "source-\(source.id.uuidString)-\(pkg.filename)" }
 
+    private var variantTags: [(String, Color)] {
+        let desc = (pkg.description ?? "").lowercased()
+        var tags: [(String, Color)] = []
+        if desc.contains("roothide") {
+            tags.append(("RootHide", .orange))
+        } else if desc.contains("rootless") || desc.contains("无根") {
+            tags.append(("Rootless", .blue))
+        } else if desc.contains("roothide") == false && (desc.contains("rooted") || desc.contains("rootful") || desc.contains("影根")) {
+            tags.append(("Rootful", .purple))
+        }
+        if pkg.architecture.contains("arm64e") {
+            tags.append(("arm64e", .teal))
+        } else if pkg.architecture == "iphoneos-arm64" || pkg.architecture == "iphoneos-arm" {
+            tags.append((pkg.architecture == "iphoneos-arm" ? "arm" : "arm64", .gray))
+        } else if !pkg.architecture.isEmpty {
+            tags.append((pkg.architecture, .gray))
+        }
+        return tags
+    }
+
     var body: some View {
         let state = dm.states[key]
         let local = dm.localURL(for: key)
 
         VStack(alignment: .leading, spacing: 6) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(pkg.name).font(.subheadline.bold())
-                Text("\(pkg.version) · \(pkg.architecture)")
+            HStack(spacing: 6) {
+                Text(pkg.version).font(.subheadline.weight(.semibold))
+                ForEach(Array(variantTags.enumerated()), id: \.offset) { _, tag in
+                    Badge(text: tag.0, color: tag.1)
+                }
+                Spacer()
+            }
+            if let d = pkg.description, !d.isEmpty {
+                Text(d)
                     .font(.caption)
                     .foregroundColor(.secondary)
-                if let d = pkg.description, !d.isEmpty {
-                    Text(d)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                        .lineLimit(2)
-                }
+                    .lineLimit(2)
             }
 
             if let st = state, st.phase == .downloading {
