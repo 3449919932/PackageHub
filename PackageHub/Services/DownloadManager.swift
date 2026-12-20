@@ -94,6 +94,88 @@ final class DownloadManager: NSObject, ObservableObject {
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
 
+    // MARK: - Save helpers
+
+    static func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        var parts = ["\(ns.domain)#\(ns.code) \(ns.localizedDescription)"]
+        if let und = ns.userInfo["NSUnderlyingError"] as? NSError {
+            parts.append("underlying=\(und.domain)#\(und.code) \(und.localizedDescription)")
+        }
+        if let p = ns.userInfo["NSFilePath"] as? String { parts.append("src=\(p)") }
+        if let d = ns.userInfo["NSDestinationFilePath"] as? String { parts.append("dst=\(d)") }
+        return parts.joined(separator: " | ")
+    }
+
+    static func diagnostics() -> String {
+        let fm = FileManager.default
+        let docs = CacheStore.shared.documents
+        var out: [String] = []
+        for url in [docs, docs.appendingPathComponent("Downloads"), docs.appendingPathComponent("Sources")] {
+            if let attrs = try? fm.attributesOfItem(atPath: url.path) {
+                let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? -1
+                let owner = attrs[.ownerAccountName] as? String ?? "?"
+                out.append("\(url.lastPathComponent)[mode=\(String(perms, radix: 8)),owner=\(owner),w=\(fm.isWritableFile(atPath: url.path))]")
+            } else {
+                out.append("\(url.lastPathComponent)[缺失,w=\(fm.isWritableFile(atPath: url.path))]")
+            }
+        }
+        return out.joined(separator: " ")
+    }
+
+    private struct SavedFile {
+        let relativePath: String
+        let url: URL
+    }
+
+    /// 保存到 Documents：先按原路径 move；失败则依次尝试 copy、扁平目录（Downloads/文件名）、Documents 根目录。
+    private func saveDownloadedFile(from location: URL, intendedRelativePath: String, fileName: String) throws -> SavedFile {
+        let fm = FileManager.default
+        let docs = CacheStore.shared.documents
+        let safeName = CacheStore.sanitizeFilename(URL(fileURLWithPath: fileName).lastPathComponent)
+
+        var candidates: [String] = [intendedRelativePath]
+        let flatDownloads = "Downloads/\(safeName)"
+        if !candidates.contains(flatDownloads) { candidates.append(flatDownloads) }
+        if !candidates.contains(safeName) { candidates.append(safeName) }
+
+        var lastError: Error?
+        for (idx, rel) in candidates.enumerated() {
+            let dest = docs.appendingPathComponent(rel)
+            let dir = dest.deletingLastPathComponent()
+            do {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+                if idx == 0 {
+                    do {
+                        try fm.moveItem(at: location, to: dest)
+                    } catch {
+                        LogStore.shared.error("move 失败，尝试 copy: \(DownloadManager.describe(error))")
+                        try fm.copyItem(at: location, to: dest)
+                    }
+                } else {
+                    try fm.copyItem(at: location, to: dest)
+                }
+                return SavedFile(relativePath: rel, url: dest)
+            } catch {
+                lastError = error
+                LogStore.shared.error("候选路径 \(rel) 保存失败: \(DownloadManager.describe(error))")
+            }
+        }
+
+        // 最后兜底：读入内存直接写 Documents 根目录
+        do {
+            let data = try Data(contentsOf: location)
+            let dest = docs.appendingPathComponent(safeName)
+            try data.write(to: dest, options: .atomic)
+            LogStore.shared.error("已用内存兜底写入: \(safeName)")
+            return SavedFile(relativePath: safeName, url: dest)
+        } catch {
+            LogStore.shared.error("内存兜底写入失败: \(DownloadManager.describe(error))")
+            throw lastError ?? error
+        }
+    }
+
     // MARK: - Query
 
     func localURL(for key: String) -> URL? {
@@ -261,15 +343,12 @@ extension DownloadManager: URLSessionDownloadDelegate {
             LogStore.shared.error("下载完成但找不到 pending 记录: task \(downloadTask.taskIdentifier)")
             return
         }
-        let dest = CacheStore.shared.documents.appendingPathComponent(pending.relativePath)
         let fm = FileManager.default
         do {
-            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-            try fm.moveItem(at: location, to: dest)
+            let saved = try saveDownloadedFile(from: location, intendedRelativePath: pending.relativePath, fileName: pending.fileName)
 
             if let expected = pending.expectedSize, expected > 0 {
-                let attrs = try? fm.attributesOfItem(atPath: dest.path)
+                let attrs = try? fm.attributesOfItem(atPath: saved.url.path)
                 let actual = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
                 if actual != expected {
                     LogStore.shared.error("文件大小不一致 \(pending.fileName)：期望 \(expected)，实际 \(actual)")
@@ -279,7 +358,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
             setPending(nil, for: downloadTask.taskIdentifier)
 
             DispatchQueue.main.async {
-                self.index[pending.key] = pending.relativePath
+                self.index[pending.key] = saved.relativePath
                 self.saveIndex()
                 self.states[pending.key] = DownloadState(
                     phase: .completed,
@@ -289,19 +368,20 @@ extension DownloadManager: URLSessionDownloadDelegate {
                 )
                 self.completion = DownloadCompletion(
                     key: pending.key,
-                    localURL: dest,
+                    localURL: saved.url,
                     kind: pending.kind,
                     trollStoreURL: pending.trollStoreURL.flatMap { URL(string: $0) },
                     expectedSHA256: pending.expectedSHA256
                 )
             }
-            LogStore.shared.info("下载完成: \(pending.fileName)")
+            LogStore.shared.info("下载完成: \(pending.fileName) -> \(saved.relativePath)")
         } catch {
             setPending(nil, for: downloadTask.taskIdentifier)
             DispatchQueue.main.async {
                 self.states[pending.key] = DownloadState(phase: .failed("保存文件失败: \(error.localizedDescription)"))
             }
-            LogStore.shared.error("保存下载文件失败: \(error.localizedDescription)")
+            LogStore.shared.error("保存下载文件失败: \(DownloadManager.describe(error))")
+            LogStore.shared.error("Documents=(\(CacheStore.shared.documents.path)) 诊断: \(DownloadManager.diagnostics())")
         }
     }
 
