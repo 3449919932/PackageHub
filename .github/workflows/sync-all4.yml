@@ -1,0 +1,31 @@
+name: sync-all4
+on:
+  push:
+    branches: [main]
+    paths: ['ci/sync-all4.txt']
+permissions:
+  contents: write
+  actions: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download files
+        run: |
+          set -e
+          curl -fsSL "https://aka.doubaocdn.com/s/rgFEi3hVm4" -o PackageHub/Views/RepoListView.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/rg0jqulILD" -o PackageHub/Views/RepoDetailView.swift
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PackageHub/Views/RepoListView.swift PackageHub/Views/RepoDetailView.swift
+          git commit -m "feat: batch select, thumbnails, multi upload queue, copy direct link"
+          git rm .github/workflows/sync-all4.yml
+          git commit -m "chore: remove sync-all4 workflow"
+          git push
+      - name: Trigger build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run build-ipa.yml --ref main
