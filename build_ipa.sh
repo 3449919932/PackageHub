@@ -13,17 +13,32 @@ OUT_DIR="$PWD/dist"
 APP_PATH="$BUILD_DIR/Release-iphoneos/$TARGET.app"
 IPA_PATH="$OUT_DIR/$TARGET.ipa"
 
-echo "==> 检查 xcodebuild"
+echo "==> 环境诊断"
+sw_vers || true
+echo "xcode-select: $(xcode-select -p 2>&1 || true)"
+ls /Applications 2>/dev/null | grep -i xcode || true
+
 if ! command -v xcodebuild >/dev/null 2>&1; then
   echo "错误：找不到 xcodebuild。只有 CLT（Command Line Tools）不够，需要安装完整 Xcode。"
   exit 1
 fi
-if ! xcodebuild -version 2>/dev/null | grep -q "Xcode"; then
-  echo "错误：当前 developer directory 不是完整 Xcode（多半只装了 Command Line Tools）。"
-  echo "请从 App Store 安装 Xcode，然后执行："
-  echo "  sudo xcode-select -s /Applications/Xcode.app/Contents/Developer"
-  exit 1
-fi
+
+echo "==> 检查 xcodebuild"
+set +e
+VER="$(xcodebuild -version 2>&1)"
+RC=$?
+set -e
+echo "$VER"
+echo "xcodebuild -version exit=$RC"
+case "$VER" in
+  *Xcode*) : ;;
+  *)
+    echo "错误：当前 developer directory 不是完整 Xcode（多半只装了 Command Line Tools）。"
+    echo "请从 App Store 安装 Xcode，然后执行："
+    echo "  sudo xcode-select -s /Applications/Xcode.app/Contents/Developer"
+    exit 1
+    ;;
+esac
 
 echo "==> 清理旧产物"
 rm -rf "$BUILD_DIR" "$OUT_DIR"
