@@ -34,6 +34,7 @@ struct RepoListView: View {
     @State private var cacheFetchedAt: Date?
     @State private var query = ""
     @State private var filter: RepoFilter = .all
+    @State private var showCreateRepo = false
 
     private var isSearching: Bool {
         !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filter != .all
@@ -111,7 +112,14 @@ struct RepoListView: View {
                     }
 
                     ForEach(filteredRepos) { repo in
-                        NavigationLink(destination: RepoDetailView(repo: repo)) {
+                        NavigationLink(destination: RepoDetailView(
+                            repo: repo,
+                            onUpdated: { Task { await load(force: true) } },
+                            onDeleted: {
+                                repos.removeAll { $0.id == repo.id }
+                                Task { await load(force: true) }
+                            }
+                        )) {
                             RepoRow(repo: repo)
                         }
                     }
@@ -138,13 +146,26 @@ struct RepoListView: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索项目名称或描述")
             .navigationTitle("我的项目")
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button {
+                        showCreateRepo = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
                     Button {
                         Task { await load(force: true) }
                     } label: {
                         if loading { ProgressView() } else { Image(systemName: "arrow.clockwise") }
                     }
                     .disabled(loading)
+                }
+            }
+            .sheet(isPresented: $showCreateRepo) {
+                CreateRepoSheet { repo in
+                    repos.insert(repo, at: 0)
+                    errorMessage = nil
+                    LogStore.shared.info("新建项目成功: \(repo.fullName)")
+                    Task { await load(force: true) }
                 }
             }
             .refreshable { await load(force: true) }
@@ -1733,6 +1754,97 @@ struct NetdiskCategoryView: View {
                     deleting = false
                     deleteError = "删除失败: \(error.localizedDescription)"
                 }
+            }
+        }
+    }
+}
+
+
+// MARK: - 新建项目
+
+struct CreateRepoSheet: View {
+    var onCreated: (Repo) -> Void
+    @EnvironmentObject var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name = ""
+    @State private var desc = ""
+    @State private var isPrivate = true
+    @State private var creating = false
+    @State private var errorText: String?
+
+    private var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section(header: Text("基本信息")) {
+                    TextField("仓库名（英文/数字/连字符）", text: $name)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                    TextField("项目描述（可选）", text: $desc)
+                    Toggle("私有仓库", isOn: $isPrivate)
+                }
+
+                if let err = errorText {
+                    Section {
+                        Label(err, systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                            .foregroundColor(.red)
+                    }
+                }
+
+                Section(footer: Text("会自动初始化 README 并创建默认分支；创建后可在项目详情里上传源码 zip、发布 Release 或编辑说明。")) {
+                    Button {
+                        Task { await create() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text(creating ? "正在创建…" : "创建项目")
+                                .bold()
+                            Spacer()
+                        }
+                    }
+                    .disabled(creating || trimmedName.isEmpty)
+                }
+            }
+            .navigationTitle("新建项目")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("取消") { dismiss() }
+                        .disabled(creating)
+                }
+            }
+        }
+    }
+
+    private func create() async {
+        guard let token = auth.token else { return }
+        let cleanName = trimmedName
+        let cleanDesc = desc.trimmingCharacters(in: .whitespacesAndNewlines)
+        creating = true
+        errorText = nil
+        do {
+            let repo = try await GitHubAPI(token: token).createRepo(
+                name: cleanName,
+                isPrivate: isPrivate,
+                description: cleanDesc.isEmpty ? nil : cleanDesc
+            )
+            await MainActor.run {
+                creating = false
+                onCreated(repo)
+                dismiss()
+            }
+        } catch APIError.unauthorized {
+            creating = false
+            auth.handleUnauthorized()
+        } catch {
+            await MainActor.run {
+                creating = false
+                errorText = "创建失败：\(error.localizedDescription)"
             }
         }
     }

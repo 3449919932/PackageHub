@@ -1,10 +1,40 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
+
+enum RepoDetailSheet: Identifiable {
+    case share(URL)
+    case newRelease
+    case sourceZip
+    case editReadme
+
+    var id: String {
+        switch self {
+        case .share(let u): return "share-\(u.absoluteString)"
+        case .newRelease: return "newRelease"
+        case .sourceZip: return "sourceZip"
+        case .editReadme: return "editReadme"
+        }
+    }
+}
+
+func repoManageErrorText(_ error: Error) -> String {
+    let msg = error.localizedDescription
+    let lower = msg.lowercased()
+    if lower.contains("workflow") || lower.contains("delete_repo") || lower.contains("must have admin") || lower.contains("http 403") || lower.contains("not accessible") {
+        return msg + "\n提示：需要重新授权权限——到「设置」退出登录后再重新登录即可授予 workflow / delete_repo 权限。"
+    }
+    return msg
+}
 
 struct RepoDetailView: View {
     let repo: Repo
+    var onUpdated: (() -> Void)? = nil
+    var onDeleted: (() -> Void)? = nil
+
     @EnvironmentObject var auth: AuthManager
     @EnvironmentObject var settings: AppSettings
+    @Environment(\.dismiss) private var dismiss
 
     @State private var releases: [Release] = []
     @State private var loading = false
@@ -12,7 +42,19 @@ struct RepoDetailView: View {
     @State private var showOldReleases = false
     @State private var showOtherAssets = false
     @State private var assetToDelete: ReleaseAsset?
-    @State private var shareItem: ShareSheetItem?
+    @State private var activeSheet: RepoDetailSheet?
+
+    @State private var editedDescription: String?
+    @State private var showEditDesc = false
+    @State private var descText = ""
+    @State private var manageStatus: String?
+    @State private var manageError: String?
+    @State private var showDeleteRepoConfirm = false
+    @State private var deletingRepo = false
+
+    private var displayDescription: String? {
+        editedDescription ?? repo.description
+    }
 
     private var visibleReleases: [Release] {
         if showOldReleases || releases.count <= 3 { return releases }
@@ -20,30 +62,94 @@ struct RepoDetailView: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                if let desc = repo.description, !desc.isEmpty {
-                    Text(desc).font(.subheadline)
-                }
-                HStack {
-                    Label(repo.fullName, systemImage: "folder")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                    Spacer()
-                    if let urlStr = repo.htmlUrl, let url = URL(string: urlStr) {
+        mainList
+            .listStyle(.insetGrouped)
+            .navigationTitle(repo.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Menu {
                         Button {
-                            SchemeHandler.openInSafari(url)
+                            activeSheet = .newRelease
                         } label: {
-                            Label("GitHub", systemImage: "safari").font(.caption)
+                            Label("新建 Release", systemImage: "tag")
                         }
+                        Button {
+                            activeSheet = .sourceZip
+                        } label: {
+                            Label("上传源码 zip（自动解压）", systemImage: "doc.zipper")
+                        }
+                        Button {
+                            descText = displayDescription ?? ""
+                            showEditDesc = true
+                        } label: {
+                            Label("编辑项目描述", systemImage: "text.alignleft")
+                        }
+                        Button {
+                            activeSheet = .editReadme
+                        } label: {
+                            Label("编辑 README 说明", systemImage: "doc.richtext")
+                        }
+                    } label: {
+                        Image(systemName: "plus.circle")
                     }
+                    Button {
+                        Task { await loadReleases(force: true) }
+                    } label: {
+                        if loading { ProgressView() } else { Image(systemName: "arrow.clockwise") }
+                    }
+                    .disabled(loading)
                 }
-                Text("更新于 \(Fmt.dateTime(repo.updatedAt))")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
             }
+            .refreshable { await loadReleases(force: true) }
+            .task { await loadReleases(force: false) }
+            .sheet(item: $activeSheet) { item in
+                sheetContent(item)
+            }
+            .alert("编辑项目描述", isPresented: $showEditDesc) {
+                TextField("项目描述", text: $descText)
+                Button("保存") { Task { await saveDescription() } }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("会直接更新 GitHub 仓库的 About 描述。")
+            }
+            .confirmationDialog(
+                "删除 GitHub 上的这个资产？",
+                isPresented: Binding(
+                    get: { assetToDelete != nil },
+                    set: { if !$0 { assetToDelete = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("删除资产", role: .destructive) {
+                    if let a = assetToDelete {
+                        Task { await deleteAsset(a) }
+                    }
+                    assetToDelete = nil
+                }
+                Button("取消", role: .cancel) { assetToDelete = nil }
+            } message: {
+                Text(assetToDelete?.name ?? "")
+            }
+            .confirmationDialog(
+                "永久删除整个项目？",
+                isPresented: $showDeleteRepoConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("删除 \(repo.name)", role: .destructive) {
+                    Task { await deleteRepository() }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("会永久删除 GitHub 上的 \(repo.fullName) 整个仓库（含源码、Release 和全部文件），不能恢复。")
+            }
+    }
 
+    private var mainList: some View {
+        List {
+            headerSection
+            statusSections
+            managementSection
             if let err = errorMessage {
                 Section {
                     Label(err, systemImage: "exclamationmark.triangle")
@@ -51,85 +157,154 @@ struct RepoDetailView: View {
                         .foregroundColor(.red)
                 }
             }
-
-            if loading && releases.isEmpty {
-                Section {
-                    HStack { Spacer(); ProgressView(); Spacer() }
-                }
-            } else if releases.isEmpty {
-                Section {
-                    Text("没有 Release").foregroundColor(.secondary)
-                }
-            }
-
-            ForEach(visibleReleases) { release in
-                Section(header: releaseHeader(release)) {
-                    let assets = release.assets.filter { showOtherAssets || $0.packageType != .other }
-                    if assets.isEmpty {
-                        Text("没有 deb / ipa 资产")
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    }
-                    ForEach(assets) { asset in
-                        AssetRowView(
-                            asset: asset,
-                            repo: repo,
-                            release: release,
-                            onShare: { url in shareItem = ShareSheetItem(url: url) },
-                            onDeleteAsset: { asset in assetToDelete = asset }
-                        )
-                    }
-                }
-            }
-
-            if releases.count > 3 {
-                Section {
-                    Button(showOldReleases ? "收起旧版本" : "显示更早的 \(releases.count - 3) 个版本") {
-                        showOldReleases.toggle()
-                    }
-                }
-            }
-
+            releaseSections
             Section {
                 Toggle("显示其他类型资产（非 deb/ipa）", isOn: $showOtherAssets)
                     .font(.footnote)
             }
         }
-        .listStyle(.insetGrouped)
-        .navigationTitle(repo.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    Task { await loadReleases(force: true) }
-                } label: {
-                    if loading { ProgressView() } else { Image(systemName: "arrow.clockwise") }
+    }
+
+    private var headerSection: some View {
+        Section {
+            if let desc = displayDescription, !desc.isEmpty {
+                Text(desc).font(.subheadline)
+            }
+            HStack {
+                Label(repo.fullName, systemImage: "folder")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                if let urlStr = repo.htmlUrl, let url = URL(string: urlStr) {
+                    Button {
+                        SchemeHandler.openInSafari(url)
+                    } label: {
+                        Label("GitHub", systemImage: "safari").font(.caption)
+                    }
                 }
-                .disabled(loading)
+            }
+            Text("更新于 \(Fmt.dateTime(repo.updatedAt))")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var statusSections: some View {
+        if let msg = manageStatus {
+            Section {
+                Label(msg, systemImage: "checkmark.circle")
+                    .font(.caption)
+                    .foregroundColor(.green)
             }
         }
-        .refreshable { await loadReleases(force: true) }
-        .task { await loadReleases(force: false) }
-        .sheet(item: $shareItem) { item in
-            ShareSheet(items: [item.url])
+        if let err = manageError {
+            Section {
+                Label(err, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundColor(.red)
+            }
         }
-        .confirmationDialog(
-            "删除 GitHub 上的这个资产？",
-            isPresented: Binding(
-                get: { assetToDelete != nil },
-                set: { if !$0 { assetToDelete = nil } }
-            ),
-            titleVisibility: .visible
+    }
+
+    private var managementSection: some View {
+        Section(
+            header: Text("项目管理"),
+            footer: Text("上传源码 zip 会通过 GitHub Actions 自动解压并提交到默认分支（压缩包里的 .github 和 source_upload 会被忽略）。首次使用源码上传 / 删除项目若提示权限不足，请到「设置」退出登录后再重新登录授权。")
         ) {
-            Button("删除资产", role: .destructive) {
-                if let a = assetToDelete {
-                    Task { await deleteAsset(a) }
-                }
-                assetToDelete = nil
+            Button {
+                activeSheet = .newRelease
+            } label: {
+                Label("新建 / 发布 Release", systemImage: "tag")
             }
-            Button("取消", role: .cancel) { assetToDelete = nil }
-        } message: {
-            Text(assetToDelete?.name ?? "")
+            Button {
+                activeSheet = .sourceZip
+            } label: {
+                Label("上传源码 zip（自动解压）", systemImage: "doc.zipper")
+            }
+            Button {
+                descText = displayDescription ?? ""
+                showEditDesc = true
+            } label: {
+                Label("编辑项目描述", systemImage: "text.alignleft")
+            }
+            Button {
+                activeSheet = .editReadme
+            } label: {
+                Label("编辑 README 说明", systemImage: "doc.richtext")
+            }
+            Button(role: .destructive) {
+                showDeleteRepoConfirm = true
+            } label: {
+                Label(deletingRepo ? "正在删除项目…" : "删除这个项目", systemImage: "trash")
+            }
+            .disabled(deletingRepo)
+        }
+    }
+
+    @ViewBuilder
+    private var releaseSections: some View {
+        if loading && releases.isEmpty {
+            Section {
+                HStack { Spacer(); ProgressView(); Spacer() }
+            }
+        } else if releases.isEmpty {
+            Section {
+                Text("没有 Release").foregroundColor(.secondary)
+            }
+        }
+        ForEach(visibleReleases) { release in
+            releaseSection(release)
+        }
+        if releases.count > 3 {
+            Section {
+                Button(showOldReleases ? "收起旧版本" : "显示更早的 \(releases.count - 3) 个版本") {
+                    showOldReleases.toggle()
+                }
+            }
+        }
+    }
+
+    private func releaseSection(_ release: Release) -> some View {
+        let assets = release.assets.filter { showOtherAssets || $0.packageType != .other }
+        return Section(header: releaseHeader(release)) {
+            if assets.isEmpty {
+                Text("没有 deb / ipa 资产")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+            ForEach(assets) { asset in
+                AssetRowView(
+                    asset: asset,
+                    repo: repo,
+                    release: release,
+                    onShare: { url in activeSheet = .share(url) },
+                    onDeleteAsset: { target in assetToDelete = target }
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sheetContent(_ item: RepoDetailSheet) -> some View {
+        switch item {
+        case .share(let url):
+            ShareSheet(items: [url])
+        case .newRelease:
+            NewReleaseSheet(repo: repo, onPublished: {
+                manageStatus = "Release 已发布"
+                Task { await loadReleases(force: true) }
+            })
+        case .sourceZip:
+            SourceZipUploadSheet(repo: repo, onFinished: {
+                manageStatus = "源码上传流程已开始/完成"
+            })
+        case .editReadme:
+            EditReadmeSheet(repo: repo, onSaved: {
+                manageStatus = "README 已更新"
+                onUpdated?()
+            })
         }
     }
 
@@ -195,6 +370,54 @@ struct RepoDetailView: View {
             auth.handleUnauthorized()
         } catch {
             errorMessage = "删除失败: \(error.localizedDescription)"
+        }
+    }
+
+    private func saveDescription() async {
+        guard let token = auth.token else { return }
+        let clean = descText.trimmingCharacters(in: .whitespacesAndNewlines)
+        manageError = nil
+        manageStatus = nil
+        do {
+            let updated = try await GitHubAPI(token: token).updateRepo(
+                owner: repo.ownerName,
+                repo: repo.name,
+                description: clean.isEmpty ? nil : clean
+            )
+            await MainActor.run {
+                editedDescription = updated.description ?? ""
+                manageStatus = "项目描述已更新"
+            }
+            LogStore.shared.info("更新项目描述: \(repo.fullName)")
+            onUpdated?()
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            await MainActor.run {
+                manageError = "更新描述失败：" + repoManageErrorText(error)
+            }
+        }
+    }
+
+    private func deleteRepository() async {
+        guard let token = auth.token else { return }
+        deletingRepo = true
+        manageError = nil
+        manageStatus = nil
+        do {
+            try await GitHubAPI(token: token).deleteRepo(owner: repo.ownerName, repo: repo.name)
+            await MainActor.run { deletingRepo = false }
+            LogStore.shared.info("已删除项目仓库: \(repo.fullName)")
+            onDeleted?()
+            dismiss()
+        } catch APIError.unauthorized {
+            deletingRepo = false
+            auth.handleUnauthorized()
+        } catch {
+            await MainActor.run {
+                deletingRepo = false
+                manageError = "删除项目失败：" + repoManageErrorText(error)
+            }
         }
     }
 }
@@ -386,5 +609,558 @@ struct AssetRowView: View {
     private func startDownload() {
         guard let token = auth.token else { return }
         _ = dm.startReleaseAsset(asset: asset, repo: repo, release: release, token: token)
+    }
+}
+
+// MARK: - 源码 zip 自动解压工作流
+
+let sourceUnzipWorkflow = #"""
+name: source-unzip
+on:
+  push:
+    paths:
+      - 'source_upload/**'
+permissions:
+  contents: write
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Unzip source archive
+        run: |
+          set -e
+          shopt -s nullglob
+          files=(source_upload/*.zip)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "no zip to process"
+            exit 0
+          fi
+          ZIP="${files[0]}"
+          TMP=$(mktemp -d)
+          unzip -q -o "$ZIP" -d "$TMP"
+          rm -rf "$TMP/__MACOSX"
+          find "$TMP" -name '.DS_Store' -delete
+          shopt -s dotglob nullglob
+          entries=("$TMP"/*)
+          if [ ${#entries[@]} -eq 1 ] && [ -d "${entries[0]}" ]; then
+            TMP="${entries[0]}"
+          fi
+          shopt -s dotglob nullglob
+          for item in "$TMP"/*; do
+            base=$(basename "$item")
+            if [ "$base" = ".git" ] || [ "$base" = ".github" ] || [ "$base" = "source_upload" ]; then
+              continue
+            fi
+            rm -rf "./$base"
+            cp -R "$item" "./"
+          done
+          rm -rf source_upload
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no changes"
+          else
+            git commit -m "feat: upload source zip (auto unzip)"
+            git push
+          fi
+"""#
+
+// MARK: - 上传源码 zip Sheet
+
+struct SourceZipUploadSheet: View {
+    let repo: Repo
+    var onFinished: (() -> Void)? = nil
+
+    @EnvironmentObject var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showPicker = false
+    @State private var pickedURL: URL?
+    @State private var pickedName = ""
+    @State private var pickedSize: Int64 = 0
+    @State private var working = false
+    @State private var statusText: String?
+    @State private var errorText: String?
+
+    private let workflowPath = ".github/workflows/source-unzip.yml"
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section(header: Text("上传源码 zip")) {
+                    Text("选择一个 zip 源码包，上传后由 GitHub Actions 自动解压到仓库根目录并提交，覆盖同名文件。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                    Button {
+                        errorText = nil
+                        showPicker = true
+                    } label: {
+                        Label(pickedName.isEmpty ? "选择 zip 文件" : pickedName, systemImage: "doc.zipper")
+                    }
+                    .disabled(working)
+                    if !pickedName.isEmpty {
+                        Text("大小：\(Fmt.bytes(pickedSize))")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Button {
+                        Task { await uploadAndUnzip() }
+                    } label: {
+                        Label(working ? "正在处理…" : "上传并自动解压", systemImage: "arrow.up.doc")
+                    }
+                    .disabled(working || pickedURL == nil)
+                }
+
+                if working || statusText != nil || errorText != nil {
+                    Section {
+                        if let s = statusText {
+                            HStack(spacing: 8) {
+                                if working { ProgressView() }
+                                Text(s)
+                                    .font(.caption)
+                                    .foregroundColor(working ? .secondary : .green)
+                            }
+                        }
+                        if let e = errorText {
+                            Label(e, systemImage: "exclamationmark.triangle")
+                                .font(.footnote)
+                                .foregroundColor(.red)
+                        }
+                    }
+                }
+
+                Section(footer: Text("首次使用会在仓库里创建 .github/workflows/source-unzip.yml；压缩包里的 .github 和 source_upload 目录会被忽略；建议 zip 不超过 50 MB。若提示缺少 workflow 权限，请到「设置」退出登录后重新登录授权。")) {
+                    EmptyView()
+                }
+            }
+            .navigationTitle("上传源码 zip")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("关闭") { dismiss() }
+                        .disabled(working)
+                }
+            }
+            .sheet(isPresented: $showPicker) {
+                AnyFilePicker(allowedTypes: [.data], allowsMultiple: false) { urls in
+                    showPicker = false
+                    guard let url = urls.first else { return }
+                    pickedURL = url
+                    pickedName = url.lastPathComponent
+                    let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+                    pickedSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+                    errorText = nil
+                    statusText = nil
+                }
+            }
+        }
+    }
+
+    private func uploadAndUnzip() async {
+        guard let url = pickedURL, let token = auth.token else { return }
+        let name = url.lastPathComponent
+        guard name.lowercased().hasSuffix(".zip") else {
+            errorText = "只能上传 .zip 文件（选中的是 \(name)）"
+            return
+        }
+        working = true
+        errorText = nil
+        statusText = "正在准备…"
+
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            if url.path.hasPrefix(NSTemporaryDirectory()) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+
+        do {
+            let data = try Data(contentsOf: url)
+            guard !data.isEmpty else {
+                errorText = "zip 文件是空的或读不到内容"
+                working = false
+                return
+            }
+            guard data.count <= 50 * 1024 * 1024 else {
+                errorText = "文件有 \(Fmt.bytes(Int64(data.count)))，超过 50 MB 不支持在 App 内上传"
+                working = false
+                return
+            }
+            let api = GitHubAPI(token: token)
+
+            statusText = "正在检查 Actions 工作流…"
+            if try await api.fileInfo(owner: repo.ownerName, repo: repo.name, path: workflowPath) == nil {
+                try await api.putFile(
+                    owner: repo.ownerName,
+                    repo: repo.name,
+                    path: workflowPath,
+                    data: Data(sourceUnzipWorkflow.utf8),
+                    message: "chore: add source-unzip workflow",
+                    sha: nil
+                )
+            }
+
+            let safeName = CacheStore.sanitizeFilename(name)
+            let uploadPath = "source_upload/\(safeName)"
+            let existing = try await api.fileInfo(owner: repo.ownerName, repo: repo.name, path: uploadPath)
+
+            statusText = "正在上传 \(name)（\(Fmt.bytes(Int64(data.count)))）…"
+            try await api.putFile(
+                owner: repo.ownerName,
+                repo: repo.name,
+                path: uploadPath,
+                data: data,
+                message: "chore: upload source \(name)",
+                sha: existing?.sha
+            )
+
+            statusText = "上传成功，Actions 正在解压并提交源码（约 1 分钟）…"
+            var done = false
+            for _ in 0..<24 {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                let remaining = try await api.fileInfo(owner: repo.ownerName, repo: repo.name, path: uploadPath)
+                if remaining == nil {
+                    done = true
+                    break
+                }
+            }
+            if done {
+                statusText = "解压完成，源码已自动更新到仓库根目录"
+            } else {
+                statusText = "上传成功，但 2 分钟内还没检测到 Actions 完成；请确认仓库已启用 Actions，稍后到 GitHub 页面查看。"
+            }
+            LogStore.shared.info("源码 zip 上传流程结束: \(repo.fullName) / \(name) done=\(done)")
+            onFinished?()
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            errorText = "上传失败：" + repoManageErrorText(error)
+        }
+        working = false
+    }
+}
+
+// MARK: - 新建 Release Sheet
+
+struct NewReleaseSheet: View {
+    let repo: Repo
+    var onPublished: () -> Void
+
+    @EnvironmentObject var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var tag = ""
+    @State private var title = ""
+    @State private var notes = ""
+    @State private var prerelease = false
+    @State private var files: [URL] = []
+    @State private var showPicker = false
+    @State private var publishing = false
+    @State private var progressText: String?
+    @State private var errorText: String?
+
+    private var trimmedTag: String {
+        tag.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section(header: Text("版本信息")) {
+                    TextField("版本号（必填，如 v1.2.0）", text: $tag)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                    TextField("标题（可选）", text: $title)
+                    Toggle("预发布版本", isOn: $prerelease)
+                }
+
+                Section(header: Text("更新说明")) {
+                    TextEditor(text: $notes)
+                        .frame(minHeight: 110)
+                }
+
+                Section(header: Text("Release 附件（ipa / deb / zip 等，可多选）")) {
+                    Button {
+                        showPicker = true
+                    } label: {
+                        Label("选择要上传的文件", systemImage: "paperclip")
+                    }
+                    .disabled(publishing)
+                    ForEach(files.indices, id: \.self) { idx in
+                        HStack(spacing: 8) {
+                            Image(systemName: "doc")
+                                .foregroundColor(.secondary)
+                            Text(files[idx].lastPathComponent)
+                                .font(.footnote)
+                                .lineLimit(1)
+                            Spacer()
+                            Button(role: .destructive) {
+                                files.remove(at: idx)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(publishing)
+                        }
+                    }
+                }
+
+                if publishing || progressText != nil || errorText != nil {
+                    Section {
+                        if let p = progressText {
+                            HStack(spacing: 8) {
+                                if publishing { ProgressView() }
+                                Text(p)
+                                    .font(.caption)
+                                    .foregroundColor(publishing ? .secondary : .green)
+                            }
+                        }
+                        if let e = errorText {
+                            Label(e, systemImage: "exclamationmark.triangle")
+                                .font(.footnote)
+                                .foregroundColor(.red)
+                        }
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await publish() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text(publishing ? "正在发布…" : "发布 Release")
+                                .bold()
+                            Spacer()
+                        }
+                    }
+                    .disabled(publishing || trimmedTag.isEmpty)
+                }
+            }
+            .navigationTitle("新建 Release")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("取消") {
+                        cleanupFiles()
+                        dismiss()
+                    }
+                    .disabled(publishing)
+                }
+            }
+            .sheet(isPresented: $showPicker) {
+                AnyFilePicker(allowedTypes: [.data], allowsMultiple: true) { urls in
+                    showPicker = false
+                    for u in urls {
+                        if !files.contains(where: { $0.lastPathComponent == u.lastPathComponent }) {
+                            files.append(u)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func cleanupFiles() {
+        for url in files where url.path.hasPrefix(NSTemporaryDirectory()) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func publish() async {
+        guard let token = auth.token else { return }
+        let cleanTag = trimmedTag
+        guard !cleanTag.isEmpty else { return }
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        publishing = true
+        errorText = nil
+        progressText = "正在创建 Release…"
+
+        do {
+            let api = GitHubAPI(token: token)
+            let rel = try await api.createRelease(
+                owner: repo.ownerName,
+                repo: repo.name,
+                tag: cleanTag,
+                name: cleanTitle.isEmpty ? cleanTag : cleanTitle,
+                body: notes,
+                prerelease: prerelease
+            )
+
+            for (idx, url) in files.enumerated() {
+                progressText = "正在上传附件 \(idx + 1)/\(files.count)：\(url.lastPathComponent)"
+                let scoped = url.startAccessingSecurityScopedResource()
+                do {
+                    let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+                    let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+                    guard size > 0 else {
+                        throw NSError(domain: "PackageHub", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(url.lastPathComponent) 是空文件或读不到内容"])
+                    }
+                    _ = try await api.uploadReleaseAsset(
+                        owner: repo.ownerName,
+                        repo: repo.name,
+                        releaseId: rel.id,
+                        fileName: url.lastPathComponent,
+                        fileURL: url,
+                        fileSize: size
+                    )
+                    if scoped { url.stopAccessingSecurityScopedResource() }
+                    if url.path.hasPrefix(NSTemporaryDirectory()) {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                } catch {
+                    if scoped { url.stopAccessingSecurityScopedResource() }
+                    throw error
+                }
+            }
+
+            progressText = nil
+            LogStore.shared.info("发布 Release 成功: \(repo.fullName) \(cleanTag)，附件 \(files.count) 个")
+            await MainActor.run {
+                publishing = false
+                onPublished()
+                dismiss()
+            }
+        } catch APIError.unauthorized {
+            publishing = false
+            auth.handleUnauthorized()
+        } catch {
+            await MainActor.run {
+                publishing = false
+                progressText = nil
+                errorText = "发布失败：" + repoManageErrorText(error)
+                cleanupFiles()
+            }
+        }
+    }
+}
+
+// MARK: - 编辑 README Sheet
+
+struct EditReadmeSheet: View {
+    let repo: Repo
+    var onSaved: () -> Void
+
+    @EnvironmentObject var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var text = ""
+    @State private var existingSHA: String?
+    @State private var loading = true
+    @State private var saving = false
+    @State private var loadError: String?
+    @State private var saveError: String?
+
+    var body: some View {
+        NavigationView {
+            VStack(spacing: 0) {
+                if loading {
+                    Spacer()
+                    ProgressView("正在读取 README…")
+                    Spacer()
+                } else if let err = loadError {
+                    Spacer()
+                    VStack(spacing: 10) {
+                        Text(err)
+                            .font(.footnote)
+                            .foregroundColor(.red)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal)
+                        Button("重试") { Task { await load() } }
+                            .buttonStyle(.bordered)
+                    }
+                    Spacer()
+                } else {
+                    TextEditor(text: $text)
+                        .font(.system(.footnote, design: .monospaced))
+                        .padding(8)
+                        .disabled(saving)
+                }
+                if let err = saveError {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundColor(.red)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                }
+            }
+            .navigationTitle("编辑 README")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("取消") { dismiss() }
+                        .disabled(saving)
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(saving ? "保存中…" : "保存") {
+                        Task { await save() }
+                    }
+                    .disabled(loading || saving || loadError != nil)
+                }
+            }
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        guard let token = auth.token else { return }
+        loading = true
+        loadError = nil
+        do {
+            let got = try await GitHubAPI(token: token).getFileText(owner: repo.ownerName, repo: repo.name, path: "README.md")
+            await MainActor.run {
+                if let got = got {
+                    existingSHA = got.sha
+                    text = got.text
+                } else {
+                    existingSHA = nil
+                    text = "# \(repo.name)\n\n\(repo.description ?? "")\n"
+                }
+                loading = false
+            }
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            await MainActor.run {
+                loading = false
+                loadError = "读取 README 失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func save() async {
+        guard let token = auth.token else { return }
+        saving = true
+        saveError = nil
+        do {
+            try await GitHubAPI(token: token).putFile(
+                owner: repo.ownerName,
+                repo: repo.name,
+                path: "README.md",
+                data: Data(text.utf8),
+                message: "docs: update README.md",
+                sha: existingSHA
+            )
+            LogStore.shared.info("更新 README 成功: \(repo.fullName)")
+            await MainActor.run {
+                saving = false
+                onSaved()
+                dismiss()
+            }
+        } catch APIError.unauthorized {
+            saving = false
+            auth.handleUnauthorized()
+        } catch {
+            await MainActor.run {
+                saving = false
+                saveError = "保存失败：" + repoManageErrorText(error)
+            }
+        }
     }
 }

@@ -14,7 +14,10 @@ struct SettingsView: View {
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("GitHub 账号")) {
+                Section(
+                    header: Text("GitHub 账号"),
+                    footer: Text("项目管理里的源码 zip 上传（Actions 自动解压）需要 workflow 权限，删除项目需要 delete_repo 权限。旧登录如果提示权限不足，退出登录后重新登录即可授予新权限。")
+                ) {
                     HStack {
                         Image(systemName: "person.crop.circle.fill")
                             .foregroundColor(.accentColor)

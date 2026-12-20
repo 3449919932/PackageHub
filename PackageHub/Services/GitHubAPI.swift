@@ -196,7 +196,7 @@ struct GitHubAPI {
         }
     }
 
-    func createRelease(owner: String, repo: String, tag: String, name: String, body: String) async throws -> Release {
+    func createRelease(owner: String, repo: String, tag: String, name: String, body: String, prerelease: Bool = false) async throws -> Release {
         guard var req = makeRequest("repos/\(owner)/\(repo)/releases", method: "POST") else {
             throw APIError.invalidResponse
         }
@@ -205,7 +205,7 @@ struct GitHubAPI {
             "name": name,
             "body": body,
             "draft": false,
-            "prerelease": false
+            "prerelease": prerelease
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: obj)
         let (data, _) = try await perform(req)
@@ -221,6 +221,47 @@ struct GitHubAPI {
         req.httpBody = try JSONSerialization.data(withJSONObject: obj)
         let (data, _) = try await perform(req)
         return try decode(Repo.self, from: data)
+    }
+
+    /// 修改仓库描述（About）。
+    func updateRepo(owner: String, repo: String, description: String?) async throws -> Repo {
+        guard var req = makeRequest("repos/\(owner)/\(repo)", method: "PATCH") else {
+            throw APIError.invalidResponse
+        }
+        let obj: [String: Any] = ["description": description ?? ""]
+        req.httpBody = try JSONSerialization.data(withJSONObject: obj)
+        let (data, _) = try await perform(req)
+        return try decode(Repo.self, from: data)
+    }
+
+    /// 删除整个仓库（需要 delete_repo 权限）。
+    func deleteRepo(owner: String, repo: String) async throws {
+        guard let req = makeRequest("repos/\(owner)/\(repo)", method: "DELETE") else {
+            throw APIError.invalidResponse
+        }
+        _ = try await perform(req)
+    }
+
+    /// 读取仓库文本文件内容（base64 解码）；不存在返回 nil。
+    func getFileText(owner: String, repo: String, path: String) async throws -> (sha: String, text: String)? {
+        guard let req = makeRequest("repos/\(owner)/\(repo)/contents/\(path)") else {
+            throw APIError.invalidResponse
+        }
+        do {
+            let (data, _) = try await perform(req)
+            struct FileContent: Decodable {
+                let sha: String
+                let content: String?
+                let encoding: String?
+            }
+            let fc = try decode(FileContent.self, from: data)
+            guard let content = fc.content else { return (fc.sha, "") }
+            let clean = content.replacingOccurrences(of: "\n", with: "")
+            let decoded = Data(base64Encoded: clean).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            return (fc.sha, decoded)
+        } catch APIError.http(let status, _) where status == 404 {
+            return nil
+        }
     }
 
     /// 上传 Release 资产（任意类型，最大 2GB），走 uploads.github.com，从文件流式上传不占内存。

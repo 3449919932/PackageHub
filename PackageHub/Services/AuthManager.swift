@@ -75,7 +75,7 @@ final class AuthManager: ObservableObject {
         req.timeoutInterval = 30
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: String] = ["client_id": AppConfig.gitHubClientID, "scope": "repo"]
+        let body: [String: String] = ["client_id": AppConfig.gitHubClientID, "scope": "repo workflow delete_repo"]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         do {
