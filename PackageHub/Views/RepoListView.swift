@@ -55,6 +55,29 @@ struct RepoListView: View {
     var body: some View {
         NavigationView {
             List {
+                Section {
+                    NavigationLink(destination: PublicExploreView()) {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                    .frame(width: 42, height: 42)
+                                Image(systemName: "globe")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundColor(.white)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("发现开源项目").font(.headline)
+                                Text("打开别人分享的 GitHub 链接，或搜索关键词看源码 / Release")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
                 if settings.showRateLimit, let info = rateLimit.info {
                     Section {
                         HStack(spacing: 8) {
@@ -1846,6 +1869,1074 @@ struct CreateRepoSheet: View {
                 creating = false
                 errorText = "创建失败：\(error.localizedDescription)"
             }
+        }
+    }
+}
+
+
+// MARK: - 发现开源项目（打开他人分享的 GitHub 链接 / 搜索公开仓库）
+
+struct GitHubRepoRef: Equatable, Hashable {
+    let owner: String
+    let repo: String
+    var fullName: String { "\(owner)/\(repo)" }
+}
+
+private func isValidGitHubSegment(_ s: String) -> Bool {
+    guard !s.isEmpty else { return false }
+    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._")
+    return s.unicodeScalars.allSatisfy { allowed.contains($0) }
+}
+
+/// 支持完整 GitHub 链接（带 /tree、/releases 等后缀）以及 owner/repo 简写。
+func parseGitHubRepoLink(_ raw: String) -> GitHubRepoRef? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+
+    let lower = trimmed.lowercased()
+    if !lower.hasPrefix("http://") && !lower.hasPrefix("https://") && !lower.hasPrefix("github.com") && !lower.hasPrefix("www.github.com") {
+        let parts = trimmed.split(separator: "/", omittingEmptySubsequences: true)
+        if parts.count == 2 {
+            let owner = String(parts[0])
+            let repo = String(parts[1]).replacingOccurrences(of: ".git", with: "")
+            if isValidGitHubSegment(owner) && isValidGitHubSegment(repo) {
+                return GitHubRepoRef(owner: owner, repo: repo)
+            }
+        }
+        return nil
+    }
+
+    var s = trimmed
+    if !lower.hasPrefix("http://") && !lower.hasPrefix("https://") {
+        s = "https://" + trimmed
+    }
+    guard let comps = URLComponents(string: s),
+          let host = comps.host?.lowercased(),
+          host == "github.com" || host == "www.github.com" else { return nil }
+    let parts = comps.path.split(separator: "/").map(String.init)
+    guard parts.count >= 2 else { return nil }
+    let owner = parts[0]
+    let repo = parts[1].replacingOccurrences(of: ".git", with: "")
+    guard isValidGitHubSegment(owner), isValidGitHubSegment(repo) else { return nil }
+    return GitHubRepoRef(owner: owner, repo: repo)
+}
+
+struct PublicExploreView: View {
+    @EnvironmentObject var auth: AuthManager
+
+    @State private var query = ""
+    @State private var results: [Repo] = []
+    @State private var loading = false
+    @State private var loadingMore = false
+    @State private var errorMessage: String?
+    @State private var searched = false
+    @State private var nextPage: Int? = nil
+    @State private var totalCount = 0
+
+    private let suggestionKeywords = ["TrollStore", "theos", "Sileo", "SwiftUI"]
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var parsedLink: GitHubRepoRef? {
+        parseGitHubRepoLink(trimmedQuery)
+    }
+
+    var body: some View {
+        List {
+            if let ref = parsedLink {
+                Section(header: Text("检测到 GitHub 链接")) {
+                    NavigationLink(destination: PublicRepoDetailView(owner: ref.owner, repoName: ref.repo)) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "link.circle.fill")
+                                .font(.title2)
+                                .foregroundColor(.accentColor)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(ref.fullName).font(.headline).lineLimit(1)
+                                Text("点按打开公开仓库，查看源码和 Release")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !searched && parsedLink == nil {
+                Section(header: Text("怎么用")) {
+                    Label("在顶部搜索框粘贴 github.com/owner/repo 链接，直接打开别人的项目", systemImage: "link")
+                        .font(.footnote)
+                    Label("或者输入关键词（如 TrollStore、theos）搜索公开仓库", systemImage: "magnifyingglass")
+                        .font(.footnote)
+                    Label("打开后可浏览源码文件、README 和 Release 资产", systemImage: "shippingbox")
+                        .font(.footnote)
+                }
+                Section(header: Text("试试搜索")) {
+                    ForEach(suggestionKeywords, id: \.self) { word in
+                        Button {
+                            query = word
+                            Task { await search(reset: true) }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+                                Text(word)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let err = errorMessage {
+                Section {
+                    Label(err, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundColor(.red)
+                }
+            }
+
+            if loading && results.isEmpty {
+                Section {
+                    HStack { Spacer(); ProgressView(); Spacer() }
+                }
+            }
+
+            if searched && parsedLink == nil {
+                Section(header: Text(totalCount > 0 ? "找到约 \(totalCount) 个仓库" : "搜索结果")) {
+                    if results.isEmpty && !loading {
+                        Text("没有找到匹配的开源项目，换个关键词试试")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                    ForEach(results) { repo in
+                        NavigationLink(destination: PublicRepoDetailView(owner: repo.ownerName, repoName: repo.name)) {
+                            PublicRepoRow(repo: repo)
+                        }
+                    }
+                    if let page = nextPage {
+                        Button {
+                            Task { await loadMore(page) }
+                        } label: {
+                            HStack {
+                                Spacer()
+                                if loadingMore { ProgressView() } else { Text("加载更多（第 \(page) 页）") }
+                                Spacer()
+                            }
+                        }
+                        .disabled(loadingMore)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("发现开源")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索关键词，或粘贴 GitHub 链接")
+        .onSubmit(of: .search) {
+            Task { await search(reset: true) }
+        }
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                if loading { ProgressView() }
+            }
+        }
+    }
+
+    private func search(reset: Bool) async {
+        let q = trimmedQuery
+        guard !q.isEmpty, parseGitHubRepoLink(q) == nil, let token = auth.token, !loading else { return }
+        loading = true
+        errorMessage = nil
+        searched = true
+        if reset {
+            results = []
+            totalCount = 0
+            nextPage = nil
+        }
+        defer { loading = false }
+
+        do {
+            let page = try await GitHubAPI(token: token).searchRepositories(query: q, page: 1)
+            results = page.items
+            nextPage = page.nextPage
+            totalCount = page.totalCount
+            LogStore.shared.info("搜索开源仓库「\(q)」成功：\(page.items.count) 个结果")
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            errorMessage = error.localizedDescription
+            LogStore.shared.error("搜索开源仓库失败: \(error.localizedDescription)")
+        }
+    }
+
+    private func loadMore(_ page: Int) async {
+        guard let token = auth.token, !loadingMore, !loading else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        do {
+            let res = try await GitHubAPI(token: token).searchRepositories(query: trimmedQuery, page: page)
+            let existing = Set(results.map { $0.id })
+            results.append(contentsOf: res.items.filter { !existing.contains($0.id) })
+            nextPage = res.nextPage
+            totalCount = res.totalCount
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct PublicRepoRow: View {
+    let repo: Repo
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: "shippingbox.fill")
+                    .font(.caption)
+                    .foregroundColor(.accentColor)
+                Text(repo.fullName)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
+            if let d = repo.description, !d.isEmpty {
+                Text(d)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+            HStack(spacing: 10) {
+                if let stars = repo.stargazersCount {
+                    Label("\(stars)", systemImage: "star")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                if let forks = repo.forksCount {
+                    Label("\(forks)", systemImage: "arrow.triangle.branch")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                if let lang = repo.language, !lang.isEmpty {
+                    Text(lang)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                Text("更新 \(Fmt.day(repo.updatedAt))")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+struct PublicRepoDetailView: View {
+    let owner: String
+    let repoName: String
+
+    @EnvironmentObject var auth: AuthManager
+
+    @State private var repo: Repo?
+    @State private var releases: [Release] = []
+    @State private var readmeText: String?
+    @State private var readmePath = "README.md"
+    @State private var loadingRepo = false
+    @State private var loadingReadme = false
+    @State private var loadingReleases = false
+    @State private var errorMessage: String?
+    @State private var readmeError: String?
+    @State private var releaseError: String?
+    @State private var showAllReleases = false
+    @State private var copiedLink = false
+    @State private var shareItem: ShareSheetItem?
+
+    private var visibleReleases: [Release] {
+        if showAllReleases || releases.count <= 4 { return releases }
+        return Array(releases.prefix(4))
+    }
+
+    var body: some View {
+        List {
+            if loadingRepo && repo == nil {
+                Section {
+                    HStack { Spacer(); ProgressView(); Spacer() }
+                }
+            }
+            if let err = errorMessage, repo == nil {
+                Section {
+                    Label(err, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundColor(.red)
+                    Button("重试") { Task { await loadAll() } }
+                }
+            }
+            if let repo = repo {
+                repoHeaderSection(repo)
+                Section(header: Text("源码")) {
+                    NavigationLink(destination: RepoSourceBrowserView(repo: repo)) {
+                        Label("浏览源码文件", systemImage: "folder")
+                    }
+                }
+                readmeSection
+            }
+            releaseSections
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(repo?.name ?? repoName)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    Task { await loadAll() }
+                } label: {
+                    if loadingRepo || loadingReleases { ProgressView() } else { Image(systemName: "arrow.clockwise") }
+                }
+                .disabled(loadingRepo)
+            }
+        }
+        .refreshable { await loadAll() }
+        .task {
+            if repo == nil { await loadAll() }
+        }
+        .sheet(item: $shareItem) { item in
+            ShareSheet(items: [item.url])
+        }
+    }
+
+    private func repoHeaderSection(_ repo: Repo) -> some View {
+        Section {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 42, height: 42)
+                    Image(systemName: repo.isPrivate ? "lock.fill" : "shippingbox.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(repo.fullName)
+                        .font(.headline)
+                        .lineLimit(2)
+                    if repo.isPrivate {
+                        Badge(text: "私有仓库（你有访问权限）", color: .orange)
+                    } else {
+                        Badge(text: "公开仓库", color: .green)
+                    }
+                }
+            }
+            if let d = repo.description, !d.isEmpty {
+                Text(d).font(.subheadline)
+            }
+            HStack(spacing: 14) {
+                if let stars = repo.stargazersCount {
+                    Label("\(stars) Star", systemImage: "star")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                if let forks = repo.forksCount {
+                    Label("\(forks) Fork", systemImage: "arrow.triangle.branch")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                if let lang = repo.language, !lang.isEmpty {
+                    Label(lang, systemImage: "chevron.left.forwardslash.chevron.right")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+            HStack {
+                Text("更新于 \(Fmt.dateTime(repo.updatedAt))")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Button {
+                    if let link = repo.htmlUrl {
+                        UIPasteboard.general.string = link
+                        copiedLink = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copiedLink = false }
+                    }
+                } label: {
+                    Label(copiedLink ? "已复制链接" : "复制链接", systemImage: "link")
+                        .font(.caption)
+                }
+            }
+            if let urlStr = repo.htmlUrl, let url = URL(string: urlStr) {
+                Button {
+                    SchemeHandler.openInSafari(url)
+                } label: {
+                    Label("在浏览器打开 GitHub", systemImage: "safari")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var readmeSection: some View {
+        Section(header: Text("README")) {
+            if loadingReadme && readmeText == nil {
+                HStack { Spacer(); ProgressView(); Spacer() }
+            } else if let text = readmeText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let preview = String(text.prefix(1200))
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(preview)
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                        .lineLimit(18)
+                    NavigationLink(destination: PlainTextView(title: readmePath, text: text, monospaced: false)) {
+                        Label("查看 README 全文", systemImage: "doc.richtext")
+                            .font(.footnote)
+                    }
+                }
+            } else if let err = readmeError {
+                Label(err, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundColor(.red)
+            } else if !loadingReadme {
+                Text("没有找到 README")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var releaseSections: some View {
+        if loadingReleases && releases.isEmpty {
+            Section {
+                HStack { Spacer(); ProgressView(); Spacer() }
+            }
+        } else if let err = releaseError {
+            Section(header: Text("Release")) {
+                Label(err, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundColor(.red)
+                if let repo = repo {
+                    Button("重新加载 Release") { Task { await loadReleases(repo: repo) } }
+                }
+            }
+        } else if repo != nil && releases.isEmpty && !loadingReleases {
+            Section(header: Text("Release")) {
+                Text("这个仓库没有发布 Release")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        }
+        if let repo = repo {
+            ForEach(visibleReleases) { release in
+                Section(header: releaseHeader(release)) {
+                    if release.assets.isEmpty {
+                        Text("这个版本没有可下载附件")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                    ForEach(release.assets) { asset in
+                        PublicAssetRowView(
+                            asset: asset,
+                            repo: repo,
+                            release: release,
+                            onShare: { url in shareItem = ShareSheetItem(url: url) }
+                        )
+                    }
+                }
+            }
+            if releases.count > 4 {
+                Section {
+                    Button(showAllReleases ? "收起旧版本" : "显示更早的 \(releases.count - 4) 个版本") {
+                        showAllReleases.toggle()
+                    }
+                }
+            }
+        }
+    }
+
+    private func releaseHeader(_ release: Release) -> some View {
+        let date = release.publishedAt ?? release.createdAt
+        return HStack(spacing: 6) {
+            Text(release.tagName).font(.headline)
+            if release.prerelease { Badge(text: "预发布", color: .orange) }
+            Spacer()
+            Text(Fmt.day(date)).font(.caption).foregroundColor(.secondary)
+        }
+        .textCase(nil)
+    }
+
+    private func loadAll() async {
+        guard let token = auth.token, !loadingRepo else { return }
+        loadingRepo = true
+        errorMessage = nil
+        do {
+            let r = try await GitHubAPI(token: token).getRepo(owner: owner, repo: repoName)
+            repo = r
+            loadingRepo = false
+            LogStore.shared.info("打开开源仓库: \(r.fullName)")
+            await loadReadme(repo: r)
+            await loadReleases(repo: r)
+        } catch APIError.unauthorized {
+            loadingRepo = false
+            auth.handleUnauthorized()
+        } catch {
+            loadingRepo = false
+            errorMessage = error.localizedDescription
+            LogStore.shared.error("打开仓库失败 \(owner)/\(repoName): \(error.localizedDescription)")
+        }
+    }
+
+    private func loadReadme(repo: Repo) async {
+        guard let token = auth.token else { return }
+        loadingReadme = true
+        readmeError = nil
+        defer { loadingReadme = false }
+        let api = GitHubAPI(token: token)
+        let candidates = ["README.md", "README.markdown", "README.rst", "README.txt", "readme.md", "Readme.md", "README"]
+        do {
+            for path in candidates {
+                if let res = try await api.getFileText(owner: repo.ownerName, repo: repo.name, path: path) {
+                    readmeText = res.text
+                    readmePath = path
+                    return
+                }
+            }
+            readmeText = nil
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            readmeError = error.localizedDescription
+        }
+    }
+
+    private func loadReleases(repo: Repo) async {
+        guard let token = auth.token, !loadingReleases else { return }
+        loadingReleases = true
+        releaseError = nil
+        defer { loadingReleases = false }
+        do {
+            let res = try await GitHubAPI(token: token).releases(owner: repo.ownerName, repo: repo.name, etag: nil)
+            switch res {
+            case .notModified:
+                break
+            case .ok(let list, _):
+                releases = list
+            }
+        } catch APIError.http(let status, _) where status == 404 {
+            releases = []
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            releaseError = error.localizedDescription
+        }
+    }
+}
+
+struct PublicAssetRowView: View {
+    let asset: ReleaseAsset
+    let repo: Repo
+    let release: Release
+    var onShare: (URL) -> Void
+
+    @EnvironmentObject var auth: AuthManager
+    @ObservedObject var dm = DownloadManager.shared
+    @State private var copiedLink = false
+
+    private var key: String { "asset-\(asset.id)" }
+
+    var body: some View {
+        let state = dm.states[key]
+        let localURL = dm.localURL(for: key)
+        let downloaded = localURL != nil
+        let isDownloading = state?.phase == .downloading
+        let expected = asset.expectedSHA256
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: typeIcon)
+                    .foregroundColor(typeColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(asset.name)
+                        .font(.subheadline)
+                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        Badge(text: asset.packageType.label, color: typeColor)
+                        Text(Fmt.bytes(asset.size))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        if let exp = expected {
+                            Text("digest \(Fmt.shortHash(exp))")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                Spacer()
+                Menu {
+                    if let link = asset.browserDownloadUrl {
+                        Button {
+                            UIPasteboard.general.string = link
+                            copiedLink = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copiedLink = false }
+                        } label: {
+                            Label(copiedLink ? "已复制直链" : "复制直链", systemImage: "link")
+                        }
+                        if let url = URL(string: link) {
+                            Button {
+                                SchemeHandler.openInSafari(url)
+                            } label: {
+                                Label("在浏览器打开下载页", systemImage: "safari")
+                            }
+                        }
+                    }
+                    if downloaded {
+                        Button {
+                            if let url = localURL { onShare(url) }
+                        } label: {
+                            Label("分享文件", systemImage: "square.and.arrow.up")
+                        }
+                        Button {
+                            dm.verify(key: key, expected: expected)
+                        } label: {
+                            Label("校验 SHA256", systemImage: "checkmark.seal")
+                        }
+                        Button(role: .destructive) {
+                            dm.deleteLocal(key: key)
+                        } label: {
+                            Label("删除本地文件", systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if copiedLink {
+                Label("已复制直链到剪贴板", systemImage: "checkmark.circle.fill")
+                    .font(.caption2)
+                    .foregroundColor(.green)
+            }
+
+            if let st = state, st.phase == .downloading {
+                VStack(alignment: .leading, spacing: 2) {
+                    ProgressView(value: st.progress)
+                    Text("下载中 \(Int(st.progress * 100))% · \(Fmt.bytes(st.receivedBytes)) / \(st.totalBytes > 0 ? Fmt.bytes(st.totalBytes) : "?")")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            } else if let st = state, case .failed(let msg) = st.phase {
+                Label("下载失败: \(msg)", systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundColor(.red)
+                Button("重试下载") { startDownload() }
+                    .font(.caption)
+            } else if downloaded {
+                HStack(spacing: 10) {
+                    if asset.packageType == .ipa {
+                        Button {
+                            installIPA(localURL: localURL)
+                        } label: {
+                            Label("TrollStore 安装", systemImage: "square.and.arrow.down")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Button {
+                            if let url = localURL { onShare(url) }
+                        } label: {
+                            Label(asset.packageType == .deb ? "分享到 Sileo" : "分享文件", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    Button("校验") { dm.verify(key: key, expected: expected) }
+                        .buttonStyle(.bordered)
+                    Spacer()
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundColor(.green)
+                    Text("已下载")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .font(.caption)
+            } else {
+                Button {
+                    startDownload()
+                } label: {
+                    Label("下载", systemImage: "arrow.down.circle")
+                }
+                .buttonStyle(.bordered)
+                .font(.caption)
+            }
+
+            if let vs = dm.verifyStates[key] {
+                VerifyBadge(state: vs)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var typeIcon: String {
+        switch asset.packageType {
+        case .ipa: return "square.and.arrow.down"
+        case .deb: return "shippingbox"
+        case .other: return "doc"
+        }
+    }
+
+    private var typeColor: Color {
+        switch asset.packageType {
+        case .ipa: return .blue
+        case .deb: return .purple
+        case .other: return .secondary
+        }
+    }
+
+    private func installIPA(localURL: URL?) {
+        if !repo.isPrivate,
+           let urlStr = asset.browserDownloadUrl,
+           let remote = URL(string: urlStr),
+           let tsURL = SchemeHandler.trollStoreInstallURL(for: remote) {
+            SchemeHandler.open(tsURL)
+            return
+        }
+        if let localURL = localURL {
+            onShare(localURL)
+        }
+    }
+
+    private func startDownload() {
+        guard let token = auth.token else { return }
+        _ = dm.startReleaseAsset(asset: asset, repo: repo, release: release, token: token)
+    }
+}
+
+// MARK: - 源码浏览与文件查看
+
+struct PlainTextView: View {
+    let title: String
+    let text: String
+    var monospaced: Bool = true
+
+    var body: some View {
+        ScrollView {
+            Text(text)
+                .font(monospaced ? .system(.footnote, design: .monospaced) : .system(size: 14))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct RepoChildItem: Identifiable {
+    let name: String
+    let path: String
+    let isDirectory: Bool
+    let size: Int64?
+    var id: String { (isDirectory ? "d:" : "f:") + path }
+}
+
+struct RepoSourceBrowserView: View {
+    let repo: Repo
+    let presetEntries: [GitHubAPI.RepoTreeEntry]?
+    let currentPath: String
+
+    @EnvironmentObject var auth: AuthManager
+    @State private var entries: [GitHubAPI.RepoTreeEntry] = []
+    @State private var loaded = false
+    @State private var loading = false
+    @State private var errorMessage: String?
+    @State private var truncated = false
+    @State private var filter = ""
+
+    init(repo: Repo, entries: [GitHubAPI.RepoTreeEntry]? = nil, path: String = "") {
+        self.repo = repo
+        self.presetEntries = entries
+        self.currentPath = path
+        _entries = State(initialValue: entries ?? [])
+        _loaded = State(initialValue: entries != nil)
+    }
+
+    private var allEntries: [GitHubAPI.RepoTreeEntry] {
+        presetEntries ?? entries
+    }
+
+    private var directoryPrefix: String {
+        currentPath.isEmpty ? "" : currentPath + "/"
+    }
+
+    private var parentPath: String {
+        let comps = currentPath.split(separator: "/")
+        guard comps.count > 1 else { return "" }
+        return comps.dropLast().joined(separator: "/")
+    }
+
+    private var children: [RepoChildItem] {
+        let prefix = directoryPrefix
+        var dirSet = Set<String>()
+        var fileEntries: [GitHubAPI.RepoTreeEntry] = []
+        for entry in allEntries {
+            guard prefix.isEmpty || entry.path.hasPrefix(prefix) else { continue }
+            let rest = prefix.isEmpty ? entry.path : String(entry.path.dropFirst(prefix.count))
+            if rest.isEmpty { continue }
+            if let slash = rest.firstIndex(of: "/") {
+                dirSet.insert(String(rest[..<slash]))
+            } else if entry.type == "blob" {
+                fileEntries.append(entry)
+            }
+        }
+        let q = filter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let dirs = dirSet.sorted()
+            .filter { q.isEmpty || $0.lowercased().contains(q) }
+            .map { RepoChildItem(name: $0, path: prefix + $0, isDirectory: true, size: nil) }
+        let files = fileEntries
+            .filter {
+                q.isEmpty
+                    || ($0.path as NSString).lastPathComponent.lowercased().contains(q)
+                    || $0.path.lowercased().contains(q)
+            }
+            .sorted { $0.path < $1.path }
+            .map { RepoChildItem(name: ($0.path as NSString).lastPathComponent, path: $0.path, isDirectory: false, size: $0.size) }
+        return dirs + files
+    }
+
+    var body: some View {
+        List {
+            if truncated && loaded {
+                Section {
+                    Label("仓库文件较多，只加载了前一部分文件", systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundColor(.orange)
+                }
+            }
+            if let err = errorMessage {
+                Section {
+                    Label(err, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundColor(.red)
+                    Button("重试") { Task { await loadTree() } }
+                }
+            }
+            if loading && !loaded {
+                Section {
+                    HStack { Spacer(); ProgressView(); Spacer() }
+                }
+            }
+            if loaded {
+                if !currentPath.isEmpty {
+                    Section {
+                        NavigationLink(destination: RepoSourceBrowserView(repo: repo, entries: allEntries, path: parentPath)) {
+                            Label("返回上一级", systemImage: "arrow.up.left")
+                        }
+                    }
+                }
+                Section(header: Text(currentPath.isEmpty ? "仓库根目录（\(repo.defaultBranch ?? "main")）" : currentPath)) {
+                    if children.isEmpty {
+                        Text(filter.isEmpty ? "这个目录是空的" : "没有匹配的文件")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                    ForEach(children) { child in
+                        if child.isDirectory {
+                            NavigationLink(destination: RepoSourceBrowserView(repo: repo, entries: allEntries, path: child.path)) {
+                                childRow(child)
+                            }
+                        } else {
+                            NavigationLink(destination: RepoFileViewer(repo: repo, path: child.path, size: child.size)) {
+                                childRow(child)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(currentPath.isEmpty ? "源码" : (currentPath as NSString).lastPathComponent)
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .always), prompt: "筛选当前目录文件")
+        .task { await loadTree() }
+    }
+
+    private func childRow(_ child: RepoChildItem) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: child.isDirectory ? "folder.fill" : "doc.text")
+                .foregroundColor(child.isDirectory ? .blue : .secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(child.name)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                if !child.isDirectory, let size = child.size {
+                    Text(Fmt.bytes(size))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+    }
+
+    private func loadTree() async {
+        guard !loaded, !loading, let token = auth.token else { return }
+        loading = true
+        errorMessage = nil
+        defer { loading = false }
+        do {
+            let ref = repo.defaultBranch ?? "main"
+            let res = try await GitHubAPI(token: token).repoTree(owner: repo.ownerName, repo: repo.name, ref: ref)
+            entries = res.entries
+            truncated = res.truncated
+            loaded = true
+            LogStore.shared.info("加载源码树成功: \(repo.fullName)，\(res.entries.count) 个条目")
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct RepoFileViewer: View {
+    let repo: Repo
+    let path: String
+    let size: Int64?
+
+    @EnvironmentObject var auth: AuthManager
+    @State private var text: String?
+    @State private var loaded = false
+    @State private var loading = false
+    @State private var errorMessage: String?
+    @State private var tooLarge = false
+
+    private var fileName: String {
+        (path as NSString).lastPathComponent
+    }
+
+    private var isTooLarge: Bool {
+        (size ?? 0) > 400_000
+    }
+
+    private var browserURL: URL? {
+        let branch = repo.defaultBranch ?? "main"
+        let encodedBranch = branch.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? branch
+        let encodedPath = path.split(separator: "/")
+            .map { String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
+            .joined(separator: "/")
+        return URL(string: "https://github.com/\(repo.ownerName)/\(repo.name)/blob/\(encodedBranch)/\(encodedPath)")
+    }
+
+    var body: some View {
+        Group {
+            if loading {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在读取文件…").font(.caption).foregroundColor(.secondary)
+                }
+            } else if tooLarge {
+                infoView(title: "文件较大（\(Fmt.bytes(size ?? 0))）", message: "为避免卡顿，不在 App 内预览，可去 GitHub 网页查看。")
+            } else if let err = errorMessage {
+                VStack(spacing: 12) {
+                    Label(err, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundColor(.red)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                    Button("重试") { Task { await load(force: true) } }
+                    if let url = browserURL {
+                        Button {
+                            SchemeHandler.openInSafari(url)
+                        } label: {
+                            Label("在浏览器打开", systemImage: "safari")
+                        }
+                    }
+                }
+            } else if let text = text {
+                if text.isEmpty {
+                    infoView(title: "无法预览", message: "这个文件可能是二进制文件、空文件或超过 1 MB，可去 GitHub 网页查看。")
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if text.count > 200_000 {
+                                Text("文件较长，仅显示前 20 万字符")
+                                    .font(.caption2)
+                                    .foregroundColor(.orange)
+                            }
+                            Text(String(text.prefix(200_000)))
+                                .font(.system(.footnote, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(16)
+                    }
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .navigationTitle(fileName)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                if let url = browserURL {
+                    Button {
+                        SchemeHandler.openInSafari(url)
+                    } label: {
+                        Image(systemName: "safari")
+                    }
+                }
+            }
+        }
+        .task { await load(force: false) }
+    }
+
+    private func infoView(title: String, message: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "doc.text")
+                .font(.largeTitle)
+                .foregroundColor(.secondary)
+            Text(title).font(.headline)
+            Text(message)
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+            if let url = browserURL {
+                Button {
+                    SchemeHandler.openInSafari(url)
+                } label: {
+                    Label("在浏览器打开", systemImage: "safari")
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(16)
+    }
+
+    private func load(force: Bool) async {
+        guard !loading else { return }
+        if loaded && !force { return }
+        errorMessage = nil
+        if isTooLarge {
+            tooLarge = true
+            loaded = true
+            return
+        }
+        tooLarge = false
+        loading = true
+        defer { loading = false }
+        guard let token = auth.token else { return }
+        do {
+            if let res = try await GitHubAPI(token: token).getFileText(owner: repo.ownerName, repo: repo.name, path: path) {
+                text = res.text
+                loaded = true
+            } else {
+                errorMessage = "文件不存在或无法读取"
+            }
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 }

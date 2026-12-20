@@ -86,10 +86,16 @@ final class LogStore: ObservableObject {
 
     var exportURL: URL { fileURL }
 
+    /// 设置页「记录运行日志」开关，默认开启。
+    var isEnabled: Bool {
+        (UserDefaults.standard.object(forKey: "logging_enabled") as? Bool) ?? true
+    }
+
     func info(_ message: String) { append("INFO", message) }
     func error(_ message: String) { append("ERR ", message) }
 
     private func append(_ level: String, _ message: String) {
+        guard isEnabled else { return }
         let clean = LogStore.redact(message)
         queue.async { [weak self] in
             guard let self = self else { return }

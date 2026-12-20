@@ -94,19 +94,41 @@ struct SettingsView: View {
                     }
                 }
 
-                Section(header: Text("其他")) {
+                Section(
+                    header: Text("日志"),
+                    footer: Text("关闭后不再写入新日志（已有日志仍可查看 / 导出），可随时重新开启。")
+                ) {
+                    Toggle("记录运行日志", isOn: $settings.loggingEnabled)
                     NavigationLink(destination: LogView()) {
                         Label("日志查看 / 导出", systemImage: "doc.text.magnifyingglass")
                     }
+                }
+
+                Section(
+                    header: Text("关于"),
+                    footer: Text("PackageHub 由大飞鱼开发，仅供个人学习与交流使用，不做静默安装；GitHub 及相关商标归其权利人所有。")
+                ) {
                     HStack {
-                        Text("版本")
+                        Label("作者", systemImage: "person.fill")
+                        Spacer()
+                        Text("大飞鱼").foregroundColor(.secondary)
+                    }
+                    HStack {
+                        Label("版权", systemImage: "c.circle")
+                        Spacer()
+                        Text("© 2026 大飞鱼 保留所有权利")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    HStack {
+                        Label("版本", systemImage: "info.circle")
                         Spacer()
                         Text("\(Bundle.main.shortVersion) (\(Bundle.main.buildNumber))").foregroundColor(.secondary)
                     }
                     HStack {
-                        Text("说明")
+                        Label("定位", systemImage: "shippingbox.fill")
                         Spacer()
-                        Text("个人自用 · 不做静默安装")
+                        Text("个人 GitHub 包管理工具")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -141,20 +163,49 @@ struct SettingsView: View {
 }
 
 struct LogView: View {
+    @EnvironmentObject var settings: AppSettings
     @ObservedObject var store = LogStore.shared
     @State private var shareItem: ShareSheetItem?
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(store.lines.indices, id: \.self) { index in
-                    Text(store.lines[index])
-                        .font(.system(size: 10, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: settings.loggingEnabled ? "record.circle.fill" : "record.circle")
+                    .foregroundColor(settings.loggingEnabled ? .green : .secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("记录运行日志").font(.subheadline)
+                    Text(settings.loggingEnabled ? "正在记录新的日志" : "已关闭，不再写入新日志")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
                 }
+                Spacer()
+                Toggle("记录运行日志", isOn: $settings.loggingEnabled)
+                    .labelsHidden()
             }
-            .padding(8)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color(.secondarySystemBackground))
+
+            Divider()
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if store.lines.isEmpty {
+                        Text("暂无日志")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.top, 40)
+                    }
+                    ForEach(store.lines.indices, id: \.self) { index in
+                        Text(store.lines[index])
+                            .font(.system(size: 10, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(8)
+            }
         }
         .navigationTitle("日志")
         .navigationBarTitleDisplayMode(.inline)

@@ -17,11 +17,15 @@ struct Repo: Codable, Identifiable, Equatable, Hashable {
     let isPrivate: Bool
     let updatedAt: Date
     let defaultBranch: String?
+    let stargazersCount: Int?
+    let forksCount: Int?
+    let language: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, fullName, htmlUrl, description
         case isPrivate = "private"
         case updatedAt, defaultBranch
+        case stargazersCount, forksCount, language
     }
 
     var ownerName: String {

@@ -291,6 +291,65 @@ struct GitHubAPI {
         return try decode(ReleaseAsset.self, from: data)
     }
 
+    // MARK: - Public repos (explore / search / source browsing)
+
+    /// 获取任意仓库详情（公开仓库任何登录账号都可读取）。
+    func getRepo(owner: String, repo: String) async throws -> Repo {
+        guard let req = makeRequest("repos/\(owner)/\(repo)") else { throw APIError.invalidResponse }
+        let (data, _) = try await perform(req)
+        return try decode(Repo.self, from: data)
+    }
+
+    struct RepoSearchResponse: Decodable {
+        let totalCount: Int
+        let items: [Repo]
+    }
+
+    struct RepoSearchPage {
+        let items: [Repo]
+        let nextPage: Int?
+        let totalCount: Int
+    }
+
+    /// 按关键词搜索 GitHub 仓库。
+    func searchRepositories(query: String, page: Int, perPage: Int = 30) async throws -> RepoSearchPage {
+        let q = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "page", value: "\(page)"),
+            URLQueryItem(name: "per_page", value: "\(perPage)")
+        ]
+        guard let req = makeRequest("search/repositories", query: q) else { throw APIError.invalidResponse }
+        let (data, http) = try await perform(req)
+        let res = try decode(RepoSearchResponse.self, from: data)
+        return RepoSearchPage(
+            items: res.items,
+            nextPage: Self.nextPage(from: http.value(forHTTPHeaderField: "Link")),
+            totalCount: res.totalCount
+        )
+    }
+
+    struct RepoTreeEntry: Decodable, Equatable {
+        let path: String
+        let type: String
+        let size: Int64?
+    }
+
+    struct RepoTreeResponse: Decodable {
+        let tree: [RepoTreeEntry]
+        let truncated: Bool?
+    }
+
+    /// 递归读取仓库某个分支的完整文件树。
+    func repoTree(owner: String, repo: String, ref: String) async throws -> (entries: [RepoTreeEntry], truncated: Bool) {
+        let query = [URLQueryItem(name: "recursive", value: "1")]
+        guard let req = makeRequest("repos/\(owner)/\(repo)/git/trees/\(ref)", query: query) else {
+            throw APIError.invalidResponse
+        }
+        let (data, _) = try await perform(req)
+        let res = try decode(RepoTreeResponse.self, from: data)
+        return (res.tree, res.truncated ?? false)
+    }
+
     static func nextPage(from linkHeader: String?) -> Int? {
         guard let link = linkHeader else { return nil }
         for part in link.split(separator: ",") {

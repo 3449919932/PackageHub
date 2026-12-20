@@ -50,6 +50,11 @@ final class AppSettings: ObservableObject {
     }
 
     var cacheTTL: TimeInterval { TimeInterval(max(1, cacheTTLMinutes) * 60) }
+
+    var loggingEnabled: Bool {
+        get { (ud.object(forKey: "logging_enabled") as? Bool) ?? true }
+        set { objectWillChange.send(); ud.set(newValue, forKey: "logging_enabled") }
+    }
 }
 
 struct RateLimitInfo: Equatable {
