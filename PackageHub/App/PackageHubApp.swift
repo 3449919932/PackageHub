@@ -70,6 +70,8 @@ struct MainTabView: View {
                 .tabItem { Label("项目", systemImage: "shippingbox") }
             SourceListView()
                 .tabItem { Label("软件源", systemImage: "tray.full") }
+            NetdiskView()
+                .tabItem { Label("网盘", systemImage: "externaldrive.fill") }
             SettingsView()
                 .tabItem { Label("设置", systemImage: "gear") }
         }

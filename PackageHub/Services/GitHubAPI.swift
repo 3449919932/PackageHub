@@ -182,6 +182,74 @@ struct GitHubAPI {
         _ = try await perform(req)
     }
 
+    // MARK: - Netdisk (Release assets as file storage)
+
+    func releaseByTag(owner: String, repo: String, tag: String) async throws -> Release? {
+        guard let req = makeRequest("repos/\(owner)/\(repo)/releases/tags/\(tag)") else {
+            throw APIError.invalidResponse
+        }
+        do {
+            let (data, _) = try await perform(req)
+            return try decode(Release.self, from: data)
+        } catch APIError.http(let status, _) where status == 404 {
+            return nil
+        }
+    }
+
+    func createRelease(owner: String, repo: String, tag: String, name: String, body: String) async throws -> Release {
+        guard var req = makeRequest("repos/\(owner)/\(repo)/releases", method: "POST") else {
+            throw APIError.invalidResponse
+        }
+        let obj: [String: Any] = [
+            "tag_name": tag,
+            "name": name,
+            "body": body,
+            "draft": false,
+            "prerelease": false
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: obj)
+        let (data, _) = try await perform(req)
+        return try decode(Release.self, from: data)
+    }
+
+    func createRepo(name: String, isPrivate: Bool, description: String?) async throws -> Repo {
+        guard var req = makeRequest("user/repos", method: "POST") else {
+            throw APIError.invalidResponse
+        }
+        var obj: [String: Any] = ["name": name, "private": isPrivate, "auto_init": true]
+        if let d = description, !d.isEmpty { obj["description"] = d }
+        req.httpBody = try JSONSerialization.data(withJSONObject: obj)
+        let (data, _) = try await perform(req)
+        return try decode(Repo.self, from: data)
+    }
+
+    /// 上传 Release 资产（任意类型，最大 2GB），走 uploads.github.com，从文件流式上传不占内存。
+    func uploadReleaseAsset(owner: String, repo: String, releaseId: Int64, fileName: String, fileURL: URL, fileSize: Int64) async throws -> ReleaseAsset {
+        guard var comps = URLComponents(string: "https://uploads.github.com/repos/\(owner)/\(repo)/releases/\(releaseId)/assets") else {
+            throw APIError.invalidResponse
+        }
+        comps.queryItems = [URLQueryItem(name: "name", value: fileName)]
+        guard let url = comps.url else { throw APIError.invalidResponse }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 60 * 60 * 4
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue(AppConfig.apiVersion, forHTTPHeaderField: "X-GitHub-Api-Version")
+        req.setValue("PackageHub", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.setValue("\(fileSize)", forHTTPHeaderField: "Content-Length")
+
+        let (data, response) = try await URLSession.shared.upload(for: req, fromFile: fileURL)
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        await RateLimitCenter.shared.update(from: http)
+        guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 401 { throw APIError.unauthorized }
+            throw APIError.http(status: http.statusCode, message: Self.message(from: data, fallback: "上传失败（HTTP \(http.statusCode)）"))
+        }
+        return try decode(ReleaseAsset.self, from: data)
+    }
+
     static func nextPage(from linkHeader: String?) -> Int? {
         guard let link = linkHeader else { return nil }
         for part in link.split(separator: ",") {

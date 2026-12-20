@@ -165,6 +165,12 @@ struct UsageHelpView: View {
                         "满足后源详情页会出现「源管理」：可上传 .deb（≤ 50 MB，同名会询问是否覆盖）；左滑或长按某个包可从源中删除。提交后等 Actions 重建索引，约 1 分钟自动刷新。"
                     ])
 
+                    helpSection(title: "网盘（自由上传）", icon: "externaldrive.fill", lines: [
+                        "「网盘」页可以把任意文件（zip / ipa / apk / deb / 图片……）上传到你自己某个仓库的 Release（tag：netdisk）里，当私人网盘用。",
+                        "首次可点「新建私有仓库当网盘」自动建一个，也可以选已有仓库；单文件最大 2 GB，同名文件会问是否覆盖。",
+                        "上传后可在 App 里下载、分享，ipa 还能走 TrollStore 安装；左滑或菜单里可删除 GitHub 上的文件。"
+                    ])
+
                     helpSection(title: "别人也能用吗？", icon: "person.2", lines: [
                         "可以。App 不绑定账号，换自己的 GitHub 账号登录后就只看到自己的仓库。",
                         "想完全独立，可在「设置 → 开发者」填自己的 OAuth App Client ID（记得勾选 Enable Device Flow）。",

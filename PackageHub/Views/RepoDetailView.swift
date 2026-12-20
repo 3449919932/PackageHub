@@ -302,7 +302,7 @@ struct AssetRowView: View {
                         Button {
                             if let url = localURL { onShare(url) }
                         } label: {
-                            Label("分享到 Sileo", systemImage: "square.and.arrow.up")
+                            Label(asset.packageType == .deb ? "分享到 Sileo" : "分享文件", systemImage: "square.and.arrow.up")
                         }
                         .buttonStyle(.borderedProminent)
                     }
