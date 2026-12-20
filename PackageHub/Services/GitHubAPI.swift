@@ -1,0 +1,156 @@
+import Foundation
+
+enum APIError: LocalizedError {
+    case unauthorized
+    case rateLimited(reset: Date?)
+    case http(status: Int, message: String)
+    case invalidResponse
+    case decoding(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unauthorized:
+            return "GitHub 登录已失效（401），请重新登录"
+        case .rateLimited(let reset):
+            if let reset = reset {
+                return "已触发 GitHub 限流，重置于 \(Fmt.dateTime(reset))"
+            }
+            return "已触发 GitHub 限流，请稍后再试"
+        case .http(let status, let message):
+            return "HTTP \(status): \(message)"
+        case .invalidResponse:
+            return "无效的服务器响应"
+        case .decoding(let m):
+            return "解析失败: \(m)"
+        }
+    }
+}
+
+struct Page<T> {
+    let items: [T]
+    let nextPage: Int?
+}
+
+enum ConditionalResult<T> {
+    case ok(T, etag: String?)
+    case notModified
+}
+
+struct GitHubAPI {
+    let token: String
+
+    private func makeRequest(_ path: String, query: [URLQueryItem] = [], method: String = "GET", etag: String? = nil) -> URLRequest? {
+        let url = AppConfig.apiBase.appendingPathComponent(path)
+        guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        if !query.isEmpty { comps.queryItems = query }
+        guard let finalURL = comps.url else { return nil }
+
+        var req = URLRequest(url: finalURL)
+        req.httpMethod = method
+        req.timeoutInterval = 30
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue(AppConfig.apiVersion, forHTTPHeaderField: "X-GitHub-Api-Version")
+        req.setValue("PackageHub", forHTTPHeaderField: "User-Agent")
+        if let etag = etag, !etag.isEmpty {
+            req.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
+        return req
+    }
+
+    private func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        await RateLimitCenter.shared.update(from: http)
+
+        switch http.statusCode {
+        case 200...299, 304:
+            return (data, http)
+        case 401:
+            throw APIError.unauthorized
+        case 403, 429:
+            if http.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0" {
+                let ts = TimeInterval(http.value(forHTTPHeaderField: "x-ratelimit-reset") ?? "")
+                throw APIError.rateLimited(reset: ts.map { Date(timeIntervalSince1970: $0) })
+            }
+            throw APIError.http(status: http.statusCode, message: Self.message(from: data, fallback: "请求失败（可能被次级限流或没有权限）"))
+        default:
+            throw APIError.http(status: http.statusCode, message: Self.message(from: data, fallback: "HTTP \(http.statusCode)"))
+        }
+    }
+
+    private static func message(from data: Data, fallback: String) -> String {
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let msg = obj["message"] as? String, !msg.isEmpty {
+            return msg
+        }
+        return fallback
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .iso8601
+        do {
+            return try decoder.decode(type, from: data)
+        } catch {
+            throw APIError.decoding(String(describing: error))
+        }
+    }
+
+    func currentUser() async throws -> GitHubUser {
+        guard let req = makeRequest("user") else { throw APIError.invalidResponse }
+        let (data, _) = try await perform(req)
+        return try decode(GitHubUser.self, from: data)
+    }
+
+    func repos(page: Int, perPage: Int = 100) async throws -> Page<Repo> {
+        let query = [
+            URLQueryItem(name: "affiliation", value: "owner"),
+            URLQueryItem(name: "visibility", value: "all"),
+            URLQueryItem(name: "sort", value: "updated"),
+            URLQueryItem(name: "per_page", value: "\(perPage)"),
+            URLQueryItem(name: "page", value: "\(page)")
+        ]
+        guard let req = makeRequest("user/repos", query: query) else { throw APIError.invalidResponse }
+        let (data, http) = try await perform(req)
+        let items = try decode([Repo].self, from: data)
+        return Page(items: items, nextPage: Self.nextPage(from: http.value(forHTTPHeaderField: "Link")))
+    }
+
+    func releases(owner: String, repo: String, etag: String?) async throws -> ConditionalResult<[Release]> {
+        let query = [URLQueryItem(name: "per_page", value: "100")]
+        guard let req = makeRequest("repos/\(owner)/\(repo)/releases", query: query, etag: etag) else {
+            throw APIError.invalidResponse
+        }
+        let (data, http) = try await perform(req)
+        if http.statusCode == 304 { return .notModified }
+        let list = try decode([Release].self, from: data)
+        return .ok(list, etag: http.value(forHTTPHeaderField: "ETag"))
+    }
+
+    func deleteAsset(owner: String, repo: String, assetId: Int64) async throws {
+        guard let req = makeRequest("repos/\(owner)/\(repo)/releases/assets/\(assetId)", method: "DELETE") else {
+            throw APIError.invalidResponse
+        }
+        _ = try await perform(req)
+    }
+
+    static func nextPage(from linkHeader: String?) -> Int? {
+        guard let link = linkHeader else { return nil }
+        for part in link.split(separator: ",") {
+            let s = String(part).trimmingCharacters(in: .whitespaces)
+            guard s.contains("rel=\"next\""),
+                  let start = s.firstIndex(of: "<"),
+                  let end = s.firstIndex(of: ">") else { continue }
+            let urlStr = String(s[s.index(after: start)..<end])
+            if let comps = URLComponents(string: urlStr),
+               let pageStr = comps.queryItems?.first(where: { $0.name == "page" })?.value,
+               let p = Int(pageStr) {
+                return p
+            }
+            return nil
+        }
+        return nil
+    }
+}

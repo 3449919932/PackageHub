@@ -1,0 +1,175 @@
+import Foundation
+import Security
+import CryptoKit
+import UIKit
+import Combine
+
+// MARK: - Keychain
+
+enum KeychainStore {
+    private static let service = "com.packagehub.app"
+    private static let account = "github_token"
+
+    static func saveToken(_ token: String) {
+        deleteToken()
+        guard let data = token.data(using: .utf8) else { return }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    static func readToken() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func deleteToken() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
+// MARK: - Hash
+
+enum HashChecker {
+    static func sha256Hex(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            if let data = try handle.read(upToCount: 1024 * 1024), !data.isEmpty {
+                hasher.update(data: data)
+            } else {
+                break
+            }
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+// MARK: - Logger
+
+final class LogStore: ObservableObject {
+    static let shared = LogStore()
+
+    @Published private(set) var lines: [String] = []
+
+    private let fileURL: URL
+    private let queue = DispatchQueue(label: "com.packagehub.log")
+    private let maxLines = 1500
+
+    private init() {
+        fileURL = CacheStore.shared.appSupport.appendingPathComponent("app.log")
+        if let text = try? String(contentsOf: fileURL, encoding: .utf8) {
+            let all = text.components(separatedBy: "\n").filter { !$0.isEmpty }
+            lines = Array(all.suffix(500))
+        }
+    }
+
+    var exportURL: URL { fileURL }
+
+    func info(_ message: String) { append("INFO", message) }
+    func error(_ message: String) { append("ERR ", message) }
+
+    private func append(_ level: String, _ message: String) {
+        let clean = LogStore.redact(message)
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            let f = DateFormatter()
+            f.dateFormat = "MM-dd HH:mm:ss"
+            let line = "\(f.string(from: Date())) [\(level)] \(clean)"
+            let data = Data((line + "\n").utf8)
+            if let handle = try? FileHandle(forWritingTo: self.fileURL) {
+                handle.seekToEndOfFile()
+                handle.write(data)
+                try? handle.close()
+            } else {
+                try? data.write(to: self.fileURL)
+            }
+            DispatchQueue.main.async {
+                self.lines.append(line)
+                if self.lines.count > self.maxLines {
+                    self.lines.removeFirst(self.lines.count - self.maxLines)
+                }
+            }
+        }
+    }
+
+    static func redact(_ text: String) -> String {
+        var out = text
+        out = out.replacingOccurrences(of: "(?i)Bearer\\s+[A-Za-z0-9._\\-]+", with: "Bearer [REDACTED]", options: .regularExpression)
+        out = out.replacingOccurrences(of: "(gh[pousr]_|github_pat_)[A-Za-z0-9_]+", with: "[REDACTED]", options: .regularExpression)
+        return out
+    }
+}
+
+// MARK: - Formatting
+
+enum Fmt {
+    static func bytes(_ n: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+    }
+
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private static let dateTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f
+    }()
+
+    static func day(_ date: Date) -> String { dayFormatter.string(from: date) }
+    static func dateTime(_ date: Date) -> String { dateTimeFormatter.string(from: date) }
+
+    static func shortHash(_ s: String) -> String {
+        s.count > 12 ? String(s.prefix(12)) + "…" : s
+    }
+}
+
+// MARK: - URL Schemes / Share
+
+enum SchemeHandler {
+    private static let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+
+    /// TrollStore 接管的是系统放大镜的 apple-magnifier:// scheme，需要 TrollStore 设置里打开 URL Scheme Enabled。
+    static func trollStoreInstallURL(for ipaURL: URL) -> URL? {
+        guard let enc = ipaURL.absoluteString.addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
+        return URL(string: "apple-magnifier://install?url=\(enc)")
+    }
+
+    static func open(_ url: URL) {
+        Task { @MainActor in
+            if UIApplication.shared.canOpenURL(url) {
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            }
+        }
+    }
+
+    static func openInSafari(_ url: URL) {
+        Task { @MainActor in
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        }
+    }
+}
