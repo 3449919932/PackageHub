@@ -110,7 +110,7 @@ struct LoginView: View {
                     Link(destination: url) {
                         Label(info.verificationUri.replacingOccurrences(of: "https://", with: ""), systemImage: "link")
                             .font(.footnote)
-                            .underline()
+                            .foregroundColor(.accentColor)
                     }
                     Button {
                         UIPasteboard.general.string = url.absoluteString

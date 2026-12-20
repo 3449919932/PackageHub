@@ -2448,7 +2448,6 @@ struct PublicAssetRowView: View {
         let state = dm.states[key]
         let localURL = dm.localURL(for: key)
         let downloaded = localURL != nil
-        let isDownloading = state?.phase == .downloading
         let expected = asset.expectedSHA256
 
         VStack(alignment: .leading, spacing: 6) {
