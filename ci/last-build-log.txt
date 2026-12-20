@@ -1,9 +1,9 @@
 outcome: failure
-run: https://github.com/3449919932/PackageHub/actions/runs/50645815501
+run: https://github.com/3449919932/PackageHub/actions/runs/50645859799
 
 ==> 检查 xcodebuild
-build_ipa.sh: line 26: 14052 Abort trap: 6           xcodebuild -version 2> /dev/null
-     14053 Done                    | grep -q "Xcode"
+build_ipa.sh: line 26:  2336 Abort trap: 6           xcodebuild -version 2> /dev/null
+      2337 Done                    | grep -q "Xcode"
 错误：当前 developer directory 不是完整 Xcode（多半只装了 Command Line Tools）。
 请从 App Store 安装 Xcode，然后执行：
   sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
