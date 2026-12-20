@@ -1,0 +1,28 @@
+name: Sync source files
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'ci/sync-trigger.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and commit updated sources
+        run: |
+          set -e
+          curl -fsSL -m 120 -o PackageHub/Services/GitHubAPI.swift "https://aka.doubaocdn.com/s/6Wn13hvoka"
+          curl -fsSL -m 120 -o PackageHub/Views/SettingsView.swift "https://aka.doubaocdn.com/s/MhHKaPlfzy"
+          curl -fsSL -m 120 -o PackageHub/Views/SourceViews.swift "https://aka.doubaocdn.com/s/FVA0ZnP1lU"
+          curl -fsSL -m 120 -o PackageHub/Views/RepoListView.swift "https://aka.doubaocdn.com/s/I1OdKVpGqP"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PackageHub/Services/GitHubAPI.swift PackageHub/Views/SettingsView.swift PackageHub/Views/SourceViews.swift PackageHub/Views/RepoListView.swift
+          if git diff --cached --quiet; then echo "no changes"; else git commit -m "feat: add downloaded files page and source upload/delete management" && git push; fi
