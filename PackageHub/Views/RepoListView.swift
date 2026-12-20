@@ -371,28 +371,64 @@ struct NetdiskView: View {
                     }
                 }
 
-                Section(header: Text(currentRelease == nil ? "文件" : "文件（\(filteredAssets.count)/\(assets.count) · \(Fmt.bytes(totalSize))）")) {
-                    if loadingAssets && assets.isEmpty {
-                        HStack { Spacer(); ProgressView(); Spacer() }
-                    } else if selectedRepo == nil {
-                        Text("先在上面选择或新建一个仓库").font(.footnote).foregroundColor(.secondary)
-                    } else if assets.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("网盘还是空的").font(.subheadline)
-                            Text("点上面「选择文件上传」，zip / ipa / apk / deb / 图片都可以。").font(.caption).foregroundColor(.secondary)
+                if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Section(header: Text("搜索结果（\(filteredAssets.count)）")) {
+                        if filteredAssets.isEmpty {
+                            Text("没有匹配「\(query)」的文件")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        } else if let repo = selectedRepo, let rel = currentRelease {
+                            ForEach(filteredAssets) { asset in
+                                AssetRowView(
+                                    asset: asset,
+                                    repo: repo,
+                                    release: rel,
+                                    onShare: { url in shareItem = ShareSheetItem(url: url) },
+                                    onDeleteAsset: { asset in deleteTarget = asset }
+                                )
+                            }
                         }
-                        .padding(.vertical, 4)
-                    } else if filteredAssets.isEmpty {
-                        Text("没有匹配「\(query)」的文件").font(.footnote).foregroundColor(.secondary)
-                    } else if let repo = selectedRepo, let rel = currentRelease {
-                        ForEach(filteredAssets) { asset in
-                            AssetRowView(
-                                asset: asset,
-                                repo: repo,
-                                release: rel,
-                                onShare: { url in shareItem = ShareSheetItem(url: url) },
-                                onDeleteAsset: { asset in deleteTarget = asset }
-                            )
+                    }
+                } else {
+                    Section(
+                        header: Text(currentRelease == nil ? "分类" : "文件分类（共 \(assets.count) 个 · \(Fmt.bytes(totalSize))）"),
+                        footer: Text("点分类进入查看该类型的文件；顶部搜索框可以直接搜全部文件。")
+                    ) {
+                        if loadingAssets && assets.isEmpty {
+                            HStack { Spacer(); ProgressView(); Spacer() }
+                        } else if selectedRepo == nil {
+                            Text("先在上面选择或新建一个仓库").font(.footnote).foregroundColor(.secondary)
+                        } else if assets.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("网盘还是空的").font(.subheadline)
+                                Text("点上面「选择文件上传」，zip / ipa / apk / deb / 图片都可以。").font(.caption).foregroundColor(.secondary)
+                            }
+                            .padding(.vertical, 4)
+                        } else if let repo = selectedRepo, let rel = currentRelease {
+                            LazyVGrid(
+                                columns: [
+                                    GridItem(.flexible(), spacing: 12),
+                                    GridItem(.flexible(), spacing: 12)
+                                ],
+                                spacing: 12
+                            ) {
+                                ForEach(NetdiskCategory.allCases) { cat in
+                                    let catAssets = assets.filter { NetdiskCategory.of($0) == cat }
+                                    let catSize = catAssets.reduce(Int64(0)) { $0 + $1.size }
+                                    NavigationLink(destination: NetdiskCategoryView(
+                                        category: cat,
+                                        repo: repo,
+                                        release: rel,
+                                        assets: $assets
+                                    )) {
+                                        NetdiskCategoryCard(category: cat, count: catAssets.count, size: catSize)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                         }
                     }
                 }
@@ -719,6 +755,287 @@ struct NetdiskView: View {
             } catch {
                 await MainActor.run {
                     uploadError = "删除失败: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+}
+
+
+// MARK: - 网盘分类
+
+enum NetdiskCategory: String, CaseIterable, Identifiable {
+    case image, archive, document, installer, media, other
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .image: return "图片"
+        case .archive: return "压缩包"
+        case .document: return "文档"
+        case .installer: return "安装包"
+        case .media: return "音视频"
+        case .other: return "其他"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .image: return "photo.fill"
+        case .archive: return "doc.zipper"
+        case .document: return "doc.text.fill"
+        case .installer: return "shippingbox.fill"
+        case .media: return "play.rectangle.fill"
+        case .other: return "ellipsis.circle.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .image: return .blue
+        case .archive: return .orange
+        case .document: return .green
+        case .installer: return .purple
+        case .media: return .pink
+        case .other: return .gray
+        }
+    }
+
+    private static let imageExts: Set<String> = ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "tiff", "tif", "svg", "ico"]
+    private static let archiveExts: Set<String> = ["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz"]
+    private static let documentExts: Set<String> = ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "rtf", "csv", "log", "json", "xml", "html", "htm", "epub"]
+    private static let installerExts: Set<String> = ["ipa", "deb", "dmg", "apk", "exe", "msi", "pkg", "xapk"]
+    private static let mediaExts: Set<String> = ["mp4", "mov", "mkv", "avi", "m4v", "webm", "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus"]
+
+    static func of(_ asset: ReleaseAsset) -> NetdiskCategory {
+        let ext = (asset.name as NSString).pathExtension.lowercased()
+        let ct = (asset.contentType ?? "").lowercased()
+        if imageExts.contains(ext) || ct.hasPrefix("image/") { return .image }
+        if archiveExts.contains(ext) { return .archive }
+        if installerExts.contains(ext) { return .installer }
+        if documentExts.contains(ext) || ct.hasPrefix("text/") { return .document }
+        if mediaExts.contains(ext) || ct.hasPrefix("audio/") || ct.hasPrefix("video/") { return .media }
+        return .other
+    }
+}
+
+struct NetdiskCategoryCard: View {
+    let category: NetdiskCategory
+    let count: Int
+    let size: Int64
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(category.color.opacity(0.16))
+                        .frame(width: 36, height: 36)
+                    Image(systemName: category.icon)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(category.color)
+                }
+                Spacer()
+                if count > 0 {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.secondary.opacity(0.6))
+                }
+            }
+            Text(category.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(.primary)
+            Text(count > 0 ? "\(count) 个 · \(Fmt.bytes(size))" : "暂无文件")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.primary.opacity(0.05), lineWidth: 1)
+        )
+        .opacity(count == 0 ? 0.6 : 1)
+    }
+}
+
+enum NetdiskSort: String, CaseIterable, Identifiable {
+    case newest, name, largest
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .newest: return "最新上传"
+        case .name: return "名称 A-Z"
+        case .largest: return "大小从大到小"
+        }
+    }
+}
+
+struct NetdiskCategoryView: View {
+    let category: NetdiskCategory
+    let repo: Repo
+    let release: Release
+    @Binding var assets: [ReleaseAsset]
+
+    @EnvironmentObject var auth: AuthManager
+    @State private var query = ""
+    @State private var sort: NetdiskSort = .newest
+    @State private var deleteTarget: ReleaseAsset?
+    @State private var deleting = false
+    @State private var deleteError: String?
+    @State private var shareItem: ShareSheetItem?
+
+    private var categoryAssets: [ReleaseAsset] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var list = assets.filter {
+            NetdiskCategory.of($0) == category
+                && (q.isEmpty || $0.name.lowercased().contains(q))
+        }
+        switch sort {
+        case .newest:
+            list.sort { $0.createdAt > $1.createdAt }
+        case .name:
+            list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        case .largest:
+            list.sort { $0.size > $1.size }
+        }
+        return list
+    }
+
+    private var categoryTotalSize: Int64 {
+        assets.filter { NetdiskCategory.of($0) == category }.reduce(Int64(0)) { $0 + $1.size }
+    }
+
+    private var totalCountInCategory: Int {
+        assets.filter { NetdiskCategory.of($0) == category }.count
+    }
+
+    var body: some View {
+        List {
+            Section {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(category.color.opacity(0.16))
+                            .frame(width: 44, height: 44)
+                        Image(systemName: category.icon)
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundColor(category.color)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(category.title)
+                            .font(.headline)
+                        Text("\(totalCountInCategory) 个文件 · \(Fmt.bytes(categoryTotalSize))")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+
+            if let err = deleteError {
+                Section {
+                    Label(err, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundColor(.red)
+                }
+            }
+
+            Section(header: Text(query.isEmpty ? "文件（\(categoryAssets.count)）" : "匹配 \(categoryAssets.count)/\(totalCountInCategory)")) {
+                if deleting {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在删除…")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                if categoryAssets.isEmpty {
+                    Text(query.isEmpty ? "这个分类还没有文件" : "没有匹配「\(query)」的文件")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+                ForEach(categoryAssets) { asset in
+                    AssetRowView(
+                        asset: asset,
+                        repo: repo,
+                        release: release,
+                        onShare: { url in shareItem = ShareSheetItem(url: url) },
+                        onDeleteAsset: { asset in deleteTarget = asset }
+                    )
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if !deleting {
+                            Button(role: .destructive) {
+                                deleteTarget = asset
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(category.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索\(category.title)里的文件")
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Menu {
+                    Picker("排序", selection: $sort) {
+                        ForEach(NetdiskSort.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                }
+            }
+        }
+        .sheet(item: $shareItem) { item in
+            ShareSheet(items: [item.url])
+        }
+        .confirmationDialog(
+            "从网盘删除这个文件？",
+            isPresented: Binding(
+                get: { deleteTarget != nil },
+                set: { if !$0 { deleteTarget = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                if let asset = deleteTarget {
+                    deleteTarget = nil
+                    delete(asset)
+                }
+            }
+            Button("取消", role: .cancel) { deleteTarget = nil }
+        } message: {
+            if let a = deleteTarget {
+                Text("会删除 GitHub 上 \(a.name) 这个 Release 资产（\(Fmt.bytes(a.size))），不能恢复。")
+            }
+        }
+    }
+
+    private func delete(_ asset: ReleaseAsset) {
+        guard let token = auth.token else { return }
+        deleting = true
+        deleteError = nil
+        Task {
+            do {
+                try await GitHubAPI(token: token).deleteAsset(owner: repo.ownerName, repo: repo.name, assetId: asset.id)
+                LogStore.shared.info("网盘删除: \(asset.name) → \(repo.fullName)")
+                await MainActor.run {
+                    deleting = false
+                    withAnimation { assets.removeAll { $0.id == asset.id } }
+                }
+            } catch {
+                await MainActor.run {
+                    deleting = false
+                    deleteError = "删除失败: \(error.localizedDescription)"
                 }
             }
         }
