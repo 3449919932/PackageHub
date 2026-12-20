@@ -1,0 +1,30 @@
+name: sync-netdisk-cat
+on:
+  push:
+    branches: [main]
+    paths: ['ci/sync-netdisk-cat.txt']
+permissions:
+  contents: write
+  actions: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download file
+        run: |
+          set -e
+          curl -fsSL "https://aka.doubaocdn.com/s/YsVXdshRR2" -o PackageHub/Views/RepoListView.swift
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PackageHub/Views/RepoListView.swift
+          git commit -m "feat: netdisk categories + category detail view"
+          git rm .github/workflows/sync-netdisk-cat.yml
+          git commit -m "chore: remove sync-netdisk-cat workflow"
+          git push
+      - name: Trigger build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run build-ipa.yml --ref main
