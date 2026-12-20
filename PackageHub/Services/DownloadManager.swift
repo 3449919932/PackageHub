@@ -80,17 +80,25 @@ final class DownloadManager: NSObject, ObservableObject {
             index = dict
         }
         if let data = try? Data(contentsOf: pendingFile),
-           let dict = try? JSONDecoder().decode([String: PendingDownload].self, from: data) {
-            pendingByTask = dict
+           let dict = try? JSONDecoder().decode([String: PendingDownload].self, from: data),
+           !dict.isEmpty {
+            // 前台会话在上次进程退出后不会续传，标记为中断
             for p in dict.values {
-                states[p.key] = DownloadState(phase: .downloading)
+                states[p.key] = DownloadState(phase: .failed("上次下载已中断，请重试"))
+            }
+            pendingByTask = [:]
+            if let empty = try? JSONEncoder().encode(pendingByTask) {
+                try? empty.write(to: pendingFile, options: .atomic)
             }
         }
 
-        let config = URLSessionConfiguration.background(withIdentifier: "com.packagehub.app.downloads")
-        config.sessionSendsLaunchEvents = true
-        config.isDiscretionary = false
+        // 用前台会话而不是 background(withIdentifier:)：
+        // 后台会话把临时文件放在 /var/mobile/Library/Caches/com.apple.nsurlsessiond/...
+        // 在本机沙盒下 App 读不到该文件（EPERM），改用 default 会话后临时文件位于 App 自己的 tmp，可正常保存。
+        let config = URLSessionConfiguration.default
         config.allowsCellularAccess = true
+        config.timeoutIntervalForRequest = 60 * 30
+        config.timeoutIntervalForResource = 60 * 60 * 12
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
 
