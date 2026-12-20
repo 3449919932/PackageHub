@@ -69,32 +69,64 @@ final class AuthManager: ObservableObject {
         isLoggingIn = true
         deviceInfo = nil
 
-        guard let url = URL(string: "https://github.com/login/device/code") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 30
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: String] = ["client_id": AppConfig.gitHubClientID, "scope": "repo workflow delete_repo"]
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        let storedID = (UserDefaults.standard.string(forKey: "oauth_client_id") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var clientID = AppConfig.gitHubClientID
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: req)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard (200...299).contains(status) else {
-                throw APIError.http(status: status, message: "申请设备码失败（检查 Client ID 以及 Enable Device Flow 是否已开启）")
-            }
-            let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
-            let info = try decoder.decode(DeviceCodeInfo.self, from: data)
+            let info = try await requestDeviceCode(clientID: clientID)
             deviceInfo = info
-            LogStore.shared.info("Device Flow 已启动，等待浏览器授权")
+            LogStore.shared.info("Device Flow 已启动（Client ID: \(maskedClientID(clientID))），等待浏览器授权")
             startPolling(deviceCode: info.deviceCode, interval: max(5, info.interval))
+        } catch APIError.http(let status, _) where status == 404 && !storedID.isEmpty && storedID != AppConfig.defaultClientID {
+            // 本机保存过自定义 Client ID，但该值已失效（被删除 / 未开启 Device Flow），自动回退到内置 OAuth App 重试
+            LogStore.shared.error("设备码请求 404：本机 Client ID \(maskedClientID(clientID)) 无效，回退内置 Client ID 重试")
+            UserDefaults.standard.removeObject(forKey: "oauth_client_id")
+            clientID = AppConfig.defaultClientID
+            do {
+                let info = try await requestDeviceCode(clientID: clientID)
+                deviceInfo = info
+                LogStore.shared.info("Device Flow 已启动（回退内置 Client ID: \(maskedClientID(clientID))），等待浏览器授权")
+                startPolling(deviceCode: info.deviceCode, interval: max(5, info.interval))
+            } catch {
+                failDeviceFlow(error, clientID: clientID)
+            }
         } catch {
-            isLoggingIn = false
-            loginError = "登录启动失败：\(error.localizedDescription)"
-            LogStore.shared.error("Device Flow 启动失败: \(error.localizedDescription)")
+            failDeviceFlow(error, clientID: clientID)
         }
+    }
+
+    private func requestDeviceCode(clientID: String) async throws -> DeviceCodeInfo {
+        guard let url = URL(string: "https://github.com/login/device/code") else { throw APIError.invalidResponse }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 30)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("PackageHub", forHTTPHeaderField: "User-Agent")
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        let body: [String: String] = ["client_id": clientID, "scope": "repo workflow delete_repo"]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(status) else {
+            throw APIError.http(status: status, message: "申请设备码失败（Client ID: \(maskedClientID(clientID))，请检查 Client ID 以及 Enable Device Flow 是否已开启）")
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(DeviceCodeInfo.self, from: data)
+    }
+
+    private func failDeviceFlow(_ error: Error, clientID: String) {
+        isLoggingIn = false
+        deviceInfo = nil
+        loginError = "登录启动失败：\(error.localizedDescription)"
+        LogStore.shared.error("Device Flow 启动失败（Client ID: \(maskedClientID(clientID))）: \(error.localizedDescription)")
+    }
+
+    private func maskedClientID(_ id: String) -> String {
+        guard id.count > 10 else { return id }
+        return "\(id.prefix(6))…\(id.suffix(4))"
     }
 
     private func startPolling(deviceCode: String, interval: Int) {

@@ -5,6 +5,7 @@ struct LoginView: View {
     @State private var clientID: String = UserDefaults.standard.string(forKey: "oauth_client_id") ?? ""
     @State private var copied = false
     @State private var showHelp = false
+    @State private var showClientIDEditor = false
 
     var body: some View {
         ScrollView {
@@ -37,7 +38,7 @@ struct LoginView: View {
                     .disabled(!AppConfig.isClientIDConfigured || auth.isLoggingIn)
                     .padding(.horizontal, 32)
 
-                    if !AppConfig.isClientIDConfigured {
+                    if !AppConfig.isClientIDConfigured || showClientIDEditor {
                         clientIDConfigCard
                     }
                 }
@@ -48,6 +49,16 @@ struct LoginView: View {
                         .foregroundColor(.red)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
+
+                    if AppConfig.isClientIDConfigured && !showClientIDEditor {
+                        Button {
+                            withAnimation { showClientIDEditor = true }
+                        } label: {
+                            Label("检查 / 重置 OAuth Client ID", systemImage: "key")
+                                .font(.footnote)
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
 
                 Button {
@@ -106,6 +117,11 @@ struct LoginView: View {
         .padding(.horizontal, 20)
     }
 
+    private func maskedClientID(_ id: String) -> String {
+        guard id.count > 10 else { return id }
+        return "\(id.prefix(6))…\(id.suffix(4))"
+    }
+
     private var clientIDConfigCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("首次使用需填写 OAuth App Client ID")
@@ -116,9 +132,22 @@ struct LoginView: View {
                 .autocorrectionDisabled(true)
                 .textFieldStyle(.roundedBorder)
 
-            Text("在 github.com/settings/developers 新建 OAuth App，勾选 Enable Device Flow，把 Client ID 填到这里（只保存在本机）。")
+            Text("当前生效：\(maskedClientID(AppConfig.gitHubClientID))")
                 .font(.caption2)
                 .foregroundColor(.secondary)
+
+            Text("在 github.com/settings/developers 新建 OAuth App，勾选 Enable Device Flow，把 Client ID 填到这里（只保存在本机）。留空则使用内置默认值。")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+
+            if !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button("恢复默认 Client ID") {
+                    clientID = ""
+                    UserDefaults.standard.removeObject(forKey: "oauth_client_id")
+                    auth.loginError = nil
+                }
+                .font(.caption)
+            }
         }
         .padding(12)
         .background(Color(.secondarySystemBackground))

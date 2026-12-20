@@ -81,9 +81,16 @@ struct SettingsView: View {
                         TextField("OAuth App Client ID", text: $clientID)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled(true)
-                        Text("当前生效：\(AppConfig.isClientIDConfigured ? "已配置" : "未配置")")
+                        Text("当前生效：\(AppConfig.isClientIDConfigured ? "已配置" : "未配置")（留空使用内置默认）")
                             .font(.caption2)
                             .foregroundColor(.secondary)
+                        if !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button("恢复默认 Client ID") {
+                                clientID = ""
+                                UserDefaults.standard.removeObject(forKey: "oauth_client_id")
+                            }
+                            .font(.caption)
+                        }
                     }
                 }
 
