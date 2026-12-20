@@ -300,6 +300,7 @@ struct NetdiskView: View {
     @State private var shareItem: ShareSheetItem?
 
     @State private var query = ""
+    @State private var selectedCategory: NetdiskCategory?
     @State private var showNewRepoAlert = false
     @State private var newRepoName = "Files"
 
@@ -315,6 +316,15 @@ struct NetdiskView: View {
 
     private var totalSize: Int64 {
         assets.reduce(0) { $0 + $1.size }
+    }
+
+    @ViewBuilder
+    private var categoryDestination: some View {
+        if let cat = selectedCategory, let repo = selectedRepo, let rel = currentRelease {
+            NetdiskCategoryView(category: cat, repo: repo, release: rel, assets: $assets)
+        } else {
+            EmptyView()
+        }
     }
 
     var body: some View {
@@ -429,7 +439,7 @@ struct NetdiskView: View {
                                 Text("点上面「选择文件上传」，zip / ipa / apk / deb / 图片都可以。").font(.caption).foregroundColor(.secondary)
                             }
                             .padding(.vertical, 4)
-                        } else if let repo = selectedRepo, let rel = currentRelease {
+                        } else if selectedRepo != nil, currentRelease != nil {
                             LazyVGrid(
                                 columns: [
                                     GridItem(.flexible(), spacing: 12),
@@ -440,12 +450,9 @@ struct NetdiskView: View {
                                 ForEach(NetdiskCategory.allCases) { cat in
                                     let catAssets = assets.filter { NetdiskCategory.of($0) == cat }
                                     let catSize = catAssets.reduce(Int64(0)) { $0 + $1.size }
-                                    NavigationLink(destination: NetdiskCategoryView(
-                                        category: cat,
-                                        repo: repo,
-                                        release: rel,
-                                        assets: $assets
-                                    )) {
+                                    Button {
+                                        selectedCategory = cat
+                                    } label: {
                                         NetdiskCategoryCard(category: cat, count: catAssets.count, size: catSize)
                                     }
                                     .buttonStyle(.plain)
@@ -459,6 +466,18 @@ struct NetdiskView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .background(
+                NavigationLink(
+                    destination: categoryDestination,
+                    isActive: Binding(
+                        get: { selectedCategory != nil },
+                        set: { if !$0 { selectedCategory = nil } }
+                    )
+                ) {
+                    EmptyView()
+                }
+                .hidden()
+            )
             .navigationTitle("网盘")
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索网盘文件")
             .toolbar {
