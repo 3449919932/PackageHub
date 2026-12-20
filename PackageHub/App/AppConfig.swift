@@ -4,7 +4,7 @@ import SwiftUI
 enum AppConfig {
     /// 在 https://github.com/settings/developers 创建一个 OAuth App（记得勾选 Enable Device Flow），
     /// 把 Client ID 填到这里；也可以直接在 App 的登录页 / 设置页里填写（保存在本机 UserDefaults）。
-    static let defaultClientID = ""
+    static let defaultClientID = "Ov23li8DzZv6D6rMU7QP"
 
     static let apiBase = URL(string: "https://api.github.com")!
     static let apiVersion = "2022-11-28"
