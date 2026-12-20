@@ -29,6 +29,7 @@ jobs:
           git commit -m "feat: open-source explorer, login link, about/author, help docs, log switch"
           git rm .github/workflows/sync-all.yml
           git commit -m "chore: remove sync-all workflow"
+          git pull --rebase origin main
           git push
       - name: Trigger build
         env:
