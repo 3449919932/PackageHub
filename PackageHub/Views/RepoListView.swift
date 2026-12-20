@@ -1,5 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
+import AVFoundation
+import QuickLook
 
 enum RepoFilter: String, CaseIterable, Identifiable {
     case all
@@ -262,6 +265,11 @@ struct RepoRow: View {
 
 let netdiskTag = "netdisk"
 
+struct NetdiskUploadItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
 struct NetdiskView: View {
     @EnvironmentObject var auth: AuthManager
     @ObservedObject var dm = DownloadManager.shared
@@ -279,11 +287,15 @@ struct NetdiskView: View {
     @State private var showImporter = false
     @State private var uploading = false
     @State private var uploadingName: String?
+    @State private var uploadQueue: [NetdiskUploadItem] = []
+    @State private var uploadBatchTotal = 0
+    @State private var uploadBatchDone = 0
     @State private var statusMessage: String?
     @State private var uploadError: String?
 
     @State private var confirmOverwriteAsset: ReleaseAsset?
     @State private var pendingUploadURL: URL?
+    @State private var showOverwriteDialog = false
     @State private var deleteTarget: ReleaseAsset?
     @State private var shareItem: ShareSheetItem?
 
@@ -347,16 +359,29 @@ struct NetdiskView: View {
                         statusMessage = nil
                         showImporter = true
                     } label: {
-                        Label(uploading ? "正在上传…" : "选择文件上传", systemImage: "square.and.arrow.up.on.square")
+                        Label(uploading ? "继续添加文件…" : "选择文件上传（可多选）", systemImage: "square.and.arrow.up.on.square")
                     }
-                    .disabled(uploading || selectedRepo == nil || creatingRepo)
+                    .disabled(selectedRepo == nil || creatingRepo)
 
-                    if uploading {
+                    if uploading || !uploadQueue.isEmpty {
                         HStack(spacing: 8) {
                             ProgressView()
-                            Text("正在上传 \(uploadingName ?? "文件")…")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                if uploading {
+                                    Text("正在上传 \(uploadingName ?? "文件")…")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                } else {
+                                    Text("准备上传队列…")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                                if uploadBatchTotal > 0 {
+                                    Text("本批进度 \(uploadBatchDone)/\(uploadBatchTotal)" + (uploadQueue.isEmpty ? "" : " · 队列还有 \(uploadQueue.count) 个"))
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
                         }
                     }
                     if let m = statusMessage {
@@ -463,7 +488,7 @@ struct NetdiskView: View {
                 ShareSheet(items: [item.url])
             }
             .sheet(isPresented: $showImporter) {
-                AnyFilePicker(allowedTypes: [.data]) { urls in
+                AnyFilePicker(allowedTypes: [.data], allowsMultiple: true) { urls in
                     showImporter = false
                     handlePicked(urls)
                 }
@@ -479,26 +504,27 @@ struct NetdiskView: View {
             }
             .confirmationDialog(
                 "同名文件已存在",
-                isPresented: Binding(
-                    get: { confirmOverwriteAsset != nil },
-                    set: { if !$0 { confirmOverwriteAsset = nil; pendingUploadURL = nil } }
-                ),
+                isPresented: $showOverwriteDialog,
                 titleVisibility: .visible
             ) {
                 Button("覆盖上传", role: .destructive) {
                     if let existing = confirmOverwriteAsset, let url = pendingUploadURL {
                         confirmOverwriteAsset = nil
                         pendingUploadURL = nil
+                        showOverwriteDialog = false
                         overwriteAndUpload(existing: existing, url: url)
                     }
                 }
-                Button("取消", role: .cancel) {
+                Button("跳过这个文件", role: .cancel) {
+                    if let url = pendingUploadURL { cleanupPickedTmp(url) }
                     confirmOverwriteAsset = nil
                     pendingUploadURL = nil
+                    showOverwriteDialog = false
+                    processNextUpload()
                 }
             } message: {
                 if let a = confirmOverwriteAsset {
-                    Text("网盘里已有 \(a.name)（\(Fmt.bytes(a.size))），覆盖会先删除旧文件再上传新文件。")
+                    Text("网盘里已有 \(a.name)（\(Fmt.bytes(a.size))），覆盖会先删除旧文件再上传新文件；跳过则继续上传队列里的下一个。")
                 }
             }
             .confirmationDialog(
@@ -628,13 +654,41 @@ struct NetdiskView: View {
     private func handlePicked(_ urls: [URL]) {
         uploadError = nil
         statusMessage = nil
-        guard let url = urls.first else { return }
-        let name = url.lastPathComponent
-        if let existing = assets.first(where: { $0.name == name }) {
-            pendingUploadURL = url
-            confirmOverwriteAsset = existing
+        guard !urls.isEmpty else { return }
+        if uploadQueue.isEmpty && !uploading {
+            uploadBatchTotal = urls.count
+            uploadBatchDone = 0
         } else {
-            performUpload(url)
+            uploadBatchTotal += urls.count
+        }
+        uploadQueue.append(contentsOf: urls.map { NetdiskUploadItem(url: $0) })
+        processNextUpload()
+    }
+
+    private func processNextUpload() {
+        guard !uploading else { return }
+        guard !uploadQueue.isEmpty else {
+            if uploadBatchDone > 0 {
+                statusMessage = "已上传 \(uploadBatchDone) 个文件"
+            }
+            uploadBatchTotal = 0
+            uploadBatchDone = 0
+            return
+        }
+        let item = uploadQueue.removeFirst()
+        let name = item.url.lastPathComponent
+        if let existing = assets.first(where: { $0.name == name }) {
+            pendingUploadURL = item.url
+            confirmOverwriteAsset = existing
+            showOverwriteDialog = true
+        } else {
+            performUpload(item.url)
+        }
+    }
+
+    private func cleanupPickedTmp(_ url: URL) {
+        if url.path.hasPrefix(NSTemporaryDirectory()) {
+            try? FileManager.default.removeItem(at: url)
         }
     }
 
@@ -656,6 +710,8 @@ struct NetdiskView: View {
                     uploading = false
                     uploadingName = nil
                     uploadError = "覆盖失败: \(error.localizedDescription)"
+                    cleanupPickedTmp(url)
+                    processNextUpload()
                 }
             }
         }
@@ -672,10 +728,7 @@ struct NetdiskView: View {
             let scoped = url.startAccessingSecurityScopedResource()
             defer {
                 if scoped { url.stopAccessingSecurityScopedResource() }
-                // 选择器 asCopy 复制的临时文件，上传完清理掉
-                if url.path.hasPrefix(NSTemporaryDirectory()) {
-                    try? FileManager.default.removeItem(at: url)
-                }
+                cleanupPickedTmp(url)
             }
             do {
                 let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -684,7 +737,8 @@ struct NetdiskView: View {
                     await MainActor.run {
                         uploading = false
                         uploadingName = nil
-                        uploadError = "文件是空的，或读不到内容"
+                        uploadError = "文件是空的，或读不到内容（\(name)）"
+                        processNextUpload()
                     }
                     return
                 }
@@ -693,7 +747,8 @@ struct NetdiskView: View {
                     await MainActor.run {
                         uploading = false
                         uploadingName = nil
-                        uploadError = "文件有 \(Fmt.bytes(size))，超过 GitHub Release 单文件 2 GB 上限"
+                        uploadError = "文件有 \(Fmt.bytes(size))，超过 GitHub Release 单文件 2 GB 上限（\(name)）"
+                        processNextUpload()
                     }
                     return
                 }
@@ -721,10 +776,12 @@ struct NetdiskView: View {
                 await MainActor.run {
                     uploading = false
                     uploadingName = nil
+                    uploadBatchDone += 1
                     statusMessage = "已上传 \(asset.name)（\(Fmt.bytes(asset.size))）"
                     currentRelease = release
                     assets.removeAll { $0.id == asset.id }
                     assets.insert(asset, at: 0)
+                    processNextUpload()
                 }
                 await loadAssets(silent: true)
             } catch {
@@ -732,7 +789,8 @@ struct NetdiskView: View {
                 await MainActor.run {
                     uploading = false
                     uploadingName = nil
-                    uploadError = "上传失败: \(error.localizedDescription)"
+                    uploadError = "上传失败（\(name)）: \(error.localizedDescription)"
+                    processNextUpload()
                 }
             }
         }
@@ -807,6 +865,13 @@ enum NetdiskCategory: String, CaseIterable, Identifiable {
     private static let documentExts: Set<String> = ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "rtf", "csv", "log", "json", "xml", "html", "htm", "epub"]
     private static let installerExts: Set<String> = ["ipa", "deb", "dmg", "apk", "exe", "msi", "pkg", "xapk"]
     private static let mediaExts: Set<String> = ["mp4", "mov", "mkv", "avi", "m4v", "webm", "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus"]
+    private static let audioExts: Set<String> = ["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus"]
+
+    static func isAudio(_ asset: ReleaseAsset) -> Bool {
+        let ext = (asset.name as NSString).pathExtension.lowercased()
+        let ct = (asset.contentType ?? "").lowercased()
+        return audioExts.contains(ext) || ct.hasPrefix("audio/")
+    }
 
     static func of(_ asset: ReleaseAsset) -> NetdiskCategory {
         let ext = (asset.name as NSString).pathExtension.lowercased()
@@ -875,6 +940,310 @@ enum NetdiskSort: String, CaseIterable, Identifiable {
     }
 }
 
+struct NetdiskCategorySheet: Identifiable {
+    case share(URL)
+    case quickLook(URL)
+    case image(ReleaseAsset)
+
+    var id: String {
+        switch self {
+        case .share(let u): return "share-\(u.absoluteString)"
+        case .quickLook(let u): return "ql-\(u.absoluteString)"
+        case .image(let a): return "img-\(a.id)"
+        }
+    }
+}
+
+struct QuickLookPreview: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let vc = QLPreviewController()
+        vc.dataSource = context.coordinator
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: QLPreviewController, context: Context) {}
+
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        let url: URL
+        init(url: URL) { self.url = url }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+            url as NSURL
+        }
+    }
+}
+
+struct ShareSheetImageItem: Identifiable {
+    let id = UUID()
+    let image: UIImage
+}
+
+struct NetdiskImagePreviewView: View {
+    let asset: ReleaseAsset
+    let repo: Repo
+    let token: String?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var image: UIImage?
+    @State private var loading = true
+    @State private var errorText: String?
+    @State private var shareItem: ShareSheetImageItem?
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let img = image {
+                    ScrollView([.horizontal, .vertical]) {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: UIScreen.main.bounds.width)
+                    }
+                } else if loading {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                            .tint(.white)
+                        Text("正在加载图片…")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.8))
+                    }
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundColor(.orange)
+                        Text(errorText ?? "图片加载失败")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.8))
+                        Button("重试") { Task { await load() } }
+                            .buttonStyle(.bordered)
+                    }
+                }
+            }
+            .navigationTitle(asset.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if let img = image {
+                        Button {
+                            shareItem = ShareSheetImageItem(image: img)
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                    }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .task { await load() }
+        .sheet(item: $shareItem) { item in
+            ShareSheet(items: [item.image])
+        }
+    }
+
+    private func load() async {
+        loading = true
+        errorText = nil
+        let local = DownloadManager.shared.localURL(for: "asset-\(asset.id)")
+        if let local, let img = UIImage(contentsOfFile: local.path) {
+            await MainActor.run {
+                image = img
+                loading = false
+            }
+            return
+        }
+        if let img = await NetdiskThumbnailStore.fetchImage(asset: asset, repo: repo, token: token) {
+            await MainActor.run {
+                image = img
+                loading = false
+            }
+        } else {
+            await MainActor.run {
+                loading = false
+                errorText = "图片加载失败"
+            }
+        }
+    }
+}
+
+final class NetdiskThumbnailStore: ObservableObject {
+    @Published var thumbs: [Int64: UIImage] = [:]
+    @Published var loading: Set<Int64> = []
+    @Published var failed: Set<Int64> = []
+
+    private static let maxImageBytes: Int64 = 25 * 1024 * 1024
+
+    func load(asset: ReleaseAsset, repo: Repo, token: String?, force: Bool = false) {
+        if !force {
+            if thumbs[asset.id] != nil || loading.contains(asset.id) || failed.contains(asset.id) { return }
+        }
+        loading.insert(asset.id)
+        failed.remove(asset.id)
+        let cat = NetdiskCategory.of(asset)
+        let localURL = DownloadManager.shared.localURL(for: "asset-\(asset.id)")
+
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self = self else { return }
+            var thumb: UIImage?
+            if let localURL = localURL {
+                if cat == .image {
+                    if let img = UIImage(contentsOfFile: localURL.path) {
+                        thumb = Self.downscale(img, maxPixel: 500)
+                    }
+                } else if cat == .media {
+                    thumb = Self.videoThumb(url: localURL)
+                }
+            }
+            var triedRemote = false
+            if thumb == nil && cat == .image && localURL == nil && asset.size <= Self.maxImageBytes {
+                triedRemote = true
+                if let img = await Self.fetchImage(asset: asset, repo: repo, token: token) {
+                    thumb = Self.downscale(img, maxPixel: 500)
+                }
+            }
+            let result = thumb
+            let failedRemote = triedRemote && thumb == nil
+            await MainActor.run {
+                self.loading.remove(asset.id)
+                if let t = result {
+                    self.thumbs[asset.id] = t
+                } else if failedRemote {
+                    self.failed.insert(asset.id)
+                }
+            }
+        }
+    }
+
+    static func fetchImage(asset: ReleaseAsset, repo: Repo, token: String?) async -> UIImage? {
+        guard let url = URL(string: "https://api.github.com/repos/\(repo.fullName)/releases/assets/\(asset.id)") else { return nil }
+        var req = URLRequest(url: url)
+        if let token, !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        req.setValue(AppConfig.apiVersion, forHTTPHeaderField: "X-GitHub-Api-Version")
+        req.setValue("PackageHub", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 120
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            return UIImage(data: data)
+        } catch {
+            return nil
+        }
+    }
+
+    static func videoThumb(url: URL) -> UIImage? {
+        let asset = AVAsset(url: url)
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        let time = CMTime(seconds: 0.2, preferredTimescale: 600)
+        if let cg = try? gen.copyCGImage(at: time, actualTime: nil) {
+            return downscale(UIImage(cgImage: cg), maxPixel: 500)
+        }
+        return nil
+    }
+
+    static func downscale(_ image: UIImage, maxPixel: CGFloat) -> UIImage {
+        let w = image.size.width
+        let h = image.size.height
+        guard w > 0, h > 0 else { return image }
+        let scale = min(1, maxPixel / max(w, h))
+        if scale >= 1 { return image }
+        let size = CGSize(width: max(1, w * scale), height: max(1, h * scale))
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+}
+
+struct NetdiskMediaTile: View {
+    let asset: ReleaseAsset
+    let repo: Repo
+    let token: String?
+    let localURL: URL?
+    let onTap: () -> Void
+    @ObservedObject var store: NetdiskThumbnailStore
+
+    private var cat: NetdiskCategory { NetdiskCategory.of(asset) }
+
+    private var fallbackIcon: String {
+        if cat == .image { return "photo" }
+        if NetdiskCategory.isAudio(asset) { return "music.note" }
+        return "video.fill"
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 4) {
+                ZStack {
+                    if let img = store.thumbs[asset.id] {
+                        Color.clear
+                            .aspectRatio(1, contentMode: .fit)
+                            .overlay(
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFill()
+                            )
+                            .clipped()
+                    } else {
+                        ZStack {
+                            LinearGradient(
+                                colors: [cat.color.opacity(0.24), cat.color.opacity(0.08)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                            if store.loading.contains(asset.id) {
+                                ProgressView()
+                            } else {
+                                Image(systemName: fallbackIcon)
+                                    .font(.system(size: 24, weight: .semibold))
+                                    .foregroundColor(cat.color.opacity(0.85))
+                            }
+                        }
+                        .aspectRatio(1, contentMode: .fit)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(Color.primary.opacity(0.05), lineWidth: 1)
+                )
+                .overlay(alignment: .bottomTrailing) {
+                    if cat == .media {
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: 24))
+                            .foregroundColor(.white)
+                            .shadow(color: .black.opacity(0.45), radius: 3, x: 0, y: 1)
+                            .padding(6)
+                    }
+                }
+                Text(asset.name)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+        .task { store.load(asset: asset, repo: repo, token: token) }
+        .onChange(of: localURL?.path) { newPath in
+            if newPath != nil {
+                store.load(asset: asset, repo: repo, token: token, force: true)
+            }
+        }
+    }
+}
+
 struct NetdiskCategoryView: View {
     let category: NetdiskCategory
     let repo: Repo
@@ -882,12 +1251,24 @@ struct NetdiskCategoryView: View {
     @Binding var assets: [ReleaseAsset]
 
     @EnvironmentObject var auth: AuthManager
+    @ObservedObject var dm = DownloadManager.shared
+    @StateObject private var thumbStore = NetdiskThumbnailStore()
+
     @State private var query = ""
     @State private var sort: NetdiskSort = .newest
     @State private var deleteTarget: ReleaseAsset?
     @State private var deleting = false
     @State private var deleteError: String?
-    @State private var shareItem: ShareSheetItem?
+    @State private var bannerMessage: String?
+
+    @State private var isSelecting = false
+    @State private var selectedIDs: Set<Int64> = []
+    @State private var showBatchDeleteConfirm = false
+    @State private var batchDeleting = false
+    @State private var batchProgress: String?
+
+    @State private var pendingPreviewKey: String?
+    @State private var sheet: NetdiskCategorySheet?
 
     private var categoryAssets: [ReleaseAsset] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -914,6 +1295,10 @@ struct NetdiskCategoryView: View {
         assets.filter { NetdiskCategory.of($0) == category }.count
     }
 
+    private var isVisualCategory: Bool {
+        category == .image || category == .media
+    }
+
     var body: some View {
         List {
             Section {
@@ -936,6 +1321,14 @@ struct NetdiskCategoryView: View {
                 }
             }
 
+            if let msg = bannerMessage {
+                Section {
+                    Label(msg, systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundColor(.green)
+                }
+            }
+
             if let err = deleteError {
                 Section {
                     Label(err, systemImage: "exclamationmark.triangle")
@@ -944,11 +1337,38 @@ struct NetdiskCategoryView: View {
                 }
             }
 
+            if isVisualCategory && !categoryAssets.isEmpty && !isSelecting {
+                Section(header: Text("缩略图预览（点开查看）")) {
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 8),
+                            GridItem(.flexible(), spacing: 8),
+                            GridItem(.flexible(), spacing: 8)
+                        ],
+                        spacing: 10
+                    ) {
+                        ForEach(categoryAssets) { asset in
+                            NetdiskMediaTile(
+                                asset: asset,
+                                repo: repo,
+                                token: auth.token,
+                                localURL: dm.localURL(for: "asset-\(asset.id)"),
+                                onTap: { handlePreviewTap(asset) },
+                                store: thumbStore
+                            )
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                }
+            }
+
             Section(header: Text(query.isEmpty ? "文件（\(categoryAssets.count)）" : "匹配 \(categoryAssets.count)/\(totalCountInCategory)")) {
-                if deleting {
+                if deleting || batchDeleting {
                     HStack(spacing: 8) {
                         ProgressView()
-                        Text("正在删除…")
+                        Text(batchProgress ?? "正在删除…")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -959,19 +1379,46 @@ struct NetdiskCategoryView: View {
                         .foregroundColor(.secondary)
                 }
                 ForEach(categoryAssets) { asset in
-                    AssetRowView(
-                        asset: asset,
-                        repo: repo,
-                        release: release,
-                        onShare: { url in shareItem = ShareSheetItem(url: url) },
-                        onDeleteAsset: { asset in deleteTarget = asset }
-                    )
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        if !deleting {
-                            Button(role: .destructive) {
-                                deleteTarget = asset
-                            } label: {
-                                Label("删除", systemImage: "trash")
+                    if isSelecting {
+                        Button {
+                            toggleSelection(asset)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: selectedIDs.contains(asset.id) ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundColor(selectedIDs.contains(asset.id) ? .accentColor : .secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(asset.name)
+                                        .font(.subheadline)
+                                        .foregroundColor(.primary)
+                                        .lineLimit(2)
+                                    Text(Fmt.bytes(asset.size))
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: NetdiskCategory.of(asset).icon)
+                                    .foregroundColor(NetdiskCategory.of(asset).color)
+                            }
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        AssetRowView(
+                            asset: asset,
+                            repo: repo,
+                            release: release,
+                            onShare: { url in sheet = .share(url) },
+                            onDeleteAsset: { asset in deleteTarget = asset }
+                        )
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if !deleting && !batchDeleting {
+                                Button(role: .destructive) {
+                                    deleteTarget = asset
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
                             }
                         }
                     }
@@ -983,20 +1430,68 @@ struct NetdiskCategoryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索\(category.title)里的文件")
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Menu {
-                    Picker("排序", selection: $sort) {
-                        ForEach(NetdiskSort.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
+            ToolbarItem(placement: .navigationBarLeading) {
+                if totalCountInCategory > 0 && !batchDeleting {
+                    Button(isSelecting ? "完成" : "选择") {
+                        isSelecting.toggle()
+                        if !isSelecting { selectedIDs.removeAll() }
                     }
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
+                }
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                if !isSelecting {
+                    Menu {
+                        Picker("排序", selection: $sort) {
+                            ForEach(NetdiskSort.allCases) { mode in
+                                Text(mode.title).tag(mode)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                    }
                 }
             }
         }
-        .sheet(item: $shareItem) { item in
-            ShareSheet(items: [item.url])
+        .safeAreaInset(edge: .bottom) {
+            if isSelecting {
+                HStack(spacing: 10) {
+                    Button(selectedIDs.count == categoryAssets.count && !categoryAssets.isEmpty ? "取消全选" : "全选") {
+                        selectAll()
+                    }
+                    .buttonStyle(.bordered)
+
+                    Spacer()
+
+                    Button {
+                        batchDownload()
+                    } label: {
+                        Label("下载", systemImage: "arrow.down.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(selectedIDs.isEmpty)
+
+                    Button(role: .destructive) {
+                        showBatchDeleteConfirm = true
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(selectedIDs.isEmpty)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial)
+            }
+        }
+        .sheet(item: $sheet) { item in
+            switch item {
+            case .share(let url):
+                ShareSheet(items: [url])
+            case .quickLook(let url):
+                QuickLookPreview(url: url)
+            case .image(let asset):
+                NetdiskImagePreviewView(asset: asset, repo: repo, token: auth.token)
+            }
         }
         .confirmationDialog(
             "从网盘删除这个文件？",
@@ -1018,12 +1513,141 @@ struct NetdiskCategoryView: View {
                 Text("会删除 GitHub 上 \(a.name) 这个 Release 资产（\(Fmt.bytes(a.size))），不能恢复。")
             }
         }
+        .confirmationDialog(
+            "删除选中的 \(selectedIDs.count) 个文件？",
+            isPresented: $showBatchDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("删除 \(selectedIDs.count) 个", role: .destructive) {
+                batchDelete()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会依次删除 GitHub 上这些 Release 资产，不能恢复。")
+        }
+        .onChange(of: dm.index) { _ in
+            guard let key = pendingPreviewKey else { return }
+            if let local = dm.localURL(for: key) {
+                pendingPreviewKey = nil
+                bannerMessage = nil
+                sheet = .quickLook(local)
+            } else if let st = dm.states[key], case .failed(let msg) = st.phase {
+                pendingPreviewKey = nil
+                bannerMessage = nil
+                deleteError = "预览前下载失败: \(msg)"
+            }
+        }
     }
+
+    // MARK: - Selection / batch
+
+    private func toggleSelection(_ asset: ReleaseAsset) {
+        if selectedIDs.contains(asset.id) {
+            selectedIDs.remove(asset.id)
+        } else {
+            selectedIDs.insert(asset.id)
+        }
+    }
+
+    private func selectAll() {
+        let ids = Set(categoryAssets.map { $0.id })
+        if selectedIDs == ids {
+            selectedIDs.removeAll()
+        } else {
+            selectedIDs = ids
+        }
+    }
+
+    private func batchDownload() {
+        guard let token = auth.token else {
+            deleteError = "请先登录"
+            return
+        }
+        let chosen = categoryAssets.filter { selectedIDs.contains($0.id) }
+        guard !chosen.isEmpty else { return }
+        var started = 0
+        var skipped = 0
+        for asset in chosen {
+            let key = "asset-\(asset.id)"
+            if dm.localURL(for: key) != nil {
+                skipped += 1
+                continue
+            }
+            if dm.startReleaseAsset(asset: asset, repo: repo, release: release, token: token) != nil {
+                started += 1
+            }
+        }
+        deleteError = nil
+        bannerMessage = "已开始下载 \(started) 个文件" + (skipped > 0 ? "（\(skipped) 个已在本地）" : "")
+        isSelecting = false
+        selectedIDs.removeAll()
+    }
+
+    private func batchDelete() {
+        let chosen = categoryAssets.filter { selectedIDs.contains($0.id) }
+        guard let token = auth.token, !chosen.isEmpty else { return }
+        batchDeleting = true
+        deleteError = nil
+        bannerMessage = nil
+        Task {
+            var failed = 0
+            var lastErr = ""
+            for (idx, asset) in chosen.enumerated() {
+                await MainActor.run { batchProgress = "正在删除 \(idx + 1)/\(chosen.count)…" }
+                do {
+                    try await GitHubAPI(token: token).deleteAsset(owner: repo.ownerName, repo: repo.name, assetId: asset.id)
+                    let id = asset.id
+                    await MainActor.run {
+                        withAnimation { assets.removeAll { $0.id == id } }
+                    }
+                } catch {
+                    failed += 1
+                    lastErr = error.localizedDescription
+                }
+            }
+            await MainActor.run {
+                batchDeleting = false
+                batchProgress = nil
+                selectedIDs.removeAll()
+                if failed > 0 {
+                    deleteError = "有 \(failed) 个删除失败: \(lastErr)"
+                } else {
+                    bannerMessage = "已删除 \(chosen.count) 个文件"
+                    isSelecting = false
+                }
+            }
+        }
+    }
+
+    // MARK: - Preview
+
+    private func handlePreviewTap(_ asset: ReleaseAsset) {
+        if category == .image {
+            sheet = .image(asset)
+            return
+        }
+        let key = "asset-\(asset.id)"
+        if let local = dm.localURL(for: key) {
+            sheet = .quickLook(local)
+            return
+        }
+        guard let token = auth.token else {
+            deleteError = "请先登录"
+            return
+        }
+        deleteError = nil
+        _ = dm.startReleaseAsset(asset: asset, repo: repo, release: release, token: token)
+        pendingPreviewKey = key
+        bannerMessage = "正在下载 \(asset.name)，完成后自动打开预览"
+    }
+
+    // MARK: - Single delete
 
     private func delete(_ asset: ReleaseAsset) {
         guard let token = auth.token else { return }
         deleting = true
         deleteError = nil
+        bannerMessage = nil
         Task {
             do {
                 try await GitHubAPI(token: token).deleteAsset(owner: repo.ownerName, repo: repo.name, assetId: asset.id)

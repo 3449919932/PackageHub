@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct RepoDetailView: View {
     let repo: Repo
@@ -207,6 +208,7 @@ struct AssetRowView: View {
 
     @EnvironmentObject var auth: AuthManager
     @ObservedObject var dm = DownloadManager.shared
+    @State private var copiedLink = false
 
     private var key: String { "asset-\(asset.id)" }
 
@@ -239,6 +241,17 @@ struct AssetRowView: View {
                 }
                 Spacer()
                 Menu {
+                    if !repo.isPrivate, let link = asset.browserDownloadUrl {
+                        Button {
+                            UIPasteboard.general.string = link
+                            copiedLink = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                                copiedLink = false
+                            }
+                        } label: {
+                            Label(copiedLink ? "已复制直链" : "复制直链", systemImage: "link")
+                        }
+                    }
                     if downloaded {
                         Button {
                             if let url = localURL { onShare(url) }
@@ -274,6 +287,12 @@ struct AssetRowView: View {
                     Image(systemName: "ellipsis.circle")
                         .foregroundColor(.secondary)
                 }
+            }
+
+            if copiedLink {
+                Label("已复制直链到剪贴板", systemImage: "checkmark.circle.fill")
+                    .font(.caption2)
+                    .foregroundColor(.green)
             }
 
             if let st = state, st.phase == .downloading {
