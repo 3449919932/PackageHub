@@ -959,7 +959,7 @@ enum NetdiskSort: String, CaseIterable, Identifiable {
     }
 }
 
-struct NetdiskCategorySheet: Identifiable {
+enum NetdiskCategorySheet: Identifiable {
     case share(URL)
     case quickLook(URL)
     case image(ReleaseAsset)
@@ -1319,27 +1319,72 @@ struct NetdiskCategoryView: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(category.color.opacity(0.16))
-                            .frame(width: 44, height: 44)
-                        Image(systemName: category.icon)
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundColor(category.color)
+        mainList
+            .listStyle(.insetGrouped)
+            .navigationTitle(category.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索\(category.title)里的文件")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if totalCountInCategory > 0 && !batchDeleting {
+                        Button(isSelecting ? "完成" : "选择") {
+                            isSelecting.toggle()
+                            if !isSelecting { selectedIDs.removeAll() }
+                        }
                     }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(category.title)
-                            .font(.headline)
-                        Text("\(totalCountInCategory) 个文件 · \(Fmt.bytes(categoryTotalSize))")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if !isSelecting {
+                        sortMenu
                     }
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                bottomBar
+            }
+            .sheet(item: $sheet) { item in
+                sheetContent(item)
+            }
+            .confirmationDialog(
+                "从网盘删除这个文件？",
+                isPresented: Binding(
+                    get: { deleteTarget != nil },
+                    set: { if !$0 { deleteTarget = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("删除", role: .destructive) {
+                    if let asset = deleteTarget {
+                        deleteTarget = nil
+                        delete(asset)
+                    }
+                }
+                Button("取消", role: .cancel) { deleteTarget = nil }
+            } message: {
+                if let a = deleteTarget {
+                    Text("会删除 GitHub 上 \(a.name) 这个 Release 资产（\(Fmt.bytes(a.size))），不能恢复。")
+                }
+            }
+            .confirmationDialog(
+                "删除选中的 \(selectedIDs.count) 个文件？",
+                isPresented: $showBatchDeleteConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("删除 \(selectedIDs.count) 个", role: .destructive) {
+                    batchDelete()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("会依次删除 GitHub 上这些 Release 资产，不能恢复。")
+            }
+            .onChange(of: dm.index) { _ in
+                handleDownloadsChanged()
+            }
+    }
 
+    private var mainList: some View {
+        List {
+            headerSection
             if let msg = bannerMessage {
                 Section {
                     Label(msg, systemImage: "info.circle")
@@ -1347,7 +1392,6 @@ struct NetdiskCategoryView: View {
                         .foregroundColor(.green)
                 }
             }
-
             if let err = deleteError {
                 Section {
                     Label(err, systemImage: "exclamationmark.triangle")
@@ -1355,206 +1399,215 @@ struct NetdiskCategoryView: View {
                         .foregroundColor(.red)
                 }
             }
-
             if isVisualCategory && !categoryAssets.isEmpty && !isSelecting {
-                Section(header: Text("缩略图预览（点开查看）")) {
-                    LazyVGrid(
-                        columns: [
-                            GridItem(.flexible(), spacing: 8),
-                            GridItem(.flexible(), spacing: 8),
-                            GridItem(.flexible(), spacing: 8)
-                        ],
-                        spacing: 10
-                    ) {
-                        ForEach(categoryAssets) { asset in
-                            NetdiskMediaTile(
-                                asset: asset,
-                                repo: repo,
-                                token: auth.token,
-                                localURL: dm.localURL(for: "asset-\(asset.id)"),
-                                onTap: { handlePreviewTap(asset) },
-                                store: thumbStore
-                            )
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                }
+                previewSection
             }
+            filesSection
+        }
+    }
 
-            Section(header: Text(query.isEmpty ? "文件（\(categoryAssets.count)）" : "匹配 \(categoryAssets.count)/\(totalCountInCategory)")) {
-                if deleting || batchDeleting {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                        Text(batchProgress ?? "正在删除…")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
+    private var headerSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(category.color.opacity(0.16))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: category.icon)
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundColor(category.color)
                 }
-                if categoryAssets.isEmpty {
-                    Text(query.isEmpty ? "这个分类还没有文件" : "没有匹配「\(query)」的文件")
-                        .font(.footnote)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(category.title)
+                        .font(.headline)
+                    Text("\(totalCountInCategory) 个文件 · \(Fmt.bytes(categoryTotalSize))")
+                        .font(.caption)
                         .foregroundColor(.secondary)
                 }
+            }
+        }
+    }
+
+    private var previewSection: some View {
+        Section(header: Text("缩略图预览（点开查看）")) {
+            LazyVGrid(columns: previewColumns, spacing: 10) {
                 ForEach(categoryAssets) { asset in
-                    if isSelecting {
-                        Button {
-                            toggleSelection(asset)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: selectedIDs.contains(asset.id) ? "checkmark.circle.fill" : "circle")
-                                    .font(.title3)
-                                    .foregroundColor(selectedIDs.contains(asset.id) ? .accentColor : .secondary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(asset.name)
-                                        .font(.subheadline)
-                                        .foregroundColor(.primary)
-                                        .lineLimit(2)
-                                    Text(Fmt.bytes(asset.size))
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: NetdiskCategory.of(asset).icon)
-                                    .foregroundColor(NetdiskCategory.of(asset).color)
-                            }
-                            .padding(.vertical, 2)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        AssetRowView(
-                            asset: asset,
-                            repo: repo,
-                            release: release,
-                            onShare: { url in sheet = .share(url) },
-                            onDeleteAsset: { asset in deleteTarget = asset }
-                        )
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            if !deleting && !batchDeleting {
-                                Button(role: .destructive) {
-                                    deleteTarget = asset
-                                } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
-                            }
-                        }
-                    }
+                    previewTile(for: asset)
                 }
+            }
+            .padding(.vertical, 4)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+        }
+    }
+
+    private var previewColumns: [GridItem] {
+        [
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8)
+        ]
+    }
+
+    private func previewTile(for asset: ReleaseAsset) -> some View {
+        NetdiskMediaTile(
+            asset: asset,
+            repo: repo,
+            token: auth.token,
+            localURL: dm.localURL(for: "asset-\(asset.id)"),
+            onTap: { handlePreviewTap(asset) },
+            store: thumbStore
+        )
+    }
+
+    private var filesSection: some View {
+        Section(header: filesSectionHeader) {
+            if deleting || batchDeleting {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(batchProgress ?? "正在删除…")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+            if categoryAssets.isEmpty {
+                Text(query.isEmpty ? "这个分类还没有文件" : "没有匹配「\(query)」的文件")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+            ForEach(categoryAssets) { asset in
+                rowView(for: asset)
             }
         }
-        .listStyle(.insetGrouped)
-        .navigationTitle(category.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索\(category.title)里的文件")
-        .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                if totalCountInCategory > 0 && !batchDeleting {
-                    Button(isSelecting ? "完成" : "选择") {
-                        isSelecting.toggle()
-                        if !isSelecting { selectedIDs.removeAll() }
-                    }
-                }
-            }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                if !isSelecting {
-                    Menu {
-                        Picker("排序", selection: $sort) {
-                            ForEach(NetdiskSort.allCases) { mode in
-                                Text(mode.title).tag(mode)
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down")
-                    }
-                }
-            }
+    }
+
+    private var filesSectionHeader: Text {
+        if query.isEmpty {
+            return Text("文件（\(categoryAssets.count)）")
         }
-        .safeAreaInset(edge: .bottom) {
-            if isSelecting {
-                HStack(spacing: 10) {
-                    Button(selectedIDs.count == categoryAssets.count && !categoryAssets.isEmpty ? "取消全选" : "全选") {
-                        selectAll()
-                    }
-                    .buttonStyle(.bordered)
+        return Text("匹配 \(categoryAssets.count)/\(totalCountInCategory)")
+    }
 
-                    Spacer()
-
-                    Button {
-                        batchDownload()
-                    } label: {
-                        Label("下载", systemImage: "arrow.down.circle")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(selectedIDs.isEmpty)
-
+    @ViewBuilder
+    private func rowView(for asset: ReleaseAsset) -> some View {
+        if isSelecting {
+            Button {
+                toggleSelection(asset)
+            } label: {
+                selectionRowLabel(asset)
+            }
+            .buttonStyle(.plain)
+        } else {
+            AssetRowView(
+                asset: asset,
+                repo: repo,
+                release: release,
+                onShare: { url in sheet = .share(url) },
+                onDeleteAsset: { target in deleteTarget = target }
+            )
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if !deleting && !batchDeleting {
                     Button(role: .destructive) {
-                        showBatchDeleteConfirm = true
+                        deleteTarget = asset
                     } label: {
                         Label("删除", systemImage: "trash")
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(selectedIDs.isEmpty)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.regularMaterial)
-            }
-        }
-        .sheet(item: $sheet) { item in
-            switch item {
-            case .share(let url):
-                ShareSheet(items: [url])
-            case .quickLook(let url):
-                QuickLookPreview(url: url)
-            case .image(let asset):
-                NetdiskImagePreviewView(asset: asset, repo: repo, token: auth.token)
-            }
-        }
-        .confirmationDialog(
-            "从网盘删除这个文件？",
-            isPresented: Binding(
-                get: { deleteTarget != nil },
-                set: { if !$0 { deleteTarget = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("删除", role: .destructive) {
-                if let asset = deleteTarget {
-                    deleteTarget = nil
-                    delete(asset)
                 }
             }
-            Button("取消", role: .cancel) { deleteTarget = nil }
-        } message: {
-            if let a = deleteTarget {
-                Text("会删除 GitHub 上 \(a.name) 这个 Release 资产（\(Fmt.bytes(a.size))），不能恢复。")
-            }
         }
-        .confirmationDialog(
-            "删除选中的 \(selectedIDs.count) 个文件？",
-            isPresented: $showBatchDeleteConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("删除 \(selectedIDs.count) 个", role: .destructive) {
-                batchDelete()
+    }
+
+    private func selectionRowLabel(_ asset: ReleaseAsset) -> some View {
+        let selected = selectedIDs.contains(asset.id)
+        let cat = NetdiskCategory.of(asset)
+        return HStack(spacing: 12) {
+            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                .font(.title3)
+                .foregroundColor(selected ? .accentColor : .secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(asset.name)
+                    .font(.subheadline)
+                    .foregroundColor(.primary)
+                    .lineLimit(2)
+                Text(Fmt.bytes(asset.size))
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
             }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("会依次删除 GitHub 上这些 Release 资产，不能恢复。")
+            Spacer()
+            Image(systemName: cat.icon)
+                .foregroundColor(cat.color)
         }
-        .onChange(of: dm.index) { _ in
-            guard let key = pendingPreviewKey else { return }
-            if let local = dm.localURL(for: key) {
-                pendingPreviewKey = nil
-                bannerMessage = nil
-                sheet = .quickLook(local)
-            } else if let st = dm.states[key], case .failed(let msg) = st.phase {
-                pendingPreviewKey = nil
-                bannerMessage = nil
-                deleteError = "预览前下载失败: \(msg)"
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("排序", selection: $sort) {
+                ForEach(NetdiskSort.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
             }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+        }
+    }
+
+    @ViewBuilder
+    private var bottomBar: some View {
+        if isSelecting {
+            HStack(spacing: 10) {
+                Button(selectedIDs.count == categoryAssets.count && !categoryAssets.isEmpty ? "取消全选" : "全选") {
+                    selectAll()
+                }
+                .buttonStyle(.bordered)
+
+                Spacer()
+
+                Button {
+                    batchDownload()
+                } label: {
+                    Label("下载", systemImage: "arrow.down.circle")
+                }
+                .buttonStyle(.bordered)
+                .disabled(selectedIDs.isEmpty)
+
+                Button(role: .destructive) {
+                    showBatchDeleteConfirm = true
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
+                .buttonStyle(.bordered)
+                .disabled(selectedIDs.isEmpty)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.regularMaterial)
+        }
+    }
+
+    @ViewBuilder
+    private func sheetContent(_ item: NetdiskCategorySheet) -> some View {
+        switch item {
+        case .share(let url):
+            ShareSheet(items: [url])
+        case .quickLook(let url):
+            QuickLookPreview(url: url)
+        case .image(let asset):
+            NetdiskImagePreviewView(asset: asset, repo: repo, token: auth.token)
+        }
+    }
+
+    private func handleDownloadsChanged() {
+        guard let key = pendingPreviewKey else { return }
+        if let local = dm.localURL(for: key) {
+            pendingPreviewKey = nil
+            bannerMessage = nil
+            sheet = .quickLook(local)
+        } else if let st = dm.states[key], case .failed(let msg) = st.phase {
+            pendingPreviewKey = nil
+            bannerMessage = nil
+            deleteError = "预览前下载失败: \(msg)"
         }
     }
 
