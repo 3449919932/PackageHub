@@ -1,0 +1,34 @@
+name: sync-repoman
+on:
+  push:
+    branches: [main]
+    paths: ['ci/sync-repoman.txt']
+permissions:
+  contents: write
+  actions: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download files
+        run: |
+          set -e
+          curl -fsSL "https://aka.doubaocdn.com/s/U0cCzv6hew" -o PackageHub/Services/GitHubAPI.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/77pzYmiVkv" -o PackageHub/Services/AuthManager.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/DsjUoKCfVG" -o PackageHub/Views/SettingsView.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/YFeVMIrUuW" -o PackageHub/Views/RepoListView.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/qvXCFcqdUZ" -o PackageHub/Views/RepoDetailView.swift
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PackageHub/Services/GitHubAPI.swift PackageHub/Services/AuthManager.swift PackageHub/Views/SettingsView.swift PackageHub/Views/RepoListView.swift PackageHub/Views/RepoDetailView.swift
+          git commit -m "feat: repo management (create/delete, source zip auto-unzip, releases, README/description)"
+          git rm .github/workflows/sync-repoman.yml
+          git commit -m "chore: remove sync-repoman workflow"
+          git push
+      - name: Trigger build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run build-ipa.yml --ref main
