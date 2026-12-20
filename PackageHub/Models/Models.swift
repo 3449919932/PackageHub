@@ -1,0 +1,132 @@
+import Foundation
+
+struct GitHubUser: Codable, Equatable {
+    let id: Int64
+    let login: String
+    var name: String?
+    var avatarUrl: String?
+    var htmlUrl: String?
+}
+
+struct Repo: Codable, Identifiable, Equatable, Hashable {
+    let id: Int64
+    let name: String
+    let fullName: String
+    let htmlUrl: String?
+    let description: String?
+    let isPrivate: Bool
+    let updatedAt: Date
+    let defaultBranch: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, fullName, htmlUrl, description
+        case isPrivate = "private"
+        case updatedAt, defaultBranch
+    }
+
+    var ownerName: String {
+        let parts = fullName.split(separator: "/")
+        return parts.first.map(String.init) ?? ""
+    }
+}
+
+enum PackageType: String, Codable {
+    case deb
+    case ipa
+    case other
+
+    init(filename: String) {
+        let lower = filename.lowercased()
+        if lower.hasSuffix(".deb") {
+            self = .deb
+        } else if lower.hasSuffix(".ipa") {
+            self = .ipa
+        } else {
+            self = .other
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .deb: return "deb"
+        case .ipa: return "ipa"
+        case .other: return "其他"
+        }
+    }
+}
+
+struct ReleaseAsset: Codable, Identifiable, Equatable, Hashable {
+    let id: Int64
+    let name: String
+    let size: Int64
+    let contentType: String?
+    let digest: String?
+    let downloadCount: Int?
+    let browserDownloadUrl: String?
+    let createdAt: Date
+    let updatedAt: Date
+
+    var packageType: PackageType { PackageType(filename: name) }
+
+    var expectedSHA256: String? {
+        guard let d = digest, d.lowercased().hasPrefix("sha256:") else { return nil }
+        return String(d.dropFirst("sha256:".count)).lowercased()
+    }
+}
+
+struct Release: Codable, Identifiable, Equatable, Hashable {
+    let id: Int64
+    let tagName: String
+    let name: String?
+    let draft: Bool
+    let prerelease: Bool
+    let createdAt: Date
+    let publishedAt: Date?
+    let assets: [ReleaseAsset]
+}
+
+struct CachedRepoList: Codable {
+    var repos: [Repo]
+    var fetchedAt: Date
+    var nextPage: Int?
+    var login: String?
+}
+
+struct CachedReleases: Codable {
+    var releases: [Release]
+    var fetchedAt: Date
+    var etag: String?
+}
+
+struct RepoSource: Codable, Identifiable, Equatable, Hashable {
+    var id: UUID = UUID()
+    var label: String
+    var baseUrl: String
+    var addedAt: Date = Date()
+}
+
+struct SourcePackage: Codable, Identifiable, Equatable, Hashable {
+    let name: String
+    let version: String
+    let architecture: String
+    let filename: String
+    let sha256: String?
+    let description: String?
+    let section: String?
+    let fields: [String: String]
+
+    var id: String { "\(name)|\(version)|\(architecture)|\(filename)" }
+}
+
+struct CachedSourcePackages: Codable {
+    var packages: [SourcePackage]
+    var fetchedAt: Date
+}
+
+struct DeviceCodeInfo: Codable, Equatable {
+    let deviceCode: String
+    let userCode: String
+    let verificationUri: String
+    let expiresIn: Int
+    let interval: Int
+}

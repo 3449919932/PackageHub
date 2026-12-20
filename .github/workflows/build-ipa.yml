@@ -1,0 +1,80 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - 'ci/last-build-log.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare app icon
+        run: |
+          ICON=PackageHub/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          if [ ! -f "$ICON" ]; then
+            curl -fsSL -m 60 -o /tmp/icon.jpg "https://aka.doubaocdn.com/s/gMIkVB3zsJ" || true
+            if [ -s /tmp/icon.jpg ]; then
+              sips -s format png -z 1024 1024 /tmp/icon.jpg --out "$ICON" >/dev/null
+            else
+              python3 - <<'PY'
+          import struct, zlib
+          w = h = 1024
+          raw = b"".join(b"\x00" + bytes([64, 96, 220]) * w for _ in range(h))
+          def chunk(t, d):
+              c = t + d
+              return struct.pack(">I", len(d)) + c + struct.pack(">I", zlib.crc32(c) & 0xffffffff)
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
+          open("PackageHub/Assets.xcassets/AppIcon.appiconset/AppIcon.png", "wb").write(png)
+          PY
+            fi
+          fi
+          ls -l "$ICON"
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          xcrun --show-sdk-version --sdk iphoneos
+
+      - name: Build IPA (unsigned)
+        id: build
+        run: |
+          set -o pipefail
+          bash build_ipa.sh 2>&1 | tee /tmp/build.log
+
+      - name: Upload IPA artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PackageHub-ipa
+          path: dist/*.ipa
+          if-no-files-found: error
+
+      - name: Publish latest release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view ci-latest >/dev/null 2>&1; then
+            gh release upload ci-latest dist/PackageHub.ipa --clobber
+          else
+            gh release create ci-latest dist/PackageHub.ipa \
+              --title "PackageHub 最新构建（CI）" \
+              --notes "自动构建，提交 ${{ github.sha }}"
+          fi
+
+      - name: Report build log
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 ci/report_result.py /tmp/build.log

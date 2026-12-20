@@ -1,0 +1,82 @@
+import Foundation
+import SwiftUI
+
+enum AppConfig {
+    /// 在 https://github.com/settings/developers 创建一个 OAuth App（记得勾选 Enable Device Flow），
+    /// 把 Client ID 填到这里；也可以直接在 App 的登录页 / 设置页里填写（保存在本机 UserDefaults）。
+    static let defaultClientID = ""
+
+    static let apiBase = URL(string: "https://api.github.com")!
+    static let apiVersion = "2022-11-28"
+
+    static var gitHubClientID: String {
+        let v = (UserDefaults.standard.string(forKey: "oauth_client_id") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return v.isEmpty ? defaultClientID : v
+    }
+
+    static var isClientIDConfigured: Bool {
+        let id = gitHubClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !id.isEmpty && !id.contains("REPLACE")
+    }
+}
+
+@MainActor
+final class AppSettings: ObservableObject {
+    private let ud = UserDefaults.standard
+
+    var showRateLimit: Bool {
+        get { (ud.object(forKey: "showRateLimit") as? Bool) ?? true }
+        set { objectWillChange.send(); ud.set(newValue, forKey: "showRateLimit") }
+    }
+
+    var cacheTTLMinutes: Int {
+        get { (ud.object(forKey: "cacheTTLMinutes") as? Int) ?? 30 }
+        set { objectWillChange.send(); ud.set(max(1, newValue), forKey: "cacheTTLMinutes") }
+    }
+
+    var autoVerify: Bool {
+        get { (ud.object(forKey: "autoVerify") as? Bool) ?? true }
+        set { objectWillChange.send(); ud.set(newValue, forKey: "autoVerify") }
+    }
+
+    var autoOpenIPA: Bool {
+        get { (ud.object(forKey: "autoOpenIPA") as? Bool) ?? true }
+        set { objectWillChange.send(); ud.set(newValue, forKey: "autoOpenIPA") }
+    }
+
+    var autoShareDeb: Bool {
+        get { (ud.object(forKey: "autoShareDeb") as? Bool) ?? true }
+        set { objectWillChange.send(); ud.set(newValue, forKey: "autoShareDeb") }
+    }
+
+    var cacheTTL: TimeInterval { TimeInterval(max(1, cacheTTLMinutes) * 60) }
+}
+
+struct RateLimitInfo: Equatable {
+    var limit: Int
+    var remaining: Int
+    var used: Int
+    var reset: Date
+    var resource: String?
+}
+
+@MainActor
+final class RateLimitCenter: ObservableObject {
+    static let shared = RateLimitCenter()
+
+    @Published var info: RateLimitInfo?
+    @Published var isLow = false
+
+    private init() {}
+
+    func update(from response: HTTPURLResponse) {
+        guard let remainingStr = response.value(forHTTPHeaderField: "x-ratelimit-remaining"),
+              let remaining = Int(remainingStr) else { return }
+        let limit = Int(response.value(forHTTPHeaderField: "x-ratelimit-limit") ?? "") ?? info?.limit ?? 5000
+        let used = Int(response.value(forHTTPHeaderField: "x-ratelimit-used") ?? "") ?? max(0, limit - remaining)
+        let resetTs = TimeInterval(response.value(forHTTPHeaderField: "x-ratelimit-reset") ?? "") ?? Date().timeIntervalSince1970
+        let resource = response.value(forHTTPHeaderField: "x-ratelimit-resource")
+        info = RateLimitInfo(limit: limit, remaining: remaining, used: used, reset: Date(timeIntervalSince1970: resetTs), resource: resource)
+        isLow = remaining < 100
+    }
+}
