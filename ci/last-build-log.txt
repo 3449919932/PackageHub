@@ -1,9 +1,22 @@
 outcome: failure
-run: https://github.com/3449919932/PackageHub/actions/runs/50645859799
+run: https://github.com/3449919932/PackageHub/actions/runs/50645921869
 
 ==> 检查 xcodebuild
-build_ipa.sh: line 26:  2336 Abort trap: 6           xcodebuild -version 2> /dev/null
-      2337 Done                    | grep -q "Xcode"
-错误：当前 developer directory 不是完整 Xcode（多半只装了 Command Line Tools）。
-请从 App Store 安装 Xcode，然后执行：
-  sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+==> 清理旧产物
+==> 编译 Release（arm64，不签名）
+Command line invocation:
+    /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/xcodebuild -project PackageHub.xcodeproj -target PackageHub -configuration Release -sdk iphoneos ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= SYMROOT=/Users/runner/work/PackageHub/PackageHub/build OBJROOT=/Users/runner/work/PackageHub/PackageHub/build/Intermediates CONFIGURATION_BUILD_DIR=/Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos build
+
+Build settings from command line:
+    ARCHS = arm64
+    CODE_SIGN_IDENTITY = 
+    CODE_SIGNING_ALLOWED = NO
+    CODE_SIGNING_REQUIRED = NO
+    CONFIGURATION_BUILD_DIR = /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos
+    OBJROOT = /Users/runner/work/PackageHub/PackageHub/build/Intermediates
+    ONLY_ACTIVE_ARCH = NO
+    SDKROOT = iphoneos18.5
+    SYMROOT = /Users/runner/work/PackageHub/PackageHub/build
+
+2026-12-20 15:47:03.334 xcodebuild[1885:9242] Writing error result bundle to /var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/ResultBundle_2026-20-12_15-47-0003.xcresult
+xcodebuild: error: 'PackageHub.xcodeproj' does not exist.
