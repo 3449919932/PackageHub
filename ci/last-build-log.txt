@@ -1,5 +1,5 @@
 outcome: success
-run: https://github.com/3449919932/PackageHub/actions/runs/50676175224
+run: https://github.com/3449919932/PackageHub/actions/runs/50729690506
 
 ==> 环境诊断
 ProductName:		macOS
@@ -76,15 +76,15 @@ ExecuteExternalTool /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/X
 
 ExecuteExternalTool /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld -version_details
 
-Build description signature: 3d8035cedaeb1473a3532be068264306
-Build description path: /Users/runner/work/PackageHub/PackageHub/build/Intermediates/XCBuildData/3d8035cedaeb1473a3532be068264306.xcbuilddata
-CreateBuildDirectory /Users/runner/work/PackageHub/PackageHub/build
-    cd /Users/runner/work/PackageHub/PackageHub/PackageHub.xcodeproj
-    builtin-create-build-directory /Users/runner/work/PackageHub/PackageHub/build
-
+Build description signature: 8ac8a6769c6df15015f87a18af777926
+Build description path: /Users/runner/work/PackageHub/PackageHub/build/Intermediates/XCBuildData/8ac8a6769c6df15015f87a18af777926.xcbuilddata
 ClangStatCache /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk /var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache
     cd /Users/runner/work/PackageHub/PackageHub/PackageHub.xcodeproj
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -o /var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache
+
+CreateBuildDirectory /Users/runner/work/PackageHub/PackageHub/build
+    cd /Users/runner/work/PackageHub/PackageHub/PackageHub.xcodeproj
+    builtin-create-build-directory /Users/runner/work/PackageHub/PackageHub/build
 
 CreateBuildDirectory /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos
     cd /Users/runner/work/PackageHub/PackageHub/PackageHub.xcodeproj
@@ -219,21 +219,21 @@ SwiftMergeGeneratedHeaders /Users/runner/work/PackageHub/PackageHub/build/Interm
     cd /Users/runner/work/PackageHub/PackageHub
     builtin-swiftHeaderTool -arch arm64 /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub-Swift.h -o /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/DerivedSources/PackageHub-Swift.h
 
-Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.swiftdoc /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftdoc (in target 'PackageHub' from project 'PackageHub')
-    cd /Users/runner/work/PackageHub/PackageHub
-    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftdoc /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.swiftdoc
-
-Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.abi.json /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.abi.json (in target 'PackageHub' from project 'PackageHub')
-    cd /Users/runner/work/PackageHub/PackageHub
-    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.abi.json /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.abi.json
-
 Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.swiftmodule /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftmodule (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftmodule /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.swiftmodule
 
+Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.swiftdoc /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftdoc (in target 'PackageHub' from project 'PackageHub')
+    cd /Users/runner/work/PackageHub/PackageHub
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftdoc /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.swiftdoc
+
 Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/Project/arm64-apple-ios.swiftsourceinfo /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftsourceinfo (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftsourceinfo /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/Project/arm64-apple-ios.swiftsourceinfo
+
+Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.abi.json /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.abi.json (in target 'PackageHub' from project 'PackageHub')
+    cd /Users/runner/work/PackageHub/PackageHub
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.abi.json /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.abi.json
 
 Ld /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/PackageHub normal (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
@@ -247,8 +247,8 @@ Ignoring --strip-bitcode because --sign was not passed
 ExtractAppIntentsMetadata (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --module-name PackageHub --sdk-root /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk --xcode-version 16F6 --platform-family iOS --deployment-target 15.0 --bundle-identifier com.packagehub.app --output /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app --target-triple arm64-apple-ios15.0 --binary-file /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/PackageHub --dependency-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub_dependency_info.dat --stringsdata-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.SwiftFileList --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
-2026-12-20 20:30:59.031 appintentsmetadataprocessor[2278:10889] Starting appintentsmetadataprocessor export
-2026-12-20 20:30:59.034 appintentsmetadataprocessor[2278:10889] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+2026-12-21 04:40:36.014 appintentsmetadataprocessor[7344:25579] Starting appintentsmetadataprocessor export
+2026-12-21 04:40:36.018 appintentsmetadataprocessor[7344:25579] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
 
 GenerateDSYMFile /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app.dSYM /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/PackageHub (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
@@ -257,8 +257,8 @@ GenerateDSYMFile /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos
 AppIntentsSSUTraining (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/Info.plist --temp-dir-path /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/ssu --bundle-id com.packagehub.app --product-path /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app --extracted-metadata-path /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/Metadata.appintents --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub.DependencyMetadataFileList --archive-ssu-assets
-2026-12-20 20:30:59.057 appintentsnltrainingprocessor[2280:10891] Parsing options for appintentsnltrainingprocessor
-2026-12-20 20:30:59.058 appintentsnltrainingprocessor[2280:10891] No AppShortcuts found - Skipping.
+2026-12-21 04:40:36.045 appintentsnltrainingprocessor[7351:25597] Parsing options for appintentsnltrainingprocessor
+2026-12-21 04:40:36.045 appintentsnltrainingprocessor[7351:25597] No AppShortcuts found - Skipping.
 
 RegisterExecutionPolicyException /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
