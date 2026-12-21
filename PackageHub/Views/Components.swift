@@ -47,15 +47,54 @@ enum GlassTheme {
         endPoint: .bottomTrailing
     )
 
-    /// 主视觉深色玻璃（深浅模式都保持深绿玻璃，保证白字可读）
+    /// 主视觉玻璃：深色为深绿黑玻璃，浅色为浅薄荷绿玻璃，文字随模式自适应
     static let heroFill = LinearGradient(
         colors: [
-            Color(red: 0.08, green: 0.24, blue: 0.17),
-            Color(red: 0.035, green: 0.11, blue: 0.09),
-            Color(red: 0.018, green: 0.025, blue: 0.03)
+            adaptive(
+                dark: UIColor(red: 0.08, green: 0.24, blue: 0.17, alpha: 1),
+                light: UIColor(red: 0.90, green: 0.98, blue: 0.94, alpha: 0.96)
+            ),
+            adaptive(
+                dark: UIColor(red: 0.035, green: 0.11, blue: 0.09, alpha: 1),
+                light: UIColor(red: 0.77, green: 0.94, blue: 0.86, alpha: 0.96)
+            ),
+            adaptive(
+                dark: UIColor(red: 0.018, green: 0.025, blue: 0.03, alpha: 1),
+                light: UIColor(red: 0.66, green: 0.89, blue: 0.80, alpha: 0.96)
+            )
         ],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
+    )
+
+    static let heroText = adaptive(
+        dark: UIColor.white,
+        light: UIColor(red: 0.03, green: 0.24, blue: 0.17, alpha: 1)
+    )
+
+    static let heroSubtext = adaptive(
+        dark: UIColor.white.withAlphaComponent(0.78),
+        light: UIColor(red: 0.03, green: 0.24, blue: 0.17, alpha: 0.68)
+    )
+
+    static let heroIconFill = adaptive(
+        dark: UIColor.white.withAlphaComponent(0.18),
+        light: UIColor(red: 0.03, green: 0.24, blue: 0.17, alpha: 0.10)
+    )
+
+    static let heroButtonFill = adaptive(
+        dark: UIColor.white.withAlphaComponent(0.17),
+        light: UIColor(red: 0.03, green: 0.24, blue: 0.17, alpha: 0.08)
+    )
+
+    static let heroInnerFill = adaptive(
+        dark: UIColor.white.withAlphaComponent(0.12),
+        light: UIColor(red: 0.03, green: 0.24, blue: 0.17, alpha: 0.06)
+    )
+
+    static let heroButtonStroke = adaptive(
+        dark: UIColor.white.withAlphaComponent(0.18),
+        light: UIColor(red: 0.03, green: 0.24, blue: 0.17, alpha: 0.14)
     )
 
     /// 荧光绿玻璃按钮 / 入口卡片

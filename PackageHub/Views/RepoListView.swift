@@ -142,25 +142,25 @@ struct RepoListView: View {
             HStack(alignment: .center, spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.white.opacity(0.18))
+                        .fill(GlassTheme.heroIconFill)
                         .frame(width: 46, height: 46)
                     Image(systemName: "shippingbox.fill")
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(GlassTheme.heroText)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text("我的 GitHub 项目")
                         .font(.title3.weight(.bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(GlassTheme.heroText)
                         .lineLimit(1)
                     Text(auth.user.map { "GitHub · \($0.login)" } ?? "管理仓库与 Release")
                         .font(.caption)
-                        .foregroundColor(.white.opacity(0.78))
+                        .foregroundColor(GlassTheme.heroSubtext)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 if loading {
-                    ProgressView().tint(.white)
+                    ProgressView().tint(GlassTheme.heroText)
                 }
             }
 
@@ -184,10 +184,10 @@ struct RepoListView: View {
                     Text("API 剩余 \(info.remaining) / \(info.limit)")
                     Spacer(minLength: 4)
                     Text("重置于 \(Fmt.dateTime(info.reset))")
-                        .foregroundColor(.white.opacity(0.72))
+                        .foregroundColor(GlassTheme.heroSubtext)
                 }
                 .font(.caption)
-                .foregroundColor(.white)
+                .foregroundColor(GlassTheme.heroText)
             }
         }
         .padding(18)
@@ -207,12 +207,12 @@ struct RepoListView: View {
             Text(title)
         }
         .font(.caption.weight(.semibold))
-        .foregroundColor(.white)
+        .foregroundColor(GlassTheme.heroText)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.17))
+                .fill(GlassTheme.heroButtonFill)
         )
     }
 
@@ -930,30 +930,30 @@ struct NetdiskView: View {
             HStack(alignment: .top, spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.white.opacity(0.18))
+                        .fill(GlassTheme.heroIconFill)
                         .frame(width: 46, height: 46)
                     Image(systemName: "externaldrive.fill")
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(GlassTheme.heroText)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(selectedRepo?.name ?? "选择网盘仓库")
                         .font(.title3.weight(.bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(GlassTheme.heroText)
                         .lineLimit(1)
                     Text(selectedRepo?.fullName ?? "还没有选择仓库")
                         .font(.caption)
-                        .foregroundColor(.white.opacity(0.78))
+                        .foregroundColor(GlassTheme.heroSubtext)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 if let repo = selectedRepo {
                     Text(repo.isPrivate ? "私有" : "公开")
                         .font(.caption2.weight(.semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(GlassTheme.heroText)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(Capsule().fill(Color.white.opacity(0.18)))
+                        .background(Capsule().fill(GlassTheme.heroIconFill))
                 }
             }
 
@@ -989,12 +989,12 @@ struct NetdiskView: View {
                         Text("切换仓库")
                     }
                     .font(.caption.weight(.semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(GlassTheme.heroText)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .background(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white.opacity(0.17))
+                            .fill(GlassTheme.heroButtonFill)
                     )
                 }
                 .disabled(repos.isEmpty || creatingRepo)
@@ -1009,12 +1009,12 @@ struct NetdiskView: View {
                         Text("新建仓库")
                     }
                     .font(.caption.weight(.semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(GlassTheme.heroText)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .background(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white.opacity(0.17))
+                            .fill(GlassTheme.heroButtonFill)
                     )
                 }
                 .disabled(creatingRepo || loadingRepos)
@@ -1036,25 +1036,25 @@ struct NetdiskView: View {
         HStack(spacing: 9) {
             Image(systemName: icon)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(.white.opacity(0.92))
+                .foregroundColor(GlassTheme.heroText.opacity(0.92))
                 .frame(width: 28, height: 28)
-                .background(Circle().fill(Color.white.opacity(0.14)))
+                .background(Circle().fill(GlassTheme.heroIconFill))
             VStack(alignment: .leading, spacing: 1) {
                 Text(value)
                     .font(.subheadline.weight(.bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(GlassTheme.heroText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Text(label)
                     .font(.caption2)
-                    .foregroundColor(.white.opacity(0.72))
+                    .foregroundColor(GlassTheme.heroSubtext)
             }
             Spacer(minLength: 0)
         }
         .padding(10)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.12))
+                .fill(GlassTheme.heroInnerFill)
         )
     }
 

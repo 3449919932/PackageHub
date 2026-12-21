@@ -207,29 +207,29 @@ struct SourceListView: View {
             HStack(alignment: .top, spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.white.opacity(0.18))
+                        .fill(GlassTheme.heroIconFill)
                         .frame(width: 46, height: 46)
                     Image(systemName: "tray.full.fill")
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(GlassTheme.heroText)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text("我的软件源")
                         .font(.title3.weight(.bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(GlassTheme.heroText)
                         .lineLimit(1)
                     Text("管理越狱源 · 浏览与同步软件包")
                         .font(.caption)
-                        .foregroundColor(.white.opacity(0.78))
+                        .foregroundColor(GlassTheme.heroSubtext)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Text("越狱源")
                     .font(.caption2.weight(.semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(GlassTheme.heroText)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.white.opacity(0.18)))
+                    .background(Capsule().fill(GlassTheme.heroIconFill))
             }
 
             HStack(spacing: 10) {
@@ -245,16 +245,16 @@ struct SourceListView: View {
                     Text("添加软件源")
                 }
                 .font(.subheadline.weight(.semibold))
-                .foregroundColor(.white)
+                .foregroundColor(GlassTheme.heroText)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.white.opacity(0.2))
+                        .fill(GlassTheme.heroButtonFill)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                        .stroke(GlassTheme.heroButtonStroke, lineWidth: 1)
                 )
             }
             .buttonStyle(NetdiskPressStyle())
@@ -274,25 +274,25 @@ struct SourceListView: View {
         HStack(spacing: 9) {
             Image(systemName: icon)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(.white.opacity(0.92))
+                .foregroundColor(GlassTheme.heroText.opacity(0.92))
                 .frame(width: 28, height: 28)
-                .background(Circle().fill(Color.white.opacity(0.14)))
+                .background(Circle().fill(GlassTheme.heroIconFill))
             VStack(alignment: .leading, spacing: 1) {
                 Text(value)
                     .font(.subheadline.weight(.bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(GlassTheme.heroText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Text(label)
                     .font(.caption2)
-                    .foregroundColor(.white.opacity(0.72))
+                    .foregroundColor(GlassTheme.heroSubtext)
             }
             Spacer(minLength: 0)
         }
         .padding(10)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.12))
+                .fill(GlassTheme.heroInnerFill)
         )
     }
 
@@ -2184,7 +2184,7 @@ struct SourceBuilderSheet: View {
                         Text(copied ? "已复制" : "复制源地址")
                     }
                     .font(.caption.weight(.semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(GlassTheme.heroText)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 11)
                     .background(
