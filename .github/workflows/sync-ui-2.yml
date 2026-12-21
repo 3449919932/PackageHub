@@ -1,0 +1,52 @@
+name: Sync fixed RepoListView
+
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-ui-2.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Wait for active Build IPA runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sleep 20
+          for i in $(seq 1 40); do
+            n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-ipa.yml --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length')
+            echo "active build runs: $n"
+            if [ "$n" = "0" ]; then break; fi
+            sleep 10
+          done
+
+      - name: Update RepoListView.swift
+        run: |
+          set -e
+          curl -fsSL "https://aka.doubaocdn.com/s/6kXELTLqQ3" -o PackageHub/Views/RepoListView.swift
+          rm -f .github/workflows/sync-ui-2.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PackageHub/Views/RepoListView.swift .github/workflows/sync-ui-2.yml
+          git commit -m "fix: compile error in project home hero subtitle"
+          git pull --rebase origin main
+          git push origin main
+
+      - name: Trigger Build IPA
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sleep 3
+          gh workflow run build-ipa.yml --ref main
