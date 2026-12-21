@@ -20,9 +20,45 @@ enum AppConfig {
     }
 }
 
+enum AppAppearanceMode: String, CaseIterable, Identifiable {
+    case dark
+    case light
+    case system
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .dark: return "深色"
+        case .light: return "浅色"
+        case .system: return "跟随系统"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .dark: return .dark
+        case .light: return .light
+        case .system: return nil
+        }
+    }
+}
+
 @MainActor
 final class AppSettings: ObservableObject {
     private let ud = UserDefaults.standard
+
+    /// 外观模式：默认保持深色玻璃，可在设置里切换浅色或跟随系统。
+    var appearanceMode: AppAppearanceMode {
+        get {
+            let raw = ud.string(forKey: "appearanceMode") ?? ""
+            return AppAppearanceMode(rawValue: raw) ?? .dark
+        }
+        set {
+            objectWillChange.send()
+            ud.set(newValue.rawValue, forKey: "appearanceMode")
+        }
+    }
 
     var showRateLimit: Bool {
         get { (ud.object(forKey: "showRateLimit") as? Bool) ?? true }

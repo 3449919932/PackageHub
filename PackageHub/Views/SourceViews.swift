@@ -2042,12 +2042,12 @@ struct SourceBuilderSheet: View {
                                 .frame(width: 28, height: 28)
                                 .overlay(
                                     Circle()
-                                        .stroke(Color.white.opacity(accent == item ? 0.95 : 0.18), lineWidth: accent == item ? 2.5 : 1)
+                                        .stroke(accent == item ? Color.white.opacity(0.95) : GlassTheme.hairline, lineWidth: accent == item ? 2.5 : 1)
                                 )
                                 .padding(3)
                                 .background(
                                     Circle()
-                                        .fill(Color.white.opacity(accent == item ? 0.12 : 0))
+                                        .fill(accent == item ? GlassTheme.subtleFill : Color.clear)
                                 )
                         }
                         .buttonStyle(.plain)
@@ -2165,7 +2165,7 @@ struct SourceBuilderSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.black.opacity(0.28))
+                        .fill(GlassTheme.fieldFill)
                 )
                 .textSelection(.enabled)
 
@@ -2189,7 +2189,7 @@ struct SourceBuilderSheet: View {
                     .padding(.vertical, 11)
                     .background(
                         RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(Color.white.opacity(0.10))
+                            .fill(GlassTheme.subtleFill)
                     )
                 }
                 .buttonStyle(NetdiskPressStyle())
@@ -2233,11 +2233,11 @@ struct SourceBuilderSheet: View {
             .padding(.vertical, 11)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.black.opacity(0.24))
+                    .fill(GlassTheme.fieldFill)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                    .stroke(GlassTheme.hairline, lineWidth: 1)
             )
     }
 

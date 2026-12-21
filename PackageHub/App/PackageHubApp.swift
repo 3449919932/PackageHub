@@ -18,11 +18,19 @@ struct PackageHubApp: App {
         }
         _ = DownloadManager.shared
 
-        // 深色玻璃外观：半透明 Tab / 导航栏 + iOS 15 列表透明背景
+        // 玻璃外观：半透明 Tab / 导航栏（随深浅色自动适配）+ iOS 15 列表透明背景
+        let barTint = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.black.withAlphaComponent(0.22)
+                : UIColor.white.withAlphaComponent(0.55)
+        }
+        let titleColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark ? UIColor.white : UIColor.black.withAlphaComponent(0.86)
+        }
         let tabAppearance = UITabBarAppearance()
         tabAppearance.configureWithTransparentBackground()
-        tabAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-        tabAppearance.backgroundColor = UIColor.black.withAlphaComponent(0.22)
+        tabAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+        tabAppearance.backgroundColor = barTint
         UITabBar.appearance().standardAppearance = tabAppearance
         if #available(iOS 15.0, *) {
             UITabBar.appearance().scrollEdgeAppearance = tabAppearance
@@ -30,10 +38,14 @@ struct PackageHubApp: App {
 
         let navAppearance = UINavigationBarAppearance()
         navAppearance.configureWithTransparentBackground()
-        navAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-        navAppearance.backgroundColor = UIColor.black.withAlphaComponent(0.10)
-        navAppearance.titleTextAttributes = [.foregroundColor: UIColor.white]
-        navAppearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+        navAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+        navAppearance.backgroundColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.black.withAlphaComponent(0.10)
+                : UIColor.white.withAlphaComponent(0.42)
+        }
+        navAppearance.titleTextAttributes = [.foregroundColor: titleColor]
+        navAppearance.largeTitleTextAttributes = [.foregroundColor: titleColor]
         UINavigationBar.appearance().standardAppearance = navAppearance
         UINavigationBar.appearance().scrollEdgeAppearance = navAppearance
         UINavigationBar.appearance().compactAppearance = navAppearance
@@ -71,6 +83,7 @@ extension Bundle {
 
 struct RootView: View {
     @EnvironmentObject var auth: AuthManager
+    @EnvironmentObject var settings: AppSettings
 
     var body: some View {
         Group {
@@ -87,6 +100,8 @@ struct RootView: View {
                 LoginView()
             }
         }
+        .preferredColorScheme(settings.appearanceMode.colorScheme)
+        .accentColor(GlassTheme.accent)
         .task { await auth.restoreSession() }
     }
 }
@@ -110,7 +125,7 @@ struct MainTabView: View {
                 .tabItem { Label("设置", systemImage: "gear") }
                 .badge(update.hasUpdate ? 1 : 0)
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(settings.appearanceMode.colorScheme)
         .accentColor(GlassTheme.accent)
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])

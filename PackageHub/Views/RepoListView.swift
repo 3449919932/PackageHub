@@ -417,32 +417,11 @@ struct RepoGroupCard: View {
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            tint.opacity(0.26),
-                            Color.white.opacity(0.065),
-                            Color.black.opacity(0.10)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+                .fill(GlassTheme.tintedCardFill(tint))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.34),
-                            tint.opacity(0.28),
-                            Color.white.opacity(0.06)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1
-                )
+                .stroke(GlassTheme.tintedCardStroke(tint), lineWidth: 1)
         )
     }
 }
@@ -1829,18 +1808,7 @@ struct NetdiskCategoryCard: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(count > 0 ? 0.30 : 0.12),
-                            category.color.opacity(count > 0 ? 0.22 : 0.06),
-                            Color.white.opacity(0.05)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1
-                )
+                .stroke(GlassTheme.tintedCardStroke(category.color), lineWidth: 1)
         )
         .opacity(count == 0 ? 0.72 : 1)
     }

@@ -80,6 +80,20 @@ struct SettingsView: View {
 
                 Form {
                 Section(
+                    header: Text("外观模式"),
+                    footer: Text("深色为默认玻璃风格；浅色使用浅色玻璃背景；跟随系统会随设备外观自动切换。")
+                ) {
+                    Picker("外观模式", selection: $settings.appearanceMode) {
+                        ForEach(AppAppearanceMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                .listRowBackground(GlassRowBackground())
+                .listRowSeparator(.hidden)
+
+                Section(
                     header: Text("GitHub 账号"),
                     footer: Text("项目管理里的源码 zip 上传（Actions 自动解压）需要 workflow 权限，删除项目需要 delete_repo 权限。旧登录如果提示权限不足，退出登录后重新登录即可授予新权限。")
                 ) {
