@@ -223,7 +223,6 @@ struct SourceListView: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .stroke(Color.white.opacity(0.18), lineWidth: 1)
         )
-        .shadow(color: Color.teal.opacity(0.22), radius: 16, x: 0, y: 8)
     }
 
     private func sourceStat(icon: String, value: String, label: String) -> some View {
@@ -320,7 +319,6 @@ struct SourceListView: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .stroke(Color.teal.opacity(0.1), lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.04), radius: 10, x: 0, y: 4)
     }
 
     private func sourceCard(_ source: RepoSource) -> some View {
@@ -329,15 +327,8 @@ struct SourceListView: View {
                 HStack(spacing: 12) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color.teal.opacity(0.95), Color.blue.opacity(0.72)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
+                            .fill(Color.teal.opacity(0.9))
                             .frame(width: 44, height: 44)
-                            .shadow(color: Color.teal.opacity(0.22), radius: 6, x: 0, y: 3)
                         Image(systemName: "tray.full.fill")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundColor(.white)
@@ -404,7 +395,6 @@ struct SourceListView: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(Color.teal.opacity(0.12), lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 3)
     }
 
     private func sectionHeader(_ title: String, subtitle: String) -> some View {
@@ -524,7 +514,6 @@ struct AddSourceSheet: View {
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .fill(Color(.secondarySystemGroupedBackground))
                         )
-                        .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 3)
 
                         if let err = error {
                             HStack(spacing: 10) {
