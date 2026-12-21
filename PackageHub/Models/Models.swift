@@ -6,6 +6,10 @@ struct GitHubUser: Codable, Equatable {
     var name: String?
     var avatarUrl: String?
     var htmlUrl: String?
+    var bio: String?
+    var publicRepos: Int?
+    var followers: Int?
+    var following: Int?
 }
 
 struct Repo: Codable, Identifiable, Equatable, Hashable {

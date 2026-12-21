@@ -90,6 +90,13 @@ struct RepoDetailView: View {
                         } label: {
                             Label("编辑 README 说明", systemImage: "doc.richtext")
                         }
+                        Divider()
+                        Button(role: .destructive) {
+                            showDeleteRepoConfirm = true
+                        } label: {
+                            Label(deletingRepo ? "正在删除项目…" : "删除这个项目", systemImage: "trash")
+                        }
+                        .disabled(deletingRepo)
                     } label: {
                         Image(systemName: "plus.circle")
                     }
@@ -149,7 +156,6 @@ struct RepoDetailView: View {
         List {
             headerSection
             statusSections
-            managementSection
             if let err = errorMessage {
                 Section {
                     Label(err, systemImage: "exclamationmark.triangle")
@@ -166,7 +172,7 @@ struct RepoDetailView: View {
     }
 
     private var headerSection: some View {
-        Section {
+        Section(footer: Text("点右上角 + 可管理项目：发布 Release、上传源码 zip、编辑描述 / README 或删除项目。")) {
             if let desc = displayDescription, !desc.isEmpty {
                 Text(desc).font(.subheadline)
             }
@@ -205,41 +211,6 @@ struct RepoDetailView: View {
                     .font(.footnote)
                     .foregroundColor(.red)
             }
-        }
-    }
-
-    private var managementSection: some View {
-        Section(
-            header: Text("项目管理"),
-            footer: Text("上传源码 zip 会通过 GitHub Actions 自动解压并提交到默认分支（压缩包里的 .github 和 source_upload 会被忽略）。首次使用源码上传 / 删除项目若提示权限不足，请到「设置」退出登录后再重新登录授权。")
-        ) {
-            Button {
-                activeSheet = .newRelease
-            } label: {
-                Label("新建 / 发布 Release", systemImage: "tag")
-            }
-            Button {
-                activeSheet = .sourceZip
-            } label: {
-                Label("上传源码 zip（自动解压）", systemImage: "doc.zipper")
-            }
-            Button {
-                descText = displayDescription ?? ""
-                showEditDesc = true
-            } label: {
-                Label("编辑项目描述", systemImage: "text.alignleft")
-            }
-            Button {
-                activeSheet = .editReadme
-            } label: {
-                Label("编辑 README 说明", systemImage: "doc.richtext")
-            }
-            Button(role: .destructive) {
-                showDeleteRepoConfirm = true
-            } label: {
-                Label(deletingRepo ? "正在删除项目…" : "删除这个项目", systemImage: "trash")
-            }
-            .disabled(deletingRepo)
         }
     }
 

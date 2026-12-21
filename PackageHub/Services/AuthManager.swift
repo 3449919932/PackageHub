@@ -49,6 +49,18 @@ final class AuthManager: ObservableObject {
         }
     }
 
+    /// 重新拉取 GitHub 个人资料（头像、昵称、简介、仓库/关注统计），仅更新本地缓存，失败不影响登录状态。
+    func refreshProfile() async {
+        guard let t = token else { return }
+        do {
+            let u = try await GitHubAPI(token: t).currentUser()
+            updateUser(u)
+            LogStore.shared.info("刷新 GitHub 资料成功: \(u.login)")
+        } catch {
+            LogStore.shared.error("刷新 GitHub 资料失败: \(error.localizedDescription)")
+        }
+    }
+
     private func updateUser(_ u: GitHubUser) {
         user = u
         if let data = try? JSONEncoder().encode(u) {

@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var showClearConfirm = false
     @State private var cacheBytes: Int64 = 0
     @State private var clientID: String = UserDefaults.standard.string(forKey: "oauth_client_id") ?? ""
+    @State private var didRefreshProfile = false
     @ObservedObject var dm = DownloadManager.shared
 
     var body: some View {
@@ -18,17 +19,7 @@ struct SettingsView: View {
                     header: Text("GitHub 账号"),
                     footer: Text("项目管理里的源码 zip 上传（Actions 自动解压）需要 workflow 权限，删除项目需要 delete_repo 权限。旧登录如果提示权限不足，退出登录后重新登录即可授予新权限。")
                 ) {
-                    HStack {
-                        Image(systemName: "person.crop.circle.fill")
-                            .foregroundColor(.accentColor)
-                            .font(.title2)
-                        VStack(alignment: .leading) {
-                            Text(auth.user?.login ?? "已登录").font(.headline)
-                            if let n = auth.user?.name, !n.isEmpty {
-                                Text(n).font(.caption).foregroundColor(.secondary)
-                            }
-                        }
-                    }
+                    profileRow
                     Button("退出登录", role: .destructive) { showLogoutConfirm = true }
                 }
 
@@ -136,6 +127,12 @@ struct SettingsView: View {
             }
             .navigationTitle("设置")
             .onAppear { cacheBytes = CacheStore.shared.downloadsSize }
+            .task {
+                if !didRefreshProfile {
+                    didRefreshProfile = true
+                    await auth.refreshProfile()
+                }
+            }
             .onChange(of: clientID) { newValue in
                 UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "oauth_client_id")
             }
@@ -155,6 +152,97 @@ struct SettingsView: View {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    private var profileRow: some View {
+        let user = auth.user
+        let login = user?.login ?? "已登录"
+        let trimmedName = (user?.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = trimmedName.isEmpty ? login : trimmedName
+        let bio = (user?.bio ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return HStack(alignment: .top, spacing: 12) {
+            avatarView
+            VStack(alignment: .leading, spacing: 3) {
+                Text(displayName)
+                    .font(.headline)
+                    .lineLimit(1)
+                if displayName != login {
+                    Text("@\(login)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                if !bio.isEmpty {
+                    Text(bio)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(3)
+                }
+                if let u = user, u.publicRepos != nil || u.followers != nil || u.following != nil {
+                    HStack(spacing: 10) {
+                        if let repos = u.publicRepos {
+                            Text("仓库 \(repos)")
+                        }
+                        if let followers = u.followers {
+                            Text("关注者 \(followers)")
+                        }
+                        if let following = u.following {
+                            Text("正在关注 \(following)")
+                        }
+                    }
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                }
+                if let urlStr = user?.htmlUrl, let url = URL(string: urlStr) {
+                    Button {
+                        SchemeHandler.openInSafari(url)
+                    } label: {
+                        Label("打开 GitHub 主页", systemImage: "safari")
+                            .font(.caption)
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private var avatarView: some View {
+        if let urlStr = auth.user?.avatarUrl, let url = URL(string: urlStr) {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().scaledToFill()
+                case .failure(_):
+                    avatarFallback
+                case .empty:
+                    ZStack {
+                        Color(.secondarySystemBackground)
+                        ProgressView()
+                    }
+                @unknown default:
+                    avatarFallback
+                }
+            }
+            .frame(width: 56, height: 56)
+            .clipShape(Circle())
+            .overlay(Circle().stroke(Color.accentColor.opacity(0.25), lineWidth: 1))
+        } else {
+            avatarFallback
+        }
+    }
+
+    private var avatarFallback: some View {
+        ZStack {
+            Circle()
+                .fill(Color.accentColor.opacity(0.15))
+                .frame(width: 56, height: 56)
+            Image(systemName: "person.fill")
+                .font(.title2)
+                .foregroundColor(.accentColor)
+        }
     }
 
     private func ttlLabel(_ minutes: Int) -> String {

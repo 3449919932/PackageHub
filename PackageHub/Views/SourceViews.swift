@@ -659,19 +659,32 @@ struct SourcePackageRow: View {
 
     private var variantTags: [(String, Color)] {
         let desc = (pkg.description ?? "").lowercased()
+        let file = pkg.filename.lowercased()
+        let arch = pkg.architecture.lowercased()
         var tags: [(String, Color)] = []
-        if desc.contains("roothide") {
+
+        let mentionsRootHide = desc.contains("roothide") || desc.contains("root hide") || file.contains("roothide")
+        let mentionsRootless = desc.contains("rootless") || desc.contains("无根") || file.contains("rootless")
+        let mentionsRootful = desc.contains("rootful") || desc.contains("rooted") || desc.contains("影根") || file.contains("rootful")
+
+        if mentionsRootHide && mentionsRootless {
+            // 简介同时写「支持 rootless / roothide」时是兼容说明，实际变体按文件名或架构区分：
+            // iphoneos-arm64e 对应 RootHide，iphoneos-arm64 对应 Rootless
+            let isRootHideVariant = file.contains("roothide") || arch.contains("arm64e")
+            tags.append(isRootHideVariant ? ("RootHide", .orange) : ("Rootless", .blue))
+        } else if mentionsRootHide {
             tags.append(("RootHide", .orange))
-        } else if desc.contains("rootless") || desc.contains("无根") {
+        } else if mentionsRootless {
             tags.append(("Rootless", .blue))
-        } else if desc.contains("roothide") == false && (desc.contains("rooted") || desc.contains("rootful") || desc.contains("影根")) {
+        } else if mentionsRootful {
             tags.append(("Rootful", .purple))
         }
-        if pkg.architecture.contains("arm64e") {
+
+        if arch.contains("arm64e") {
             tags.append(("arm64e", .teal))
-        } else if pkg.architecture == "iphoneos-arm64" || pkg.architecture == "iphoneos-arm" {
-            tags.append((pkg.architecture == "iphoneos-arm" ? "arm" : "arm64", .gray))
-        } else if !pkg.architecture.isEmpty {
+        } else if arch == "iphoneos-arm64" || arch == "iphoneos-arm" {
+            tags.append((arch == "iphoneos-arm" ? "arm" : "arm64", .gray))
+        } else if !arch.isEmpty {
             tags.append((pkg.architecture, .gray))
         }
         return tags
