@@ -1,0 +1,55 @@
+name: Sync UI 4
+
+on:
+  push:
+    paths: ['.github/workflows/sync-ui-4.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Wait for old build-ipa runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sleep 20
+          for i in $(seq 1 90); do
+            n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-ipa.yml --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length')
+            echo "active=$n"
+            if [ "$n" = "0" ]; then break; fi
+            sleep 10
+          done
+
+      - name: Download new sources
+        run: |
+          curl -fsSL "https://aka.doubaocdn.com/s/VhLKeNJuD5" -o PackageHub/Views/Components.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/FLBUXB9gRm" -o PackageHub/App/PackageHubApp.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/UWyxvUaMTf" -o PackageHub/Views/RepoListView.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/eieQhdOVpT" -o PackageHub/Views/SourceViews.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/7ARFaCEDjh" -o PackageHub/Views/SettingsView.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/ZrZpJlmcV5" -o PackageHub/Views/LoginView.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/9Y4499cDwq" -o PackageHub/Services/SourceService.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/P7bo5iLwW4" -o PackageHub/Services/GitHubAPI.swift
+
+      - name: Commit and trigger build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          rm -f .github/workflows/sync-ui-4.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A PackageHub .github/workflows/sync-ui-4.yml
+          git commit -m "feat(ui): dark glass theme + one-click jailbreak source builder"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          sleep 3
+          gh workflow run build-ipa.yml --ref main
