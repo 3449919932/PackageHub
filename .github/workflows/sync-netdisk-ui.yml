@@ -1,0 +1,46 @@
+name: Sync netdisk UI
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-netdisk-ui.yml'
+permissions:
+  contents: write
+  actions: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Wait for previous IPA builds
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sleep 20
+          for i in $(seq 1 60); do
+            active=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-ipa.yml --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length')
+            echo "active build-ipa runs: $active"
+            if [ "$active" = "0" ]; then break; fi
+            sleep 10
+          done
+      - name: Download updated Netdisk UI
+        run: |
+          curl -fsSL -m 120 -o PackageHub/Views/RepoListView.swift "https://aka.doubaocdn.com/s/frqzbaaC33"
+          grep -c 'emptyNetdiskCard' PackageHub/Views/RepoListView.swift
+      - name: Commit netdisk UI and remove helper workflow
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm .github/workflows/sync-netdisk-ui.yml
+          git add PackageHub/Views/RepoListView.swift
+          git add -u .github/workflows/sync-netdisk-ui.yml
+          git commit -m "feat: 网盘页面现代化改版"
+          git pull --rebase origin main
+          git push origin main
+      - name: Trigger IPA build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sleep 3
+          gh workflow run build-ipa.yml --ref main
