@@ -153,7 +153,7 @@ struct RepoListView: View {
                         .font(.title3.weight(.bold))
                         .foregroundColor(.white)
                         .lineLimit(1)
-                    Text(auth.user?.login.map { "GitHub · \($0)" } ?? "管理仓库与 Release")
+                    Text(auth.user.map { "GitHub · \($0.login)" } ?? "管理仓库与 Release")
                         .font(.caption)
                         .foregroundColor(.white.opacity(0.78))
                         .lineLimit(1)
