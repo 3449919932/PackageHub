@@ -74,51 +74,44 @@ final class PackageAliasStore: ObservableObject {
 struct SourceListView: View {
     @ObservedObject var store = SourcesStore.shared
     @State private var showAdd = false
+    @State private var deleteTarget: RepoSource?
+    @State private var copiedLabel: String?
 
     var body: some View {
         NavigationView {
-            List {
-                if store.sources.isEmpty {
-                    Section {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("还没有配置越狱源").font(.headline)
-                            Text("普通 App 在沙盒里读不到 Sileo 的本地源列表，这里需要手动添加源地址（例如 https://you.github.io/repo）。")
-                                .font(.footnote)
-                                .foregroundColor(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
+            ZStack {
+                Color(.systemGroupedBackground).ignoresSafeArea()
 
-                if !store.sources.isEmpty {
-                    Section(header: Text("共 \(store.sources.count) 个源")) {
-                        ForEach(store.sources) { source in
-                            NavigationLink(destination: SourceDetailView(source: source)) {
-                                HStack(spacing: 12) {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(Color.accentColor.opacity(0.15))
-                                            .frame(width: 38, height: 38)
-                                        Image(systemName: "tray.full.fill")
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .foregroundColor(.accentColor)
-                                    }
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(source.label).font(.headline).lineLimit(1)
-                                        Text(source.baseUrl)
-                                            .font(.caption)
-                                            .foregroundColor(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .padding(.vertical, 3)
+                ScrollView {
+                    LazyVStack(spacing: 16) {
+                        if let label = copiedLabel {
+                            noticeCard("已复制「\(label)」的源地址到剪贴板", icon: "checkmark.circle.fill", color: .green)
+                        }
+
+                        heroCard
+
+                        if store.sources.isEmpty {
+                            emptySourcesCard
+                        } else {
+                            sectionHeader("已添加的源", subtitle: "共 \(store.sources.count) 个源 · 点卡片查看软件包")
+
+                            ForEach(store.sources) { source in
+                                sourceCard(source)
                             }
                         }
-                        .onDelete { store.remove(at: $0) }
+
+                        Text("源地址需要包含 Packages 或 Packages.gz，且包的 Filename 能通过「源地址/Filename」直接访问")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 2)
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 28)
                 }
             }
-            .listStyle(.insetGrouped)
             .navigationTitle("软件源")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -128,8 +121,336 @@ struct SourceListView: View {
             .sheet(isPresented: $showAdd) {
                 AddSourceSheet()
             }
+            .confirmationDialog(
+                "移除这个软件源？",
+                isPresented: Binding(
+                    get: { deleteTarget != nil },
+                    set: { if !$0 { deleteTarget = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("移除", role: .destructive) {
+                    if let target = deleteTarget {
+                        deleteTarget = nil
+                        removeSource(target)
+                    }
+                }
+                Button("取消", role: .cancel) { deleteTarget = nil }
+            } message: {
+                if let target = deleteTarget {
+                    Text("将从本机移除「\(target.label)」，不会影响 GitHub 上的源仓库。")
+                }
+            }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    // MARK: - 软件源首页 UI
+
+    private var heroCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.white.opacity(0.18))
+                        .frame(width: 46, height: 46)
+                    Image(systemName: "tray.full.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("我的软件源")
+                        .font(.title3.weight(.bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Text("管理越狱源 · 浏览与同步软件包")
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.78))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text("越狱源")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.white.opacity(0.18)))
+            }
+
+            HStack(spacing: 10) {
+                sourceStat(icon: "tray.full.fill", value: "\(store.sources.count)", label: "已添加源")
+                sourceStat(icon: "doc.text.fill", value: "Packages", label: "支持索引")
+            }
+
+            Button {
+                showAdd = true
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "plus.circle.fill")
+                    Text("添加软件源")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.white.opacity(0.2))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                )
+            }
+            .buttonStyle(NetdiskPressStyle())
+        }
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.04, green: 0.55, blue: 0.62),
+                            Color(red: 0.08, green: 0.48, blue: 0.90),
+                            Color(red: 0.25, green: 0.35, blue: 0.92)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+        )
+        .shadow(color: Color.teal.opacity(0.22), radius: 16, x: 0, y: 8)
+    }
+
+    private func sourceStat(icon: String, value: String, label: String) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white.opacity(0.92))
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(Color.white.opacity(0.14)))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(value)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text(label)
+                    .font(.caption2)
+                    .foregroundColor(.white.opacity(0.72))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.12))
+        )
+    }
+
+    private var emptySourcesCard: some View {
+        VStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.teal.opacity(0.16), Color.blue.opacity(0.08)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 88, height: 88)
+                Image(systemName: "tray.and.arrow.down.fill")
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundColor(.teal)
+            }
+            VStack(spacing: 6) {
+                Text("还没有配置越狱源")
+                    .font(.title3.weight(.bold))
+                Text("普通 App 在沙盒里读不到 Sileo 的本地源列表，需要手动添加源地址。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            HStack(spacing: 7) {
+                ForEach(["Packages", "Packages.gz", "HTTPS"], id: \.self) { tag in
+                    Text(tag)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color(.tertiarySystemFill)))
+                }
+            }
+            Button {
+                showAdd = true
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "plus.circle.fill")
+                    Text("添加第一个软件源")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.teal, Color.blue],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                )
+            }
+            .buttonStyle(NetdiskPressStyle())
+        }
+        .frame(maxWidth: .infinity)
+        .padding(22)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.teal.opacity(0.1), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.04), radius: 10, x: 0, y: 4)
+    }
+
+    private func sourceCard(_ source: RepoSource) -> some View {
+        HStack(spacing: 0) {
+            NavigationLink(destination: SourceDetailView(source: source)) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.teal.opacity(0.95), Color.blue.opacity(0.72)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 44, height: 44)
+                            .shadow(color: Color.teal.opacity(0.22), radius: 6, x: 0, y: 3)
+                        Image(systemName: "tray.full.fill")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(source.label)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text(source.baseUrl)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        HStack(spacing: 4) {
+                            Image(systemName: "shippingbox.fill")
+                                .font(.system(size: 9))
+                            Text("查看软件包")
+                            if let host = URL(string: source.baseUrl)?.host, !host.isEmpty {
+                                Text("·")
+                                Text(host).lineLimit(1)
+                            }
+                        }
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.secondary.opacity(0.45))
+                }
+                .padding(.vertical, 13)
+                .padding(.leading, 14)
+                .padding(.trailing, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(NetdiskPressStyle())
+
+            Menu {
+                Button {
+                    copySourceURL(source)
+                } label: {
+                    Label("复制源地址", systemImage: "doc.on.doc")
+                }
+                Divider()
+                Button(role: .destructive) {
+                    deleteTarget = source
+                } label: {
+                    Label("移除软件源", systemImage: "trash")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(.secondary)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Color(.tertiarySystemFill)))
+            }
+            .padding(.trailing, 12)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.teal.opacity(0.12), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 3)
+    }
+
+    private func sectionHeader(_ title: String, subtitle: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.title3.weight(.bold))
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func noticeCard(_ text: String, icon: String, color: Color) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundColor(color)
+            Text(text)
+                .font(.caption)
+                .foregroundColor(.primary)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(color.opacity(0.1))
+        )
+    }
+
+    private func copySourceURL(_ source: RepoSource) {
+        UIPasteboard.general.string = source.baseUrl
+        copiedLabel = source.label
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            if copiedLabel == source.label {
+                copiedLabel = nil
+            }
+        }
+    }
+
+    private func removeSource(_ source: RepoSource) {
+        if let idx = store.sources.firstIndex(where: { $0.id == source.id }) {
+            store.remove(at: IndexSet(integer: idx))
+        }
     }
 }
 
@@ -141,23 +462,127 @@ struct AddSourceSheet: View {
 
     var body: some View {
         NavigationView {
-            Form {
-                Section(header: Text("源信息")) {
-                    TextField("标签（如 My Repo）", text: $label)
-                    TextField("源地址（https://...）", text: $urlText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled(true)
-                        .keyboardType(.URL)
-                }
-                if let err = error {
-                    Section {
-                        Text(err).foregroundColor(.red).font(.footnote)
+            ZStack {
+                Color(.systemGroupedBackground).ignoresSafeArea()
+
+                ScrollView {
+                    VStack(spacing: 16) {
+                        VStack(spacing: 10) {
+                            ZStack {
+                                Circle()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Color.teal.opacity(0.18), Color.blue.opacity(0.1)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                    .frame(width: 72, height: 72)
+                                Image(systemName: "tray.full.fill")
+                                    .font(.system(size: 28, weight: .semibold))
+                                    .foregroundColor(.teal)
+                            }
+                            Text("添加软件源")
+                                .font(.title3.weight(.bold))
+                            Text("填写标签和包含 Packages 的源地址")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.top, 8)
+
+                        VStack(alignment: .leading, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("标签")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(.secondary)
+                                TextField("例如：大飞鱼源", text: $label)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled(true)
+                                    .padding(13)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(Color(.tertiarySystemFill))
+                                    )
+                            }
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("源地址")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(.secondary)
+                                TextField("https://you.github.io/repo", text: $urlText)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled(true)
+                                    .keyboardType(.URL)
+                                    .padding(13)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(Color(.tertiarySystemFill))
+                                    )
+                            }
+                        }
+                        .padding(16)
+                        .background(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(Color(.secondarySystemGroupedBackground))
+                        )
+                        .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 3)
+
+                        if let err = error {
+                            HStack(spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundColor(.red)
+                                Text(err)
+                                    .font(.caption)
+                                    .foregroundColor(.primary)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(Color.red.opacity(0.1))
+                            )
+                        }
+
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "info.circle.fill")
+                                .foregroundColor(.blue)
+                            Text("源需包含 Packages 或 Packages.gz，且包的 Filename 能通过「源地址 + / + Filename」直接访问。")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(14)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(Color(.secondarySystemGroupedBackground))
+                        )
+
+                        Button {
+                            save()
+                        } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: "checkmark.circle.fill")
+                                Text("保存软件源")
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Color.teal, Color.blue],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        )
+                                    )
+                            )
+                        }
+                        .buttonStyle(NetdiskPressStyle())
                     }
-                }
-                Section {
-                    Text("源需包含 Packages 或 Packages.gz，且包的 Filename 能通过「源地址 + / + Filename」直接访问。")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 24)
                 }
             }
             .navigationTitle("添加软件源")
@@ -165,9 +590,6 @@ struct AddSourceSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }
                 }
             }
         }

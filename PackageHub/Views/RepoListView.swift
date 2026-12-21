@@ -52,122 +52,105 @@ struct RepoListView: View {
         }
     }
 
+    private var privateCount: Int { repos.filter { $0.isPrivate }.count }
+    private var publicCount: Int { repos.filter { !$0.isPrivate }.count }
+
+    private func count(for f: RepoFilter) -> Int {
+        switch f {
+        case .all: return repos.count
+        case .privateOnly: return privateCount
+        case .publicOnly: return publicCount
+        }
+    }
+
     var body: some View {
         NavigationView {
-            List {
-                Section {
-                    NavigationLink(destination: PublicExploreView()) {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                    .frame(width: 42, height: 42)
-                                Image(systemName: "globe")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundColor(.white)
-                            }
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("发现开源项目").font(.headline)
-                                Text("打开别人分享的 GitHub 链接，或搜索关键词看源码 / Release")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                    .lineLimit(2)
-                            }
+            ZStack {
+                Color(.systemGroupedBackground).ignoresSafeArea()
+
+                ScrollView {
+                    LazyVStack(spacing: 16) {
+                        if let err = errorMessage {
+                            noticeCard(err, icon: "exclamationmark.triangle.fill", color: .red)
                         }
-                        .padding(.vertical, 4)
-                    }
-                }
-
-                if settings.showRateLimit, let info = rateLimit.info {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: rateLimit.isLow ? "exclamationmark.triangle.fill" : "gauge")
-                                .foregroundColor(rateLimit.isLow ? .orange : .secondary)
-                            Text("API 剩余 \(info.remaining) / \(info.limit)")
-                                .font(.footnote)
-                            Spacer()
-                            Text("重置于 \(Fmt.dateTime(info.reset))")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
+                        if fromCache, let t = cacheFetchedAt {
+                            noticeCard("当前显示缓存数据（\(Fmt.dateTime(t)) 获取），下拉可强制刷新", icon: "clock.arrow.circlepath", color: .orange)
                         }
-                    }
-                }
 
-                if let err = errorMessage {
-                    Section {
-                        Label(err, systemImage: "exclamationmark.triangle")
-                            .font(.footnote)
-                            .foregroundColor(.red)
-                    }
-                }
+                        heroCard
 
-                if fromCache, let t = cacheFetchedAt {
-                    Section {
-                        Text("当前显示缓存数据（\(Fmt.dateTime(t)) 获取），下拉可强制刷新")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
-
-                if !repos.isEmpty {
-                    Section {
-                        Picker("筛选", selection: $filter) {
-                            ForEach(RepoFilter.allCases) { f in
-                                Text(f.title).tag(f)
-                            }
+                        if !repos.isEmpty {
+                            filterBar
                         }
-                        .pickerStyle(.segmented)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-                    }
-                }
 
-                Section(header: repos.isEmpty ? nil : Text(isSearching ? "匹配 \(filteredRepos.count) / 共 \(repos.count) 个项目" : "共 \(repos.count) 个项目")) {
-                    if repos.isEmpty && loading {
-                        HStack { Spacer(); ProgressView(); Spacer() }
-                    } else if repos.isEmpty && loaded {
-                        Text("没有仓库").foregroundColor(.secondary)
-                    } else if filteredRepos.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("没有匹配的项目").font(.subheadline)
-                            Text("换个关键词，或把筛选切回「全部」").font(.caption).foregroundColor(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                    }
+                        sectionHeader(
+                            "我的项目",
+                            subtitle: isSearching ? "匹配 \(filteredRepos.count) / 共 \(repos.count) 个项目" : "共 \(repos.count) 个项目"
+                        )
 
-                    ForEach(filteredRepos) { repo in
-                        NavigationLink(destination: RepoDetailView(
-                            repo: repo,
-                            onUpdated: { Task { await load(force: true) } },
-                            onDeleted: {
-                                repos.removeAll { $0.id == repo.id }
-                                Task { await load(force: true) }
-                            }
-                        )) {
-                            RepoRow(repo: repo)
-                        }
-                    }
-
-                    if !isSearching, let page = nextPage, !repos.isEmpty {
-                        Button {
-                            Task { await loadMore(page) }
-                        } label: {
-                            HStack {
-                                Spacer()
-                                if loadingMore {
-                                    ProgressView()
-                                } else {
-                                    Text("加载更多（第 \(page) 页）")
+                        if repos.isEmpty && (loading || !loaded) {
+                            loadingCard
+                        } else if repos.isEmpty && loaded {
+                            emptyReposCard
+                        } else if filteredRepos.isEmpty {
+                            emptySearchCard
+                        } else {
+                            ForEach(filteredRepos) { repo in
+                                NavigationLink(destination: RepoDetailView(
+                                    repo: repo,
+                                    onUpdated: { Task { await load(force: true) } },
+                                    onDeleted: {
+                                        repos.removeAll { $0.id == repo.id }
+                                        Task { await load(force: true) }
+                                    }
+                                )) {
+                                    RepoHomeCard(repo: repo)
                                 }
-                                Spacer()
+                                .buttonStyle(NetdiskPressStyle())
+                            }
+
+                            if !isSearching, let page = nextPage {
+                                Button {
+                                    Task { await loadMore(page) }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Spacer()
+                                        if loadingMore {
+                                            ProgressView()
+                                        } else {
+                                            Image(systemName: "arrow.down.circle")
+                                            Text("加载更多（第 \(page) 页）")
+                                        }
+                                        Spacer()
+                                    }
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundColor(.blue)
+                                    .padding(.vertical, 12)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(Color(.secondarySystemGroupedBackground))
+                                    )
+                                }
+                                .buttonStyle(NetdiskPressStyle())
+                                .disabled(loadingMore)
                             }
                         }
-                        .disabled(loadingMore)
+
+                        Text("仓库列表来自 GitHub · 下拉可刷新 · 点卡片进入项目管理")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 2)
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 28)
                 }
+                .refreshable { await load(force: true) }
             }
-            .listStyle(.insetGrouped)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索项目名称或描述")
             .navigationTitle("我的项目")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索项目名称或描述")
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     Button {
@@ -191,10 +174,311 @@ struct RepoListView: View {
                     Task { await load(force: true) }
                 }
             }
-            .refreshable { await load(force: true) }
             .task { await load(force: false) }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    // MARK: - 项目首页 UI
+
+    private var heroCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.white.opacity(0.18))
+                        .frame(width: 46, height: 46)
+                    Image(systemName: "shippingbox.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("我的 GitHub 项目")
+                        .font(.title3.weight(.bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Text(auth.user?.login ?? "管理仓库与 Release")
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.78))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if loading {
+                    ProgressView()
+                        .tint(.white)
+                }
+            }
+
+            HStack(spacing: 10) {
+                compactStat(
+                    value: repos.isEmpty && loading ? "…" : "\(repos.count)",
+                    label: "全部项目",
+                    icon: "square.grid.2x2.fill"
+                )
+                compactStat(
+                    value: repos.isEmpty && loading ? "…" : "\(privateCount)",
+                    label: "私有",
+                    icon: "lock.fill"
+                )
+                compactStat(
+                    value: repos.isEmpty && loading ? "…" : "\(publicCount)",
+                    label: "公开",
+                    icon: "globe"
+                )
+            }
+
+            if settings.showRateLimit, let info = rateLimit.info {
+                HStack(spacing: 8) {
+                    Image(systemName: rateLimit.isLow ? "exclamationmark.triangle.fill" : "gauge")
+                    Text("API 剩余 \(info.remaining) / \(info.limit)")
+                    Spacer(minLength: 4)
+                    Text("重置于 \(Fmt.dateTime(info.reset))")
+                        .foregroundColor(.white.opacity(0.72))
+                }
+                .font(.caption)
+                .foregroundColor(.white)
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.white.opacity(0.12))
+                )
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    showCreateRepo = true
+                } label: {
+                    heroActionLabel(icon: "plus.square.fill", title: "新建项目")
+                }
+                .buttonStyle(NetdiskPressStyle())
+
+                NavigationLink(destination: PublicExploreView()) {
+                    heroActionLabel(icon: "globe", title: "发现开源项目")
+                }
+                .buttonStyle(NetdiskPressStyle())
+            }
+        }
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.36, green: 0.24, blue: 0.86),
+                            Color(red: 0.20, green: 0.40, blue: 0.95),
+                            Color(red: 0.10, green: 0.58, blue: 0.92)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+        )
+        .shadow(color: Color.indigo.opacity(0.24), radius: 16, x: 0, y: 8)
+    }
+
+    private func compactStat(value: String, label: String, icon: String) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.white.opacity(0.86))
+            Text(value)
+                .font(.headline.weight(.bold))
+                .foregroundColor(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(label)
+                .font(.caption2)
+                .foregroundColor(.white.opacity(0.72))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.12))
+        )
+    }
+
+    private func heroActionLabel(icon: String, title: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+            Text(title)
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundColor(.white)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.17))
+        )
+    }
+
+    private var filterBar: some View {
+        HStack(spacing: 8) {
+            ForEach(RepoFilter.allCases) { f in
+                let selected = filter == f
+                let c = count(for: f)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        filter = f
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if selected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        Text(f.title)
+                            .font(.caption.weight(.semibold))
+                        Text("\(c)")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(
+                                Capsule()
+                                    .fill(selected ? Color.white.opacity(0.22) : Color(.tertiarySystemFill))
+                            )
+                    }
+                    .foregroundColor(selected ? .white : .primary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(selected ? Color.blue : Color(.secondarySystemGroupedBackground))
+                    )
+                }
+                .buttonStyle(NetdiskPressStyle())
+            }
+        }
+    }
+
+    private func sectionHeader(_ title: String, subtitle: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.title3.weight(.bold))
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func noticeCard(_ text: String, icon: String, color: Color) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundColor(color)
+            Text(text)
+                .font(.caption)
+                .foregroundColor(.primary)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(color.opacity(0.1))
+        )
+    }
+
+    private var loadingCard: some View {
+        HStack(spacing: 12) {
+            ProgressView()
+            Text("正在加载项目…")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+            Spacer()
+        }
+        .padding(20)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+    }
+
+    private var emptyReposCard: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(Color.indigo.opacity(0.1))
+                    .frame(width: 76, height: 76)
+                Image(systemName: "shippingbox.fill")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundColor(.indigo)
+            }
+            VStack(spacing: 5) {
+                Text("还没有项目")
+                    .font(.headline)
+                Text("新建一个仓库开始管理，或者去发现别人的开源项目")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            Button {
+                showCreateRepo = true
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "plus")
+                    Text("新建项目")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.indigo, Color.blue],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                )
+            }
+            .buttonStyle(NetdiskPressStyle())
+
+            NavigationLink(destination: PublicExploreView()) {
+                Label("发现开源项目", systemImage: "globe")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(.blue)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(22)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.indigo.opacity(0.1), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.04), radius: 10, x: 0, y: 4)
+    }
+
+    private var emptySearchCard: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundColor(.secondary)
+            Text("没有匹配的项目")
+                .font(.subheadline.weight(.medium))
+            Text("换个关键词，或把筛选切回「全部」")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(24)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
     }
 
     private func load(force: Bool) async {
@@ -304,6 +588,124 @@ struct RepoRow: View {
     }
 }
 
+
+struct RepoHomeCard: View {
+    let repo: Repo
+
+    private var tint: Color {
+        let colors: [Color] = [.blue, .purple, .teal, .orange, .pink, .indigo]
+        let sum = repo.name.unicodeScalars.reduce(0) { $0 + Int($1.value) }
+        return colors[sum % colors.count]
+    }
+
+    private func languageColor(_ language: String) -> Color {
+        switch language.lowercased() {
+        case "swift": return .orange
+        case "kotlin": return .purple
+        case "java": return .red
+        case "python": return .blue
+        case "javascript", "typescript": return .yellow
+        case "c", "c++", "objective-c", "objective-c++": return .gray
+        case "shell", "ruby", "html", "css": return .green
+        default: return tint
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [tint.opacity(0.95), tint.opacity(0.62)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 44, height: 44)
+                        .shadow(color: tint.opacity(0.24), radius: 6, x: 0, y: 3)
+                    Image(systemName: repo.isPrivate ? "lock.fill" : "shippingbox.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(repo.name)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text(repo.isPrivate ? "私有" : "公开")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(repo.isPrivate ? .orange : .green)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(
+                                Capsule()
+                                    .fill((repo.isPrivate ? Color.orange : Color.green).opacity(0.12))
+                            )
+                    }
+                    Text(repo.fullName)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(.secondary.opacity(0.45))
+                    .padding(.top, 4)
+            }
+
+            if let desc = repo.description, !desc.isEmpty {
+                Text(desc)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    Image(systemName: "clock")
+                    Text("更新于 \(Fmt.day(repo.updatedAt))")
+                }
+                if let lang = repo.language, !lang.isEmpty {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(languageColor(lang))
+                            .frame(width: 7, height: 7)
+                        Text(lang)
+                    }
+                }
+                if let stars = repo.stargazersCount, stars > 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "star.fill")
+                        Text("\(stars)")
+                    }
+                }
+                if let forks = repo.forksCount, forks > 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.triangle.branch")
+                        Text("\(forks)")
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.caption2)
+            .foregroundColor(.secondary)
+            .lineLimit(1)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(tint.opacity(0.12), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 3)
+    }
+}
 
 // MARK: - 网盘（用 GitHub Release 资产存任意文件）
 
