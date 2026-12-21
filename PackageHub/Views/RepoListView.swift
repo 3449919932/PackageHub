@@ -497,7 +497,7 @@ struct NetdiskView: View {
                                     Button {
                                         selectedCategory = cat
                                     } label: {
-                                        NetdiskCategoryCard(category: cat, count: catAssets.count, size: catSize)
+                                        NetdiskCategoryCard(category: cat, count: catAssets.count, size: catSize, totalSize: totalSize)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -952,42 +952,91 @@ struct NetdiskCategoryCard: View {
     let category: NetdiskCategory
     let count: Int
     let size: Int64
+    var totalSize: Int64 = 0
+
+    private var share: CGFloat {
+        guard totalSize > 0, size > 0 else { return 0 }
+        return min(1, CGFloat(Double(size) / Double(totalSize)))
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 8) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(category.color.opacity(0.16))
-                        .frame(width: 36, height: 36)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(category.color.opacity(count > 0 ? 0.18 : 0.1))
+                        .frame(width: 38, height: 38)
                     Image(systemName: category.icon)
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(category.color)
+                        .foregroundColor(count > 0 ? category.color : .secondary)
                 }
                 Spacer()
                 if count > 0 {
+                    HStack(spacing: 2) {
+                        Text("\(count)")
+                            .font(.caption2.weight(.bold))
+                            .monospacedDigit()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .foregroundColor(category.color)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule()
+                            .fill(category.color.opacity(0.12))
+                    )
+                } else {
                     Image(systemName: "chevron.right")
                         .font(.caption2.weight(.semibold))
-                        .foregroundColor(.secondary.opacity(0.6))
+                        .foregroundColor(.secondary.opacity(0.35))
                 }
             }
-            Text(category.title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(.primary)
-            Text(count > 0 ? "\(count) 个 · \(Fmt.bytes(size))" : "暂无文件")
-                .font(.caption2)
-                .foregroundColor(.secondary)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(category.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.primary)
+                Text(count > 0 ? Fmt.bytes(size) : "暂无文件")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(category.color.opacity(0.1))
+                    Capsule()
+                        .fill(category.color.opacity(0.7))
+                        .frame(width: max(share > 0 ? 4 : 0, geo.size.width * share))
+                }
+            }
+            .frame(height: 3)
+            .opacity(count > 0 ? 1 : 0)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.primary.opacity(0.05), lineWidth: 1)
+        .padding(13)
+        .frame(maxWidth: .infinity, minHeight: 128, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
         )
-        .opacity(count == 0 ? 0.6 : 1)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            category.color.opacity(count > 0 ? 0.09 : 0.03),
+                            category.color.opacity(0)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(category.color.opacity(count > 0 ? 0.18 : 0.05), lineWidth: 1)
+        )
+        .opacity(count == 0 ? 0.64 : 1)
     }
 }
 
