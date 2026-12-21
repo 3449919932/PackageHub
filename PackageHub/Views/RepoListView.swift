@@ -707,6 +707,7 @@ struct NetdiskView: View {
     @State private var errorMessage: String?
 
     @State private var showImporter = false
+    @State private var showAllRecent = false
     @State private var uploading = false
     @State private var uploadingName: String?
     @State private var uploadQueue: [NetdiskUploadItem] = []
@@ -753,8 +754,13 @@ struct NetdiskView: View {
         !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var sortedAssets: [ReleaseAsset] {
+        assets.sorted { $0.createdAt > $1.createdAt }
+    }
+
     private var recentAssets: [ReleaseAsset] {
-        Array(assets.sorted { $0.createdAt > $1.createdAt }.prefix(3))
+        let sorted = sortedAssets
+        return showAllRecent ? sorted : Array(sorted.prefix(3))
     }
 
     var body: some View {
@@ -843,16 +849,26 @@ struct NetdiskView: View {
             .task { await initialLoad() }
             .onChange(of: selectedFullName) { newValue in
                 guard !newValue.isEmpty else { return }
+                showAllRecent = false
                 UserDefaults.standard.set(newValue, forKey: "netdisk_repo")
                 Task { await loadAssets() }
             }
             .sheet(item: $shareItem) { item in
                 ShareSheet(items: [item.url])
             }
-            .sheet(isPresented: $showImporter) {
-                AnyFilePicker(allowedTypes: [.data], allowsMultiple: true) { urls in
-                    showImporter = false
+            .fileImporter(
+                isPresented: $showImporter,
+                allowedContentTypes: [.data],
+                allowsMultipleSelection: true
+            ) { result in
+                switch result {
+                case .success(let urls):
                     handlePicked(urls)
+                case .failure(let error):
+                    let ns = error as NSError
+                    if ns.code != NSUserCancelledError {
+                        uploadError = "选择文件失败：\(error.localizedDescription)"
+                    }
                 }
             }
             .alert("新建私有仓库当网盘", isPresented: $showNewRepoAlert) {
@@ -1305,8 +1321,34 @@ struct NetdiskView: View {
             }
 
             if !recentAssets.isEmpty {
-                sectionHeader("最近上传", subtitle: "最新 \(recentAssets.count) 个文件")
-                    .padding(.top, 6)
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("最近上传")
+                            .font(.title3.weight(.bold))
+                        Text(showAllRecent ? "全部 \(assets.count) 个文件（按上传时间排序）" : "默认显示最近 3 个 · 共 \(assets.count) 个文件")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if assets.count > 3 {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showAllRecent.toggle()
+                            }
+                        } label: {
+                            Text(showAllRecent ? "收起" : "查看全部")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(.blue)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(Color.blue.opacity(0.1)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, 6)
+                .padding(.horizontal, 2)
+
                 if let repo = selectedRepo, let rel = currentRelease {
                     ForEach(recentAssets) { asset in
                         assetCard(asset, repo: repo, release: rel)

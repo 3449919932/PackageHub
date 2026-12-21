@@ -51,6 +51,13 @@ struct RepoDetailView: View {
     @State private var manageError: String?
     @State private var showDeleteRepoConfirm = false
     @State private var deletingRepo = false
+    @State private var visibilityPrivate: Bool?
+    @State private var visibilityTarget: Bool?
+    @State private var changingVisibility = false
+
+    private var currentIsPrivate: Bool {
+        visibilityPrivate ?? repo.isPrivate
+    }
 
     private var displayDescription: String? {
         editedDescription ?? repo.description
@@ -85,6 +92,12 @@ struct RepoDetailView: View {
                         } label: {
                             Label("编辑项目描述", systemImage: "text.alignleft")
                         }
+                        Button {
+                            visibilityTarget = !currentIsPrivate
+                        } label: {
+                            Label(currentIsPrivate ? "设为公开项目" : "设为私有项目", systemImage: currentIsPrivate ? "globe" : "lock.fill")
+                        }
+                        .disabled(changingVisibility || deletingRepo)
                         Button {
                             activeSheet = .editReadme
                         } label: {
@@ -150,6 +163,26 @@ struct RepoDetailView: View {
             } message: {
                 Text("会永久删除 GitHub 上的 \(repo.fullName) 整个仓库（含源码、Release 和全部文件），不能恢复。")
             }
+            .confirmationDialog(
+                visibilityTarget == true ? "设为私有项目？" : "设为公开项目？",
+                isPresented: Binding(
+                    get: { visibilityTarget != nil },
+                    set: { if !$0 { visibilityTarget = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let target = visibilityTarget {
+                    Button(target ? "设为私有" : "设为公开") {
+                        visibilityTarget = nil
+                        Task { await changeVisibility(to: target) }
+                    }
+                }
+                Button("取消", role: .cancel) { visibilityTarget = nil }
+            } message: {
+                Text(visibilityTarget == true
+                     ? "设为私有后，只有你自己（以及被邀请的协作者）能看到这个仓库。"
+                     : "设为公开后，仓库代码、Release 和网盘文件将对所有人可见，请确认没有敏感内容。")
+            }
     }
 
     private var mainList: some View {
@@ -172,9 +205,31 @@ struct RepoDetailView: View {
     }
 
     private var headerSection: some View {
-        Section(footer: Text("点右上角 + 可管理项目：发布 Release、上传源码 zip、编辑描述 / README 或删除项目。")) {
+        Section(footer: Text("点右上角 + 可管理项目：发布 Release、上传源码 zip、编辑描述 / README、切换公开或私有，或删除项目。")) {
             if let desc = displayDescription, !desc.isEmpty {
                 Text(desc).font(.subheadline)
+            }
+            HStack(spacing: 8) {
+                Label(currentIsPrivate ? "私有仓库" : "公开仓库", systemImage: currentIsPrivate ? "lock.fill" : "globe")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(currentIsPrivate ? .orange : .green)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .fill((currentIsPrivate ? Color.orange : Color.green).opacity(0.12))
+                    )
+                Spacer()
+                if changingVisibility {
+                    ProgressView()
+                } else {
+                    Button(currentIsPrivate ? "设为公开" : "设为私有") {
+                        visibilityTarget = !currentIsPrivate
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .disabled(deletingRepo)
+                }
             }
             HStack {
                 Label(repo.fullName, systemImage: "folder")
@@ -366,6 +421,35 @@ struct RepoDetailView: View {
         } catch {
             await MainActor.run {
                 manageError = "更新描述失败：" + repoManageErrorText(error)
+            }
+        }
+    }
+
+    private func changeVisibility(to isPrivate: Bool) async {
+        guard let token = auth.token else { return }
+        changingVisibility = true
+        manageError = nil
+        manageStatus = nil
+        do {
+            let updated = try await GitHubAPI(token: token).setRepoVisibility(
+                owner: repo.ownerName,
+                repo: repo.name,
+                isPrivate: isPrivate
+            )
+            await MainActor.run {
+                changingVisibility = false
+                visibilityPrivate = updated.isPrivate
+                manageStatus = updated.isPrivate ? "已设为私有项目" : "已设为公开项目"
+            }
+            LogStore.shared.info("切换项目可见性: \(repo.fullName) → \(updated.isPrivate ? "私有" : "公开")")
+            onUpdated?()
+        } catch APIError.unauthorized {
+            await MainActor.run { changingVisibility = false }
+            auth.handleUnauthorized()
+        } catch {
+            await MainActor.run {
+                changingVisibility = false
+                manageError = "切换可见性失败：" + repoManageErrorText(error)
             }
         }
     }
@@ -717,16 +801,23 @@ struct SourceZipUploadSheet: View {
                 }
             }
             .sheet(isPresented: $showPicker) {
-                AnyFilePicker(allowedTypes: [.data], allowsMultiple: false) { urls in
-                    showPicker = false
-                    guard let url = urls.first else { return }
-                    pickedURL = url
-                    pickedName = url.lastPathComponent
-                    let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-                    pickedSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-                    errorText = nil
-                    statusText = nil
-                }
+                AnyFilePicker(
+                    allowedTypes: [.data],
+                    allowsMultiple: false,
+                    onPick: { urls in
+                        showPicker = false
+                        guard let url = urls.first else { return }
+                        pickedURL = url
+                        pickedName = url.lastPathComponent
+                        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+                        pickedSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+                        errorText = nil
+                        statusText = nil
+                    },
+                    onCancel: {
+                        showPicker = false
+                    }
+                )
             }
         }
     }
@@ -926,14 +1017,21 @@ struct NewReleaseSheet: View {
                 }
             }
             .sheet(isPresented: $showPicker) {
-                AnyFilePicker(allowedTypes: [.data], allowsMultiple: true) { urls in
-                    showPicker = false
-                    for u in urls {
-                        if !files.contains(where: { $0.lastPathComponent == u.lastPathComponent }) {
-                            files.append(u)
+                AnyFilePicker(
+                    allowedTypes: [.data],
+                    allowsMultiple: true,
+                    onPick: { urls in
+                        showPicker = false
+                        for u in urls {
+                            if !files.contains(where: { $0.lastPathComponent == u.lastPathComponent }) {
+                                files.append(u)
+                            }
                         }
+                    },
+                    onCancel: {
+                        showPicker = false
                     }
-                }
+                )
             }
         }
     }

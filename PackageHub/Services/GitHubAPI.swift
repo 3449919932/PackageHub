@@ -234,6 +234,17 @@ struct GitHubAPI {
         return try decode(Repo.self, from: data)
     }
 
+    /// 修改仓库公开 / 私有状态。
+    func setRepoVisibility(owner: String, repo: String, isPrivate: Bool) async throws -> Repo {
+        guard var req = makeRequest("repos/\(owner)/\(repo)", method: "PATCH") else {
+            throw APIError.invalidResponse
+        }
+        let obj: [String: Any] = ["private": isPrivate]
+        req.httpBody = try JSONSerialization.data(withJSONObject: obj)
+        let (data, _) = try await perform(req)
+        return try decode(Repo.self, from: data)
+    }
+
     /// 删除整个仓库（需要 delete_repo 权限）。
     func deleteRepo(owner: String, repo: String) async throws {
         guard let req = makeRequest("repos/\(owner)/\(repo)", method: "DELETE") else {

@@ -63,6 +63,7 @@ struct AnyFilePicker: UIViewControllerRepresentable {
     let allowedTypes: [UTType]
     var allowsMultiple: Bool = false
     var onPick: ([URL]) -> Void
+    var onCancel: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -83,6 +84,10 @@ struct AnyFilePicker: UIViewControllerRepresentable {
             parent.onPick(urls)
         }
 
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {}
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            DispatchQueue.main.async {
+                self.parent.onCancel?()
+            }
+        }
     }
 }

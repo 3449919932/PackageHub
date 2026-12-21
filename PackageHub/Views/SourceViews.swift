@@ -842,10 +842,16 @@ struct SourceDetailView: View {
             ShareSheet(items: [item.url])
         }
         .sheet(isPresented: $showImporter) {
-            AnyFilePicker(allowedTypes: [.data]) { urls in
-                showImporter = false
-                handlePicked(urls)
-            }
+            AnyFilePicker(
+                allowedTypes: [.data],
+                onPick: { urls in
+                    showImporter = false
+                    handlePicked(urls)
+                },
+                onCancel: {
+                    showImporter = false
+                }
+            )
         }
         .confirmationDialog("同名文件已存在", isPresented: $showOverwriteConfirm, titleVisibility: .visible) {
             Button("覆盖上传", role: .destructive) {
