@@ -1,10 +1,12 @@
 import SwiftUI
+import Foundation
 
 @main
 struct PackageHubApp: App {
     @StateObject private var auth = AuthManager()
     @StateObject private var settings = AppSettings()
     @StateObject private var rateLimit = RateLimitCenter.shared
+    @StateObject private var update = AppUpdateChecker()
 
     init() {
         // Keychain 条目在卸载重装后仍会残留：首次启动时清一次，避免旧令牌被继续使用。
@@ -23,6 +25,7 @@ struct PackageHubApp: App {
                 .environmentObject(auth)
                 .environmentObject(settings)
                 .environmentObject(rateLimit)
+                .environmentObject(update)
         }
     }
 }
@@ -34,6 +37,11 @@ extension Bundle {
 
     var buildNumber: String {
         (infoDictionary?["CFBundleVersion"] as? String) ?? "1"
+    }
+
+    var buildTime: Date? {
+        guard let value = infoDictionary?["PackageHubBuildTime"] as? String else { return nil }
+        return ISO8601DateFormatter().date(from: value)
     }
 }
 
@@ -60,7 +68,9 @@ struct RootView: View {
 }
 
 struct MainTabView: View {
+    @EnvironmentObject var auth: AuthManager
     @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var update: AppUpdateChecker
     @ObservedObject var dm = DownloadManager.shared
     @State private var shareItem: ShareSheetItem?
 
@@ -74,10 +84,12 @@ struct MainTabView: View {
                 .tabItem { Label("网盘", systemImage: "externaldrive.fill") }
             SettingsView()
                 .tabItem { Label("设置", systemImage: "gear") }
+                .badge(update.hasUpdate ? 1 : 0)
         }
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
         }
+        .task { await update.check(token: auth.token) }
         .onChange(of: dm.completion?.id) { _ in
             guard let event = dm.completion else { return }
             handleCompletion(event)

@@ -1,9 +1,70 @@
 import SwiftUI
+import Foundation
+
+@MainActor
+final class AppUpdateChecker: ObservableObject {
+    static let releasePageURL = URL(string: "https://github.com/3449919932/PackageHub/releases/tag/ci-latest")!
+
+    @Published private(set) var isChecking = false
+    @Published private(set) var latestRelease: Release?
+    @Published private(set) var latestAsset: ReleaseAsset?
+    @Published private(set) var errorMessage: String?
+    @Published private(set) var hasChecked = false
+    @Published private(set) var hasUpdate = false
+
+    private var didAutoCheck = false
+
+    var latestDate: Date? {
+        latestAsset?.updatedAt ?? latestRelease?.publishedAt ?? latestRelease?.createdAt
+    }
+
+    var currentBuildDate: Date? { Bundle.main.buildTime }
+
+    func check(token: String?, force: Bool = false) async {
+        if !force && didAutoCheck { return }
+        guard !isChecking else { return }
+        guard let token = token, !token.isEmpty else {
+            errorMessage = "登录 GitHub 后可检查更新"
+            hasChecked = true
+            return
+        }
+        didAutoCheck = true
+        isChecking = true
+        errorMessage = nil
+        defer {
+            isChecking = false
+            hasChecked = true
+        }
+        do {
+            let release = try await GitHubAPI(token: token)
+                .releaseByTag(owner: "3449919932", repo: "PackageHub", tag: "ci-latest")
+            guard let release = release else {
+                latestRelease = nil
+                latestAsset = nil
+                hasUpdate = false
+                errorMessage = "暂时没有可用的 Release"
+                return
+            }
+            let ipa = release.assets.first { $0.name.lowercased().hasSuffix(".ipa") }
+            latestRelease = release
+            latestAsset = ipa
+            let latest = ipa?.updatedAt ?? release.publishedAt ?? release.createdAt
+            if let current = currentBuildDate {
+                hasUpdate = latest.timeIntervalSince(current) > 120
+            } else {
+                hasUpdate = true
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
 
 struct SettingsView: View {
     @EnvironmentObject var auth: AuthManager
     @EnvironmentObject var settings: AppSettings
     @EnvironmentObject var rateLimit: RateLimitCenter
+    @EnvironmentObject var update: AppUpdateChecker
 
     @State private var showLogoutConfirm = false
     @State private var showClearConfirm = false
@@ -49,6 +110,54 @@ struct SettingsView: View {
                     Toggle("下载后自动校验 SHA256", isOn: $settings.autoVerify)
                     Toggle("ipa 下载后唤起 TrollStore", isOn: $settings.autoOpenIPA)
                     Toggle("deb 下载后分享 Sileo", isOn: $settings.autoShareDeb)
+                }
+
+                Section(
+                    header: Text("软件更新"),
+                    footer: Text("更新来源为 GitHub 仓库 3449919932/PackageHub 的 ci-latest Release；点「前往下载更新」会打开 Release 页面，下载 IPA 后交给 TrollStore 安装。")
+                ) {
+                    Button {
+                        Task { await update.check(token: auth.token, force: true) }
+                    } label: {
+                        HStack {
+                            Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
+                            Spacer()
+                            if update.isChecking {
+                                ProgressView()
+                            } else if update.hasUpdate {
+                                Text("发现新版本")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(.orange)
+                            } else if update.hasChecked && update.errorMessage == nil {
+                                Text("已是最新")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    .disabled(update.isChecking)
+
+                    if let msg = update.errorMessage {
+                        Label(msg, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundColor(.red)
+                    } else if update.hasUpdate, let asset = update.latestAsset {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("发现新的全量包")
+                                .font(.subheadline.weight(.semibold))
+                            if let date = update.latestDate {
+                                Text("构建于 \(Fmt.dateTime(date)) · \(asset.name) · \(Fmt.bytes(asset.size))")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                            Button {
+                                SchemeHandler.openInSafari(AppUpdateChecker.releasePageURL)
+                            } label: {
+                                Label("前往下载更新", systemImage: "arrow.down.circle")
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
                 }
 
                 Section(header: Text("本地存储")) {
@@ -132,6 +241,7 @@ struct SettingsView: View {
                     didRefreshProfile = true
                     await auth.refreshProfile()
                 }
+                await update.check(token: auth.token)
             }
             .onChange(of: clientID) { newValue in
                 UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "oauth_client_id")

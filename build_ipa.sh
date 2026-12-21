@@ -65,6 +65,11 @@ if [ ! -d "$APP_PATH" ]; then
   echo "错误：未找到 $APP_PATH"
   exit 1
 fi
+
+echo "==> 写入构建时间"
+BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+/usr/libexec/PlistBuddy -c "Delete :PackageHubBuildTime" "$APP_PATH/Info.plist" >/dev/null 2>&1 || true
+/usr/libexec/PlistBuddy -c "Add :PackageHubBuildTime string $BUILD_TIME" "$APP_PATH/Info.plist"
 TMP_PAYLOAD="$(mktemp -d)"
 mkdir -p "$TMP_PAYLOAD/Payload"
 cp -R "$APP_PATH" "$TMP_PAYLOAD/Payload/"
