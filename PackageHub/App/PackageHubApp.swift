@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import UIKit
 
 @main
 struct PackageHubApp: App {
@@ -16,6 +17,29 @@ struct PackageHubApp: App {
             ud.set(true, forKey: "packagehub_launched_before")
         }
         _ = DownloadManager.shared
+
+        // 深色玻璃外观：半透明 Tab / 导航栏 + iOS 15 列表透明背景
+        let tabAppearance = UITabBarAppearance()
+        tabAppearance.configureWithTransparentBackground()
+        tabAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+        tabAppearance.backgroundColor = UIColor.black.withAlphaComponent(0.22)
+        UITabBar.appearance().standardAppearance = tabAppearance
+        if #available(iOS 15.0, *) {
+            UITabBar.appearance().scrollEdgeAppearance = tabAppearance
+        }
+
+        let navAppearance = UINavigationBarAppearance()
+        navAppearance.configureWithTransparentBackground()
+        navAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+        navAppearance.backgroundColor = UIColor.black.withAlphaComponent(0.10)
+        navAppearance.titleTextAttributes = [.foregroundColor: UIColor.white]
+        navAppearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+        UINavigationBar.appearance().standardAppearance = navAppearance
+        UINavigationBar.appearance().scrollEdgeAppearance = navAppearance
+        UINavigationBar.appearance().compactAppearance = navAppearance
+
+        UITableView.appearance().backgroundColor = .clear
+
         LogStore.shared.info("PackageHub 启动 v\(Bundle.main.shortVersion)")
     }
 
@@ -86,6 +110,8 @@ struct MainTabView: View {
                 .tabItem { Label("设置", systemImage: "gear") }
                 .badge(update.hasUpdate ? 1 : 0)
         }
+        .preferredColorScheme(.dark)
+        .accentColor(GlassTheme.accent)
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
         }

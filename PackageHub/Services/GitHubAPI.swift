@@ -245,6 +245,57 @@ struct GitHubAPI {
         return try decode(Repo.self, from: data)
     }
 
+    /// 读取仓库；不存在（404）返回 nil。
+    func repoOrNil(owner: String, repo: String) async throws -> Repo? {
+        do {
+            return try await getRepo(owner: owner, repo: repo)
+        } catch APIError.http(let status, _) where status == 404 {
+            return nil
+        }
+    }
+
+    /// 新建或覆盖文件（自动读取已有 blob sha）。
+    func upsertFile(owner: String, repo: String, path: String, data: Data, message: String) async throws {
+        let sha = try await fileInfo(owner: owner, repo: repo, path: path)?.sha
+        try await putFile(owner: owner, repo: repo, path: path, data: data, message: message, sha: sha)
+    }
+
+    struct PagesInfo: Decodable {
+        let htmlUrl: String?
+        let status: String?
+    }
+
+    /// 查询 GitHub Pages 状态；未开启（404）返回 nil。
+    func pagesInfo(owner: String, repo: String) async throws -> PagesInfo? {
+        guard let req = makeRequest("repos/\(owner)/\(repo)/pages") else { throw APIError.invalidResponse }
+        do {
+            let (data, _) = try await perform(req)
+            return try? decode(PagesInfo.self, from: data)
+        } catch APIError.http(let status, _) where status == 404 {
+            return nil
+        }
+    }
+
+    private func sendPagesRequest(owner: String, repo: String, method: String, payload: [String: Any]) async throws -> PagesInfo? {
+        guard var req = makeRequest("repos/\(owner)/\(repo)/pages", method: method) else {
+            throw APIError.invalidResponse
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (data, _) = try await perform(req)
+        return try? decode(PagesInfo.self, from: data)
+    }
+
+    /// 开启或更新 GitHub Pages（main 分支根目录）。
+    func configurePages(owner: String, repo: String, branch: String) async throws -> PagesInfo? {
+        let payload: [String: Any] = ["source": ["branch": branch, "path": "/"]]
+        let existing = try? await pagesInfo(owner: owner, repo: repo)
+        do {
+            return try await sendPagesRequest(owner: owner, repo: repo, method: existing == nil ? "POST" : "PUT", payload: payload)
+        } catch APIError.http(let status, _) where (status == 409 || status == 422) && existing == nil {
+            return try await sendPagesRequest(owner: owner, repo: repo, method: "PUT", payload: payload)
+        }
+    }
+
     /// 删除整个仓库（需要 delete_repo 权限）。
     func deleteRepo(owner: String, repo: String) async throws {
         guard let req = makeRequest("repos/\(owner)/\(repo)", method: "DELETE") else {

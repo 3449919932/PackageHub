@@ -75,7 +75,10 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationView {
-            Form {
+            ZStack {
+                GlassBackdrop()
+
+                Form {
                 Section(
                     header: Text("GitHub 账号"),
                     footer: Text("项目管理里的源码 zip 上传（Actions 自动解压）需要 workflow 权限，删除项目需要 delete_repo 权限。旧登录如果提示权限不足，退出登录后重新登录即可授予新权限。")
@@ -83,6 +86,8 @@ struct SettingsView: View {
                     profileRow
                     Button("退出登录", role: .destructive) { showLogoutConfirm = true }
                 }
+                .listRowBackground(GlassRowBackground())
+                .listRowSeparator(.hidden)
 
                 Section(header: Text("API 与缓存")) {
                     Toggle("显示 API 剩余配额", isOn: $settings.showRateLimit)
@@ -102,6 +107,8 @@ struct SettingsView: View {
                         }
                     }
                 }
+                .listRowBackground(GlassRowBackground())
+                .listRowSeparator(.hidden)
 
                 Section(
                     header: Text("下载行为"),
@@ -111,6 +118,8 @@ struct SettingsView: View {
                     Toggle("ipa 下载后唤起 TrollStore", isOn: $settings.autoOpenIPA)
                     Toggle("deb 下载后分享 Sileo", isOn: $settings.autoShareDeb)
                 }
+                .listRowBackground(GlassRowBackground())
+                .listRowSeparator(.hidden)
 
                 Section(
                     header: Text("软件更新"),
@@ -159,6 +168,8 @@ struct SettingsView: View {
                         .padding(.vertical, 2)
                     }
                 }
+                .listRowBackground(GlassRowBackground())
+                .listRowSeparator(.hidden)
 
                 Section(header: Text("本地存储")) {
                     NavigationLink(destination: DownloadedFilesView()) {
@@ -174,6 +185,8 @@ struct SettingsView: View {
                     Button("清除已下载文件", role: .destructive) { showClearConfirm = true }
                         .disabled(cacheBytes == 0 && dm.index.isEmpty)
                 }
+                .listRowBackground(GlassRowBackground())
+                .listRowSeparator(.hidden)
 
                 Section(header: Text("开发者")) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -193,6 +206,8 @@ struct SettingsView: View {
                         }
                     }
                 }
+                .listRowBackground(GlassRowBackground())
+                .listRowSeparator(.hidden)
 
                 Section(
                     header: Text("日志"),
@@ -203,6 +218,8 @@ struct SettingsView: View {
                         Label("日志查看 / 导出", systemImage: "doc.text.magnifyingglass")
                     }
                 }
+                .listRowBackground(GlassRowBackground())
+                .listRowSeparator(.hidden)
 
                 Section(
                     header: Text("关于"),
@@ -233,6 +250,11 @@ struct SettingsView: View {
                             .foregroundColor(.secondary)
                     }
                 }
+                .listRowBackground(GlassRowBackground())
+                .listRowSeparator(.hidden)
+                }
+                .glassScrollBackground()
+                .background(Color.clear)
             }
             .navigationTitle("设置")
             .onAppear { cacheBytes = CacheStore.shared.downloadsSize }

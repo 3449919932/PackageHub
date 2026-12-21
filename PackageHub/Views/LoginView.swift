@@ -9,7 +9,10 @@ struct LoginView: View {
     @State private var showClientIDEditor = false
 
     var body: some View {
-        ScrollView {
+        ZStack {
+            GlassBackdrop()
+
+            ScrollView {
             VStack(spacing: 16) {
                 Spacer(minLength: 50)
 
@@ -74,6 +77,7 @@ struct LoginView: View {
                 Spacer(minLength: 30)
             }
             .frame(maxWidth: .infinity)
+            }
         }
         .sheet(isPresented: $showHelp) {
             UsageHelpView()

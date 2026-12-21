@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import PhotosUI
 
 final class SourcesStore: ObservableObject {
     static let shared = SourcesStore()
@@ -74,13 +75,14 @@ final class PackageAliasStore: ObservableObject {
 struct SourceListView: View {
     @ObservedObject var store = SourcesStore.shared
     @State private var showAdd = false
+    @State private var showBuilder = false
     @State private var deleteTarget: RepoSource?
     @State private var copiedLabel: String?
 
     var body: some View {
         NavigationView {
             ZStack {
-                Color(.systemGroupedBackground).ignoresSafeArea()
+                GlassBackdrop()
 
                 ScrollView {
                     LazyVStack(spacing: 16) {
@@ -89,6 +91,8 @@ struct SourceListView: View {
                         }
 
                         heroCard
+
+                        builderCard
 
                         if store.sources.isEmpty {
                             emptySourcesCard
@@ -146,6 +150,57 @@ struct SourceListView: View {
     }
 
     // MARK: - 软件源首页 UI
+
+    private var builderCard: some View {
+        Button {
+            showBuilder = true
+        } label: {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.white.opacity(0.18))
+                        .frame(width: 52, height: 52)
+                    Image(systemName: "sparkles.rectangle.stack.fill")
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("一键创建我的越狱源")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                    Text("自定义名字、图标、背景 · 自动生成 GitHub Pages 源")
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.82))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white.opacity(0.85))
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(GlassTheme.greenGlass)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.46), Color.white.opacity(0.10)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(NetdiskPressStyle())
+        .sheet(isPresented: $showBuilder) {
+            SourceBuilderSheet()
+        }
+    }
 
     private var heroCard: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -207,21 +262,11 @@ struct SourceListView: View {
         .padding(18)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.04, green: 0.55, blue: 0.62),
-                            Color(red: 0.08, green: 0.48, blue: 0.90),
-                            Color(red: 0.25, green: 0.35, blue: 0.92)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+                .fill(GlassTheme.heroFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                .stroke(GlassTheme.cardStroke, lineWidth: 1)
         )
     }
 
@@ -313,7 +358,7 @@ struct SourceListView: View {
         .padding(22)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(GlassTheme.cardFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -327,7 +372,7 @@ struct SourceListView: View {
                 HStack(spacing: 12) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(Color.teal.opacity(0.9))
+                            .fill(GlassTheme.accent.opacity(0.86))
                             .frame(width: 44, height: 44)
                         Image(systemName: "tray.full.fill")
                             .font(.system(size: 17, weight: .semibold))
@@ -389,11 +434,11 @@ struct SourceListView: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(GlassTheme.cardFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.teal.opacity(0.12), lineWidth: 1)
+                .stroke(GlassTheme.cardStroke, lineWidth: 1)
         )
     }
 
@@ -453,7 +498,7 @@ struct AddSourceSheet: View {
     var body: some View {
         NavigationView {
             ZStack {
-                Color(.systemGroupedBackground).ignoresSafeArea()
+                GlassBackdrop()
 
                 ScrollView {
                     VStack(spacing: 16) {
@@ -512,7 +557,7 @@ struct AddSourceSheet: View {
                         .padding(16)
                         .background(
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(Color(.secondarySystemGroupedBackground))
+                                .fill(GlassTheme.cardFill)
                         )
 
                         if let err = error {
@@ -543,7 +588,7 @@ struct AddSourceSheet: View {
                         .padding(14)
                         .background(
                             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(Color(.secondarySystemGroupedBackground))
+                                .fill(GlassTheme.cardFill)
                         )
 
                         Button {
@@ -1425,6 +1470,929 @@ struct PackageGroupDetailView: View {
             if let pkg = deleteTarget {
                 Text("会删除仓库里的 \(pkg.filename)，并触发 Actions 重建索引。会立即影响软件源，不能撤销。")
             }
+        }
+    }
+}
+
+
+// MARK: - 一键建源：外观选项、图片处理、相册选择与创建表单
+
+enum SourceBuilderError: LocalizedError {
+    case notLoggedIn
+    case invalidName
+    case invalidRepoName
+    case repoExists(String)
+    case imageFailed
+    case gzipFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .notLoggedIn:
+            return "请先登录 GitHub 账号，再创建自己的越狱源"
+        case .invalidName:
+            return "源名称不能为空，且不超过 60 个字"
+        case .invalidRepoName:
+            return "仓库名只能包含英文、数字、-、_、.，且不能以符号开头（最多 100 个字符）"
+        case .repoExists(let name):
+            return "仓库「\(name)」已存在且不是本工具创建的源，请换一个仓库名，避免覆盖已有项目"
+        case .imageFailed:
+            return "图片处理失败，请换一张图标或背景图再试"
+        case .gzipFailed:
+            return "生成 Packages.gz 失败"
+        }
+    }
+}
+
+enum SourceAccent: String, CaseIterable, Identifiable {
+    case emerald
+    case mint
+    case ocean
+    case violet
+    case amber
+    case rose
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .emerald: return "荧光绿"
+        case .mint: return "薄荷青"
+        case .ocean: return "深海蓝"
+        case .violet: return "紫罗兰"
+        case .amber: return "琥珀金"
+        case .rose: return "玫红"
+        }
+    }
+
+    var hex: String {
+        switch self {
+        case .emerald: return "#34E092"
+        case .mint: return "#3EE6C4"
+        case .ocean: return "#3B9CFF"
+        case .violet: return "#A078FF"
+        case .amber: return "#FFB648"
+        case .rose: return "#FF6E9C"
+        }
+    }
+
+    private var rgb: (CGFloat, CGFloat, CGFloat) {
+        switch self {
+        case .emerald: return (0.20, 0.88, 0.57)
+        case .mint: return (0.24, 0.90, 0.77)
+        case .ocean: return (0.23, 0.61, 1.00)
+        case .violet: return (0.63, 0.47, 1.00)
+        case .amber: return (1.00, 0.71, 0.28)
+        case .rose: return (1.00, 0.43, 0.61)
+        }
+    }
+
+    var uiColor: UIColor {
+        UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
+    }
+
+    var color: Color { Color(uiColor) }
+}
+
+enum SourceAssetFactory {
+    static func makeIcon(title: String, accent: UIColor) -> UIImage {
+        let size = CGSize(width: 512, height: 512)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let cg = ctx.cgContext
+            let colors = [
+                UIColor(red: 0.025, green: 0.065, blue: 0.05, alpha: 1).cgColor,
+                accent.withAlphaComponent(0.55).cgColor,
+                UIColor(red: 0.01, green: 0.015, blue: 0.015, alpha: 1).cgColor
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.55, 1]) {
+                cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            }
+            cg.setFillColor(accent.withAlphaComponent(0.34).cgColor)
+            cg.fillEllipse(in: CGRect(x: 235, y: -110, width: 390, height: 390))
+
+            let rect = CGRect(x: 78, y: 78, width: 356, height: 356)
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: 92)
+            cg.saveGState()
+            path.addClip()
+            cg.setFillColor(UIColor.white.withAlphaComponent(0.13).cgColor)
+            cg.fill(rect)
+            cg.restoreGState()
+            UIColor.white.withAlphaComponent(0.34).setStroke()
+            path.lineWidth = 5
+            path.stroke()
+
+            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let glyph = String(trimmed.prefix(1)).uppercased()
+            let text = glyph.isEmpty ? "S" : glyph
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 168, weight: .heavy),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.95)
+            ]
+            let ns = text as NSString
+            let ts = ns.size(withAttributes: attrs)
+            ns.draw(at: CGPoint(x: (size.width - ts.width) / 2, y: (size.height - ts.height) / 2), withAttributes: attrs)
+        }
+    }
+
+    static func makeBanner(title: String, accent: UIColor) -> UIImage {
+        let size = CGSize(width: 1200, height: 765)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let cg = ctx.cgContext
+            let colors = [
+                UIColor(red: 0.035, green: 0.075, blue: 0.06, alpha: 1).cgColor,
+                UIColor(red: 0.012, green: 0.022, blue: 0.02, alpha: 1).cgColor,
+                UIColor.black.cgColor
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.55, 1]) {
+                cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            }
+            cg.setFillColor(accent.withAlphaComponent(0.46).cgColor)
+            cg.fillEllipse(in: CGRect(x: 640, y: -190, width: 780, height: 780))
+            cg.setFillColor(accent.withAlphaComponent(0.22).cgColor)
+            cg.fillEllipse(in: CGRect(x: 850, y: 310, width: 520, height: 520))
+
+            // 半透明玻璃板
+            cg.saveGState()
+            cg.translateBy(x: 310, y: 360)
+            cg.rotate(by: -0.32)
+            let panel = UIBezierPath(roundedRect: CGRect(x: -170, y: -130, width: 620, height: 350), cornerRadius: 54)
+            cg.setFillColor(UIColor.white.withAlphaComponent(0.075).cgColor)
+            cg.addPath(panel.cgPath)
+            cg.fillPath()
+            cg.setStrokeColor(UIColor.white.withAlphaComponent(0.20).cgColor)
+            cg.setLineWidth(3)
+            cg.addPath(panel.cgPath)
+            cg.strokePath()
+            cg.restoreGState()
+
+            cg.saveGState()
+            cg.translateBy(x: 700, y: 410)
+            cg.rotate(by: 0.24)
+            let greenPanel = UIBezierPath(roundedRect: CGRect(x: -190, y: -140, width: 520, height: 320), cornerRadius: 50)
+            cg.setFillColor(accent.withAlphaComponent(0.24).cgColor)
+            cg.addPath(greenPanel.cgPath)
+            cg.fillPath()
+            cg.setStrokeColor(UIColor.white.withAlphaComponent(0.26).cgColor)
+            cg.setLineWidth(3)
+            cg.addPath(greenPanel.cgPath)
+            cg.strokePath()
+            cg.restoreGState()
+        }
+    }
+
+    static func crop(_ image: UIImage, to size: CGSize) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            let scale = max(size.width / max(image.size.width, 1), size.height / max(image.size.height, 1))
+            let drawSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            let origin = CGPoint(x: (size.width - drawSize.width) / 2, y: (size.height - drawSize.height) / 2)
+            image.draw(in: CGRect(origin: origin, size: drawSize))
+        }
+    }
+
+    static func iconData(_ image: UIImage) -> Data? {
+        crop(image, to: CGSize(width: 512, height: 512)).pngData()
+    }
+
+    static func bannerData(_ image: UIImage) -> Data? {
+        crop(image, to: CGSize(width: 1200, height: 765)).jpegData(compressionQuality: 0.82)
+    }
+}
+
+struct SourcePhotoPicker: UIViewControllerRepresentable {
+    let onPick: (UIImage?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration(photoLibrary: .shared())
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let parent: SourcePhotoPicker
+        init(_ parent: SourcePhotoPicker) { self.parent = parent }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            picker.dismiss(animated: true)
+            guard let provider = results.first?.itemProvider, provider.canLoadObject(ofClass: UIImage.self) else {
+                DispatchQueue.main.async { self.parent.onPick(nil) }
+                return
+            }
+            provider.loadObject(ofClass: UIImage.self) { object, _ in
+                DispatchQueue.main.async {
+                    self.parent.onPick(object as? UIImage)
+                }
+            }
+        }
+    }
+}
+
+private enum BuilderImageTarget: String, Identifiable {
+    case icon
+    case banner
+    var id: String { rawValue }
+}
+
+struct SourceBuilderSheet: View {
+    @EnvironmentObject var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var store = SourcesStore.shared
+
+    @State private var name = ""
+    @State private var repoName = "my-source"
+    @State private var summary = ""
+    @State private var accent: SourceAccent = .emerald
+    @State private var iconImage: UIImage?
+    @State private var bannerImage: UIImage?
+    @State private var pickerTarget: BuilderImageTarget?
+    @State private var working = false
+    @State private var step = ""
+    @State private var errorMessage: String?
+    @State private var createdURL: String?
+    @State private var createdName = ""
+    @State private var copied = false
+    @State private var didPrefill = false
+
+    private var login: String { auth.user?.login ?? "" }
+
+    private var cleanName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var cleanRepo: String {
+        repoName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var cleanSummary: String {
+        summary.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var previewRepo: String {
+        cleanRepo.isEmpty ? "my-source" : cleanRepo
+    }
+
+    private var previewURL: String {
+        SourceRepoContent.pagesBaseURL(owner: login.isEmpty ? "owner" : login, repo: previewRepo)
+    }
+
+    private var canSubmit: Bool {
+        !working && !login.isEmpty && !cleanName.isEmpty && !cleanRepo.isEmpty
+    }
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                GlassBackdrop()
+                ScrollView {
+                    VStack(spacing: 16) {
+                        previewCard
+
+                        if let url = createdURL {
+                            successCard(url: url)
+                        } else {
+                            basicCard
+                            appearanceCard
+                            tipsCard
+                            if let err = errorMessage {
+                                errorCard(err)
+                            }
+                            if working {
+                                progressCard
+                            }
+                            submitButton
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, 30)
+                }
+            }
+            .navigationTitle("一键创建越狱源")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("关闭") { dismiss() }
+                        .disabled(working)
+                }
+            }
+            .sheet(item: $pickerTarget) { target in
+                SourcePhotoPicker { image in
+                    pickerTarget = nil
+                    guard let image = image else { return }
+                    if target == .icon {
+                        iconImage = image
+                    } else {
+                        bannerImage = image
+                    }
+                }
+            }
+            .onAppear { prefillIfNeeded() }
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    // MARK: - 预览
+
+    private var previewCard: some View {
+        ZStack(alignment: .bottomLeading) {
+            GeometryReader { geo in
+                Group {
+                    if let bannerImage = bannerImage {
+                        Image(uiImage: bannerImage)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                    } else {
+                        ZStack {
+                            LinearGradient(
+                                colors: [
+                                    accent.color.opacity(0.70),
+                                    Color(red: 0.04, green: 0.12, blue: 0.09),
+                                    Color.black
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                            Circle()
+                                .fill(accent.color.opacity(0.28))
+                                .frame(width: 220, height: 220)
+                                .offset(x: geo.size.width * 0.28, y: -54)
+                            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                .fill(Color.white.opacity(0.08))
+                                .frame(width: 190, height: 110)
+                                .rotationEffect(.degrees(-16))
+                                .offset(x: -60, y: 26)
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height)
+                    }
+                }
+            }
+            .frame(height: 190)
+
+            LinearGradient(
+                colors: [.clear, Color.black.opacity(0.78)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 150)
+
+            HStack(spacing: 13) {
+                iconPreview(size: 62)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(cleanName.isEmpty ? "我的越狱源" : cleanName)
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Text(cleanSummary.isEmpty ? "自定义源名称、图标与背景" : cleanSummary)
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.80))
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Text("预览")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.white.opacity(0.9))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.white.opacity(0.16)))
+            }
+            .padding(16)
+        }
+        .frame(height: 190)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(GlassTheme.cardStroke, lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private func iconPreview(size: CGFloat) -> some View {
+        Group {
+            if let iconImage = iconImage {
+                Image(uiImage: iconImage)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    LinearGradient(
+                        colors: [accent.color.opacity(0.92), GlassTheme.accentDeep],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    Image(systemName: "shippingbox.fill")
+                        .font(.system(size: size * 0.38, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.94))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                .stroke(Color.white.opacity(0.34), lineWidth: 1)
+        )
+    }
+
+    // MARK: - 表单卡片
+
+    private var basicCard: some View {
+        formCard("基本信息") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("源名称").font(.caption).foregroundColor(.secondary)
+                fieldBox {
+                    TextField("例如：大飞鱼的源", text: $name)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("仓库名（会创建为公开仓库）").font(.caption).foregroundColor(.secondary)
+                fieldBox {
+                    TextField("my-source", text: $repoName)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                }
+                Text("源地址：\(previewURL)")
+                    .font(.caption2)
+                    .foregroundColor(GlassTheme.accent)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("简介").font(.caption).foregroundColor(.secondary)
+                fieldBox {
+                    TextField("一句话介绍你的源", text: $summary)
+                        .autocorrectionDisabled(true)
+                }
+            }
+        }
+    }
+
+    private var appearanceCard: some View {
+        formCard("外观") {
+            HStack(spacing: 12) {
+                iconPreview(size: 56)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("源图标").font(.subheadline.weight(.semibold))
+                    Text("会生成 CydiaIcon.png（512×512）").font(.caption2).foregroundColor(.secondary)
+                }
+                Spacer(minLength: 4)
+                Button(iconImage == nil ? "选择" : "更换") {
+                    pickerTarget = .icon
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundColor(GlassTheme.accent)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(GlassTheme.accent.opacity(0.14)))
+                .buttonStyle(.plain)
+                if iconImage != nil {
+                    Button {
+                        iconImage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 12) {
+                Group {
+                    if let bannerImage = bannerImage {
+                        Image(uiImage: bannerImage)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        ZStack {
+                            LinearGradient(
+                                colors: [accent.color.opacity(0.70), Color.black.opacity(0.65)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                            Image(systemName: "photo.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.85))
+                        }
+                    }
+                }
+                .frame(width: 88, height: 58)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(Color.white.opacity(0.22), lineWidth: 1)
+                )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("源背景图").font(.subheadline.weight(.semibold))
+                    Text("用于网页背景和 Sileo 精选横幅").font(.caption2).foregroundColor(.secondary)
+                }
+                Spacer(minLength: 4)
+                Button(bannerImage == nil ? "选择" : "更换") {
+                    pickerTarget = .banner
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundColor(GlassTheme.accent)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(GlassTheme.accent.opacity(0.14)))
+                .buttonStyle(.plain)
+                if bannerImage != nil {
+                    Button {
+                        bannerImage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("主题色").font(.caption).foregroundColor(.secondary)
+                    Spacer()
+                    Text(accent.title).font(.caption.weight(.semibold)).foregroundColor(accent.color)
+                }
+                HStack(spacing: 10) {
+                    ForEach(SourceAccent.allCases) { item in
+                        Button {
+                            accent = item
+                        } label: {
+                            Circle()
+                                .fill(item.color)
+                                .frame(width: 28, height: 28)
+                                .overlay(
+                                    Circle()
+                                        .stroke(Color.white.opacity(accent == item ? 0.95 : 0.18), lineWidth: accent == item ? 2.5 : 1)
+                                )
+                                .padding(3)
+                                .background(
+                                    Circle()
+                                        .fill(Color.white.opacity(accent == item ? 0.12 : 0))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    private var tipsCard: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "info.circle.fill")
+                .foregroundColor(GlassTheme.accent)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("一键建源会做什么")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.primary)
+                Text("在 \(login.isEmpty ? "你的 GitHub" : login) 下创建公开仓库，上传图标、背景、玻璃风网页、Packages / Release，并开启 GitHub Pages 与自动重建索引工作流。首次部署约 1 分钟。")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(cornerRadius: 18, tint: GlassTheme.accent)
+    }
+
+    private func errorCard(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundColor(.orange)
+                .padding(.top, 1)
+            Text(text)
+                .font(.caption)
+                .foregroundColor(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(cornerRadius: 18, tint: .orange)
+    }
+
+    private var progressCard: some View {
+        HStack(spacing: 12) {
+            ProgressView()
+                .tint(GlassTheme.accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(step.isEmpty ? "正在创建越狱源…" : step)
+                    .font(.footnote.weight(.semibold))
+                Text("大约需要 15–30 秒，请不要关闭页面")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .glassCard(cornerRadius: 18, tint: GlassTheme.accent)
+    }
+
+    private var submitButton: some View {
+        Button {
+            Task { await createSource() }
+        } label: {
+            HStack(spacing: 8) {
+                Spacer()
+                if working {
+                    ProgressView().tint(.white)
+                } else {
+                    Image(systemName: "sparkles")
+                }
+                Text(working ? "正在创建…" : "一键创建并发布源")
+                    .font(.subheadline.weight(.bold))
+                Spacer()
+            }
+            .foregroundColor(.white)
+            .padding(.vertical, 15)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(GlassTheme.greenGlass)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(Color.white.opacity(0.35), lineWidth: 1)
+            )
+            .opacity(canSubmit ? 1 : 0.55)
+        }
+        .buttonStyle(NetdiskPressStyle())
+        .disabled(!canSubmit)
+    }
+
+    private func successCard(url: String) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundColor(GlassTheme.accent)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("越狱源已创建")
+                        .font(.headline)
+                    Text("「\(createdName)」已加入你的软件源列表")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text(url)
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .foregroundColor(GlassTheme.accent)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.black.opacity(0.28))
+                )
+                .textSelection(.enabled)
+
+            Text("GitHub Pages 首次部署通常需要约 1 分钟。稍后进入该源下拉刷新，就能看到 Packages 索引；之后上传 deb 会自动重建。")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Button {
+                    UIPasteboard.general.string = url
+                    copied = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        Text(copied ? "已复制" : "复制源地址")
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(Color.white.opacity(0.10))
+                    )
+                }
+                .buttonStyle(NetdiskPressStyle())
+
+                Button {
+                    dismiss()
+                } label: {
+                    Text("完成")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .fill(GlassTheme.greenGlass)
+                        )
+                }
+                .buttonStyle(NetdiskPressStyle())
+            }
+        }
+        .padding(16)
+        .glassCard(cornerRadius: 22, tint: GlassTheme.accent)
+    }
+
+    private func formCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundColor(.secondary)
+            content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(cornerRadius: 22, tint: accent.color)
+    }
+
+    private func fieldBox<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.black.opacity(0.24))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
+            )
+    }
+
+    // MARK: - 逻辑
+
+    private func prefillIfNeeded() {
+        guard !didPrefill else { return }
+        didPrefill = true
+        if name.isEmpty {
+            if let n = auth.user?.name, !n.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                name = "\(n) 的越狱源"
+            } else {
+                name = "我的越狱源"
+            }
+        }
+        if summary.isEmpty {
+            summary = "精选越狱插件与工具 · Rootless / RootHide"
+        }
+    }
+
+    private func isValidRepoName(_ raw: String) -> Bool {
+        guard !raw.isEmpty, raw.count <= 100 else { return false }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
+        guard raw.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return false }
+        guard let first = raw.unicodeScalars.first, first != "-".unicodeScalars.first, first != ".".unicodeScalars.first else { return false }
+        return true
+    }
+
+    private func createSource() async {
+        guard !working else { return }
+        errorMessage = nil
+        createdURL = nil
+        copied = false
+
+        guard let token = auth.token, let owner = auth.user?.login, !owner.isEmpty else {
+            errorMessage = SourceBuilderError.notLoggedIn.errorDescription
+            return
+        }
+        let sourceName = cleanName
+        let repo = cleanRepo
+        let desc = cleanSummary.isEmpty ? "精选越狱插件与工具" : cleanSummary
+        guard !sourceName.isEmpty, sourceName.count <= 60 else {
+            errorMessage = SourceBuilderError.invalidName.errorDescription
+            return
+        }
+        guard isValidRepoName(repo) else {
+            errorMessage = SourceBuilderError.invalidRepoName.errorDescription
+            return
+        }
+
+        working = true
+        step = "准备图标与背景图…"
+        errorMessage = nil
+
+        let selectedAccent = accent
+        do {
+            let icon = iconImage ?? SourceAssetFactory.makeIcon(title: sourceName, accent: selectedAccent.uiColor)
+            let banner = bannerImage ?? SourceAssetFactory.makeBanner(title: sourceName, accent: selectedAccent.uiColor)
+            guard let iconData = SourceAssetFactory.iconData(icon),
+                  let bannerData = SourceAssetFactory.bannerData(banner) else {
+                throw SourceBuilderError.imageFailed
+            }
+
+            let baseUrl = SourceRepoContent.pagesBaseURL(owner: owner, repo: repo)
+            let packages = Data()
+            guard let gz = SourceRepoContent.gzip(packages) else {
+                throw SourceBuilderError.gzipFailed
+            }
+
+            let api = GitHubAPI(token: token)
+            var branch = "main"
+            if let existing = try await api.repoOrNil(owner: owner, repo: repo) {
+                guard try await api.fileInfo(owner: owner, repo: repo, path: "source.json") != nil else {
+                    throw SourceBuilderError.repoExists(repo)
+                }
+                branch = existing.defaultBranch ?? "main"
+                await MainActor.run { step = "更新已有越狱源配置…" }
+            } else {
+                await MainActor.run { step = "创建公开仓库 \(owner)/\(repo)…" }
+                let created = try await api.createRepo(
+                    name: repo,
+                    isPrivate: false,
+                    description: desc
+                )
+                branch = created.defaultBranch ?? "main"
+            }
+
+            await MainActor.run { step = "上传图标与背景图…" }
+            try await api.upsertFile(owner: owner, repo: repo, path: "CydiaIcon.png", data: iconData, message: "feat(source): upload source icon")
+            try await api.upsertFile(owner: owner, repo: repo, path: "banner.jpg", data: bannerData, message: "feat(source): upload source banner")
+
+            await MainActor.run { step = "生成 Packages / Release 与网页…" }
+            try await api.upsertFile(
+                owner: owner, repo: repo, path: "source.json",
+                data: SourceRepoContent.makeSourceJSON(name: sourceName, description: desc, accentHex: selectedAccent.hex),
+                message: "feat(source): configure source metadata"
+            )
+            try await api.upsertFile(owner: owner, repo: repo, path: "Packages", data: packages, message: "feat(source): init Packages")
+            try await api.upsertFile(owner: owner, repo: repo, path: "Packages.gz", data: gz, message: "feat(source): init Packages.gz")
+            try await api.upsertFile(
+                owner: owner, repo: repo, path: "Release",
+                data: SourceRepoContent.makeRelease(name: sourceName, description: desc, url: baseUrl, packages: packages, packagesGz: gz),
+                message: "feat(source): init Release"
+            )
+            try await api.upsertFile(
+                owner: owner, repo: repo, path: "index.html",
+                data: SourceRepoContent.makeIndexHTML(name: sourceName, description: desc, url: baseUrl, accentHex: selectedAccent.hex),
+                message: "feat(source): add glass landing page"
+            )
+            try await api.upsertFile(
+                owner: owner, repo: repo, path: "sileo-featured.json",
+                data: SourceRepoContent.makeFeaturedJSON(name: sourceName, url: baseUrl),
+                message: "feat(source): add Sileo featured banner"
+            )
+            try await api.upsertFile(
+                owner: owner, repo: repo, path: "scripts/build_source.py",
+                data: SourceRepoContent.makeBuildScript(),
+                message: "feat(source): add index rebuild script"
+            )
+
+            await MainActor.run { step = "开启 GitHub Pages…" }
+            _ = try await api.configurePages(owner: owner, repo: repo, branch: branch)
+
+            await MainActor.run { step = "写入自动重建索引工作流…" }
+            try await api.upsertFile(
+                owner: owner, repo: repo, path: SourceRepoContent.workflowPath,
+                data: SourceRepoContent.makeWorkflowYML(),
+                message: "chore(source): add auto rebuild workflow"
+            )
+
+            await MainActor.run {
+                let normalized = SourceService.normalizedBase(baseUrl)
+                if !store.sources.contains(where: { SourceService.normalizedBase($0.baseUrl) == normalized }) {
+                    store.add(label: sourceName, baseUrl: baseUrl)
+                }
+                createdName = sourceName
+                createdURL = baseUrl
+                working = false
+                step = ""
+            }
+            LogStore.shared.info("一键建源成功: \(sourceName) → \(baseUrl)")
+        } catch APIError.unauthorized {
+            await MainActor.run {
+                working = false
+                step = ""
+                errorMessage = "GitHub 登录已失效，请重新登录后再试"
+                auth.handleUnauthorized()
+            }
+        } catch {
+            await MainActor.run {
+                working = false
+                step = ""
+                errorMessage = error.localizedDescription
+            }
+            LogStore.shared.error("一键建源失败: \(error.localizedDescription)")
         }
     }
 }

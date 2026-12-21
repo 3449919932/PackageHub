@@ -40,7 +40,7 @@ struct RepoListView: View {
     var body: some View {
         NavigationView {
             ZStack {
-                Color(.systemGroupedBackground).ignoresSafeArea()
+                GlassBackdrop()
 
                 ScrollView {
                     VStack(spacing: 16) {
@@ -91,7 +91,7 @@ struct RepoListView: View {
                                         subtitle: "所有人可见的开源仓库",
                                         icon: "globe",
                                         count: publicCount,
-                                        tint: .teal
+                                        tint: GlassTheme.accent
                                     )
                                 }
                                 .buttonStyle(NetdiskPressStyle())
@@ -193,17 +193,11 @@ struct RepoListView: View {
         .padding(18)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.36, green: 0.24, blue: 0.86),
-                            Color(red: 0.20, green: 0.40, blue: 0.95),
-                            Color(red: 0.10, green: 0.58, blue: 0.92)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+                .fill(GlassTheme.heroFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(GlassTheme.cardStroke, lineWidth: 1)
         )
     }
 
@@ -263,7 +257,7 @@ struct RepoListView: View {
         .padding(20)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(GlassTheme.cardFill)
         )
     }
 
@@ -313,7 +307,7 @@ struct RepoListView: View {
         .padding(22)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(GlassTheme.cardFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -394,7 +388,7 @@ struct RepoGroupCard: View {
         HStack(spacing: 14) {
             ZStack {
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(tint.opacity(0.14))
+                    .fill(tint.opacity(0.20))
                     .frame(width: 46, height: 46)
                 Image(systemName: icon)
                     .font(.system(size: 18, weight: .semibold))
@@ -423,11 +417,32 @@ struct RepoGroupCard: View {
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            tint.opacity(0.26),
+                            Color.white.opacity(0.065),
+                            Color.black.opacity(0.10)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(tint.opacity(0.12), lineWidth: 1)
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.34),
+                            tint.opacity(0.28),
+                            Color.white.opacity(0.06)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
         )
     }
 }
@@ -464,7 +479,7 @@ struct RepoCollectionView: View {
 
     var body: some View {
         ZStack {
-            Color(.systemGroupedBackground).ignoresSafeArea()
+            GlassBackdrop()
 
             ScrollView {
                 LazyVStack(spacing: 12) {
@@ -483,7 +498,7 @@ struct RepoCollectionView: View {
                         .padding(28)
                         .background(
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(Color(.secondarySystemGroupedBackground))
+                                .fill(GlassTheme.cardFill)
                         )
                     } else {
                         ForEach(filteredRepos) { repo in
@@ -519,7 +534,7 @@ struct RepoCollectionView: View {
                                 .padding(.vertical, 12)
                                 .background(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .fill(Color(.secondarySystemGroupedBackground))
+                                        .fill(GlassTheme.cardFill)
                                 )
                             }
                             .buttonStyle(NetdiskPressStyle())
@@ -674,11 +689,11 @@ struct RepoHomeCard: View {
         .padding(13)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(GlassTheme.cardFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.black.opacity(0.04), lineWidth: 0.5)
+                .stroke(GlassTheme.cardStroke, lineWidth: 1)
         )
     }
 }
@@ -766,7 +781,7 @@ struct NetdiskView: View {
     var body: some View {
         NavigationView {
             ZStack {
-                Color(.systemGroupedBackground).ignoresSafeArea()
+                GlassBackdrop()
 
                 ScrollView {
                     LazyVStack(spacing: 16) {
@@ -1030,21 +1045,11 @@ struct NetdiskView: View {
         .padding(18)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.16, green: 0.45, blue: 0.98),
-                            Color(red: 0.07, green: 0.62, blue: 0.88),
-                            Color(red: 0.29, green: 0.36, blue: 0.95)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+                .fill(GlassTheme.heroFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                .stroke(GlassTheme.cardStroke, lineWidth: 1)
         )
     }
 
@@ -1112,11 +1117,11 @@ struct NetdiskView: View {
             .padding(14)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color(.secondarySystemGroupedBackground))
+                    .fill(GlassTheme.cardFill)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(Color.blue.opacity(0.16), lineWidth: 1)
+                    .stroke(GlassTheme.accent.opacity(0.28), lineWidth: 1)
             )
         }
         .buttonStyle(NetdiskPressStyle())
@@ -1148,7 +1153,7 @@ struct NetdiskView: View {
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(GlassTheme.cardFill)
         )
     }
 
@@ -1179,7 +1184,7 @@ struct NetdiskView: View {
         .padding(20)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(GlassTheme.cardFill)
         )
     }
 
@@ -1219,7 +1224,7 @@ struct NetdiskView: View {
         .padding(22)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(GlassTheme.cardFill)
         )
     }
 
@@ -1289,7 +1294,7 @@ struct NetdiskView: View {
         .padding(22)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(GlassTheme.cardFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -1376,7 +1381,7 @@ struct NetdiskView: View {
                 .padding(24)
                 .background(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color(.secondarySystemGroupedBackground))
+                        .fill(GlassTheme.cardFill)
                 )
             } else if let repo = selectedRepo, let rel = currentRelease {
                 ForEach(filteredAssets) { asset in
@@ -1397,7 +1402,7 @@ struct NetdiskView: View {
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(GlassTheme.cardFill)
         )
     }
 
@@ -1820,11 +1825,22 @@ struct NetdiskCategoryCard: View {
         .frame(maxWidth: .infinity, minHeight: 122, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(GlassTheme.cardFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(category.color.opacity(count > 0 ? 0.15 : 0.05), lineWidth: 1)
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(count > 0 ? 0.30 : 0.12),
+                            category.color.opacity(count > 0 ? 0.22 : 0.06),
+                            Color.white.opacity(0.05)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
         )
         .opacity(count == 0 ? 0.72 : 1)
     }
