@@ -1,0 +1,35 @@
+name: sync-ui
+on:
+  push:
+    branches: [main]
+    paths: ['ci/sync-ui.txt']
+permissions:
+  contents: write
+  actions: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download files
+        run: |
+          set -e
+          curl -fsSL "https://aka.doubaocdn.com/s/AL2jHE7Nlf" -o PackageHub/Models/Models.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/6UoMpwgwFm" -o PackageHub/Services/AuthManager.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/iTVEtzVe4M" -o PackageHub/Views/RepoDetailView.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/r2NKPO9mWt" -o PackageHub/Views/SourceViews.swift
+          curl -fsSL "https://aka.doubaocdn.com/s/cvlrAZbZaa" -o PackageHub/Views/SettingsView.swift
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PackageHub/Models/Models.swift PackageHub/Services/AuthManager.swift PackageHub/Views/RepoDetailView.swift PackageHub/Views/SourceViews.swift PackageHub/Views/SettingsView.swift
+          git commit -m "feat: merge project management into plus menu, fix rootless/roothide tags, profile avatar card"
+          git rm .github/workflows/sync-ui.yml
+          git commit -m "chore: remove sync-ui workflow"
+          git pull --rebase origin main
+          git push
+      - name: Trigger build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run build-ipa.yml --ref main
