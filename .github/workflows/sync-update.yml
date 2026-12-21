@@ -44,6 +44,7 @@ jobs:
           git add PackageHub/Views/SettingsView.swift PackageHub/App/PackageHubApp.swift build_ipa.sh
           git add -u .github/workflows/sync-update.yml
           git commit -m "feat: 双端检查更新与构建时间注入"
+          git pull --rebase origin main
           git push origin main
       - name: Trigger IPA build
         env:
