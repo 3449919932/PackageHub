@@ -371,145 +371,70 @@ struct NetdiskView: View {
         }
     }
 
+    private var isSearching: Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var recentAssets: [ReleaseAsset] {
+        Array(assets.sorted { $0.createdAt > $1.createdAt }.prefix(3))
+    }
+
     var body: some View {
         NavigationView {
-            List {
-                if let err = errorMessage {
-                    Section {
-                        Label(err, systemImage: "exclamationmark.triangle")
-                            .font(.footnote)
-                            .foregroundColor(.red)
+            ZStack {
+                Color(.systemGroupedBackground).ignoresSafeArea()
+
+                ScrollView {
+                    LazyVStack(spacing: 16) {
+                        if let err = errorMessage {
+                            noticeCard(err, icon: "exclamationmark.triangle.fill", color: .red)
+                        }
+
+                        heroCard
+
+                        uploadCard
+
+                        if uploading || !uploadQueue.isEmpty {
+                            uploadProgressCard
+                        }
+
+                        if let m = statusMessage {
+                            noticeCard(m, icon: "checkmark.circle.fill", color: .green)
+                        }
+                        if let e = uploadError {
+                            noticeCard(e, icon: "exclamationmark.triangle.fill", color: .red)
+                        }
+
+                        if isSearching {
+                            searchResultsSection
+                        } else {
+                            if loadingAssets && assets.isEmpty {
+                                loadingCard
+                            } else if selectedRepo == nil {
+                                noRepoCard
+                            } else if assets.isEmpty {
+                                emptyNetdiskCard
+                            } else {
+                                categoriesSection
+                            }
+                        }
+
+                        Text("文件保存在 Release（tag：\(netdiskTag)）中 · 公开仓库支持浏览器直链，私有仓库仅登录后通过 App 下载")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 2)
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 28)
                 }
-
-                Section(
-                    header: Text("网盘仓库"),
-                    footer: Text("文件保存在所选仓库的 Release（tag：\(netdiskTag)）里，任意类型、单文件最大 2 GB。公开仓库可直接给浏览器直链；私有仓库仅登录后通过 App 下载。")
-                ) {
-                    if loadingRepos && repos.isEmpty {
-                        HStack { Spacer(); ProgressView(); Spacer() }
-                    } else if repos.isEmpty {
-                        Text("没有可用仓库，先新建一个").font(.footnote).foregroundColor(.secondary)
-                    } else {
-                        Picker("仓库", selection: $selectedFullName) {
-                            ForEach(repos) { repo in
-                                Text(repo.fullName + (repo.isPrivate ? "（私有）" : "（公开）")).tag(repo.fullName)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                    }
-                    Button {
-                        newRepoName = "Files"
-                        showNewRepoAlert = true
-                    } label: {
-                        Label("新建私有仓库当网盘", systemImage: "plus.rectangle.on.folder")
-                    }
-                    .disabled(creatingRepo || loadingRepos)
-                }
-
-                Section(header: Text("上传")) {
-                    Button {
-                        uploadError = nil
-                        statusMessage = nil
-                        showImporter = true
-                    } label: {
-                        Label(uploading ? "继续添加文件…" : "选择文件上传（可多选）", systemImage: "square.and.arrow.up.on.square")
-                    }
-                    .disabled(selectedRepo == nil || creatingRepo)
-
-                    if uploading || !uploadQueue.isEmpty {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            VStack(alignment: .leading, spacing: 2) {
-                                if uploading {
-                                    Text("正在上传 \(uploadingName ?? "文件")…")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                } else {
-                                    Text("准备上传队列…")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                }
-                                if uploadBatchTotal > 0 {
-                                    Text("本批进度 \(uploadBatchDone)/\(uploadBatchTotal)" + (uploadQueue.isEmpty ? "" : " · 队列还有 \(uploadQueue.count) 个"))
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                }
-                            }
-                        }
-                    }
-                    if let m = statusMessage {
-                        Label(m, systemImage: "checkmark.circle")
-                            .font(.caption)
-                            .foregroundColor(.green)
-                    }
-                    if let e = uploadError {
-                        Label(e, systemImage: "exclamationmark.triangle")
-                            .font(.caption)
-                            .foregroundColor(.red)
-                    }
-                }
-
-                if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Section(header: Text("搜索结果（\(filteredAssets.count)）")) {
-                        if filteredAssets.isEmpty {
-                            Text("没有匹配「\(query)」的文件")
-                                .font(.footnote)
-                                .foregroundColor(.secondary)
-                        } else if let repo = selectedRepo, let rel = currentRelease {
-                            ForEach(filteredAssets) { asset in
-                                AssetRowView(
-                                    asset: asset,
-                                    repo: repo,
-                                    release: rel,
-                                    onShare: { url in shareItem = ShareSheetItem(url: url) },
-                                    onDeleteAsset: { asset in deleteTarget = asset }
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Section(
-                        header: Text(currentRelease == nil ? "分类" : "文件分类（共 \(assets.count) 个 · \(Fmt.bytes(totalSize))）"),
-                        footer: Text("点分类进入查看该类型的文件；顶部搜索框可以直接搜全部文件。")
-                    ) {
-                        if loadingAssets && assets.isEmpty {
-                            HStack { Spacer(); ProgressView(); Spacer() }
-                        } else if selectedRepo == nil {
-                            Text("先在上面选择或新建一个仓库").font(.footnote).foregroundColor(.secondary)
-                        } else if assets.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("网盘还是空的").font(.subheadline)
-                                Text("点上面「选择文件上传」，zip / ipa / apk / deb / 图片都可以。").font(.caption).foregroundColor(.secondary)
-                            }
-                            .padding(.vertical, 4)
-                        } else if selectedRepo != nil, currentRelease != nil {
-                            LazyVGrid(
-                                columns: [
-                                    GridItem(.flexible(), spacing: 12),
-                                    GridItem(.flexible(), spacing: 12)
-                                ],
-                                spacing: 12
-                            ) {
-                                ForEach(NetdiskCategory.allCases) { cat in
-                                    let catAssets = assets.filter { NetdiskCategory.of($0) == cat }
-                                    let catSize = catAssets.reduce(Int64(0)) { $0 + $1.size }
-                                    Button {
-                                        selectedCategory = cat
-                                    } label: {
-                                        NetdiskCategoryCard(category: cat, count: catAssets.count, size: catSize, totalSize: totalSize)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(.vertical, 4)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                        }
-                    }
+                .refreshable {
+                    await fetchRepos(force: true)
+                    await loadAssets()
                 }
             }
-            .listStyle(.insetGrouped)
             .background(
                 NavigationLink(
                     destination: categoryDestination,
@@ -536,10 +461,6 @@ struct NetdiskView: View {
                     }
                     .disabled(loadingAssets || loadingRepos)
                 }
-            }
-            .refreshable {
-                await fetchRepos(force: true)
-                await loadAssets()
             }
             .task { await initialLoad() }
             .onChange(of: selectedFullName) { newValue in
@@ -612,6 +533,469 @@ struct NetdiskView: View {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    // MARK: - 网盘 UI
+
+    private var heroCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.white.opacity(0.18))
+                        .frame(width: 46, height: 46)
+                    Image(systemName: "externaldrive.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(selectedRepo?.name ?? "选择网盘仓库")
+                        .font(.title3.weight(.bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Text(selectedRepo?.fullName ?? "还没有选择仓库")
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.78))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if let repo = selectedRepo {
+                    Text(repo.isPrivate ? "私有" : "公开")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.white.opacity(0.18)))
+                }
+            }
+
+            HStack(spacing: 10) {
+                heroStat(icon: "doc.on.doc.fill", value: "\(assets.count)", label: "文件")
+                heroStat(
+                    icon: "internaldrive.fill",
+                    value: loadingAssets && assets.isEmpty ? "…" : Fmt.bytes(totalSize),
+                    label: "已用空间"
+                )
+            }
+
+            HStack(spacing: 10) {
+                Menu {
+                    if repos.isEmpty {
+                        Text("暂无可用仓库")
+                    } else {
+                        ForEach(repos) { repo in
+                            Button {
+                                selectedFullName = repo.fullName
+                            } label: {
+                                if repo.fullName == selectedFullName {
+                                    Label(repo.fullName + (repo.isPrivate ? "（私有）" : "（公开）"), systemImage: "checkmark")
+                                } else {
+                                    Text(repo.fullName + (repo.isPrivate ? "（私有）" : "（公开）"))
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.left.arrow.right")
+                        Text("切换仓库")
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.white.opacity(0.17))
+                    )
+                }
+                .disabled(repos.isEmpty || creatingRepo)
+                .opacity((repos.isEmpty || creatingRepo) ? 0.55 : 1)
+
+                Button {
+                    newRepoName = "Files"
+                    showNewRepoAlert = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder.badge.plus")
+                        Text("新建仓库")
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.white.opacity(0.17))
+                    )
+                }
+                .disabled(creatingRepo || loadingRepos)
+                .opacity((creatingRepo || loadingRepos) ? 0.55 : 1)
+            }
+        }
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.16, green: 0.45, blue: 0.98),
+                            Color(red: 0.07, green: 0.62, blue: 0.88),
+                            Color(red: 0.29, green: 0.36, blue: 0.95)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+        )
+        .shadow(color: Color.blue.opacity(0.22), radius: 16, x: 0, y: 8)
+    }
+
+    private func heroStat(icon: String, value: String, label: String) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white.opacity(0.92))
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(Color.white.opacity(0.14)))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(value)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text(label)
+                    .font(.caption2)
+                    .foregroundColor(.white.opacity(0.72))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.12))
+        )
+    }
+
+    private var uploadCard: some View {
+        Button {
+            uploadError = nil
+            statusMessage = nil
+            showImporter = true
+        } label: {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.blue, Color.cyan.opacity(0.85)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 46, height: 46)
+                    Image(systemName: "arrow.up.doc.fill")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(uploading ? "继续添加文件" : "选择文件上传")
+                        .font(.headline)
+                        .foregroundColor(.primary)
+                    Text("支持多选 · zip / ipa / apk / deb / 图片 · 单文件最大 2 GB")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundColor(.blue)
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color(.secondarySystemGroupedBackground))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(Color.blue.opacity(0.16), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 3)
+        }
+        .buttonStyle(NetdiskPressStyle())
+        .disabled(selectedRepo == nil || creatingRepo)
+        .opacity((selectedRepo == nil || creatingRepo) ? 0.55 : 1)
+    }
+
+    private var uploadProgressCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .tint(.blue)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(uploading ? "正在上传 \(uploadingName ?? "文件")…" : "准备上传队列…")
+                        .font(.footnote.weight(.medium))
+                    if uploadBatchTotal > 0 {
+                        Text("已完成 \(uploadBatchDone)/\(uploadBatchTotal)" + (uploadQueue.isEmpty ? "" : " · 队列还有 \(uploadQueue.count) 个"))
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if uploadBatchTotal > 0 {
+                ProgressView(value: Double(uploadBatchDone), total: Double(uploadBatchTotal))
+                    .tint(.blue)
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+    }
+
+    private func noticeCard(_ text: String, icon: String, color: Color) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundColor(color)
+            Text(text)
+                .font(.caption)
+                .foregroundColor(.primary)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(color.opacity(0.1))
+        )
+    }
+
+    private var loadingCard: some View {
+        HStack(spacing: 12) {
+            ProgressView()
+            Text("正在读取网盘文件…")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+            Spacer()
+        }
+        .padding(20)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+    }
+
+    private var noRepoCard: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(Color.blue.opacity(0.1))
+                    .frame(width: 74, height: 74)
+                Image(systemName: "externaldrive.badge.plus")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundColor(.blue)
+            }
+            Text("先选择一个网盘仓库")
+                .font(.headline)
+            Text("可以从上方切换已有仓库，或新建一个私有仓库来存文件")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+            Button {
+                newRepoName = "Files"
+                showNewRepoAlert = true
+            } label: {
+                Label("新建私有仓库", systemImage: "folder.badge.plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.blue)
+                    )
+            }
+            .buttonStyle(NetdiskPressStyle())
+        }
+        .frame(maxWidth: .infinity)
+        .padding(22)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+    }
+
+    private var emptyNetdiskCard: some View {
+        VStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.blue.opacity(0.16), Color.cyan.opacity(0.08)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 88, height: 88)
+                Image(systemName: "tray.and.arrow.up.fill")
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundColor(.blue)
+            }
+            VStack(spacing: 6) {
+                Text("网盘还是空的")
+                    .font(.title3.weight(.bold))
+                Text("上传第一个文件，把 GitHub Release 变成你的私人网盘")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            HStack(spacing: 7) {
+                ForEach(["ZIP", "IPA", "APK", "DEB", "图片"], id: \.self) { tag in
+                    Text(tag)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color(.tertiarySystemFill)))
+                }
+            }
+            Button {
+                uploadError = nil
+                statusMessage = nil
+                showImporter = true
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "square.and.arrow.up")
+                    Text("上传第一个文件")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.blue, Color(red: 0.12, green: 0.56, blue: 0.98)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                )
+            }
+            .buttonStyle(NetdiskPressStyle())
+            .disabled(selectedRepo == nil || creatingRepo)
+            .opacity((selectedRepo == nil || creatingRepo) ? 0.5 : 1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(22)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.blue.opacity(0.1), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.04), radius: 10, x: 0, y: 4)
+    }
+
+    private var categoriesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("文件分类", subtitle: "共 \(assets.count) 个文件 · \(Fmt.bytes(totalSize))")
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 12),
+                    GridItem(.flexible(), spacing: 12)
+                ],
+                spacing: 12
+            ) {
+                ForEach(NetdiskCategory.allCases) { cat in
+                    let catAssets = assets.filter { NetdiskCategory.of($0) == cat }
+                    let catSize = catAssets.reduce(Int64(0)) { $0 + $1.size }
+                    Button {
+                        selectedCategory = cat
+                    } label: {
+                        NetdiskCategoryCard(category: cat, count: catAssets.count, size: catSize, totalSize: totalSize)
+                    }
+                    .buttonStyle(NetdiskPressStyle())
+                }
+            }
+
+            if !recentAssets.isEmpty {
+                sectionHeader("最近上传", subtitle: "最新 \(recentAssets.count) 个文件")
+                    .padding(.top, 6)
+                if let repo = selectedRepo, let rel = currentRelease {
+                    ForEach(recentAssets) { asset in
+                        assetCard(asset, repo: repo, release: rel)
+                    }
+                }
+            }
+        }
+    }
+
+    private var searchResultsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("搜索结果", subtitle: "找到 \(filteredAssets.count) 个文件")
+            if filteredAssets.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundColor(.secondary)
+                    Text("没有匹配「\(query)」的文件")
+                        .font(.subheadline.weight(.medium))
+                    Text("换个关键词试试，支持按文件名搜索")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(24)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(Color(.secondarySystemGroupedBackground))
+                )
+            } else if let repo = selectedRepo, let rel = currentRelease {
+                ForEach(filteredAssets) { asset in
+                    assetCard(asset, repo: repo, release: rel)
+                }
+            }
+        }
+    }
+
+    private func assetCard(_ asset: ReleaseAsset, repo: Repo, release: Release) -> some View {
+        AssetRowView(
+            asset: asset,
+            repo: repo,
+            release: release,
+            onShare: { url in shareItem = ShareSheetItem(url: url) },
+            onDeleteAsset: { asset in deleteTarget = asset }
+        )
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+    }
+
+    private func sectionHeader(_ title: String, subtitle: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.title3.weight(.bold))
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 2)
     }
 
     // MARK: - Load
@@ -948,6 +1332,15 @@ enum NetdiskCategory: String, CaseIterable, Identifiable {
     }
 }
 
+struct NetdiskPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.9 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
 struct NetdiskCategoryCard: View {
     let category: NetdiskCategory
     let count: Int
@@ -960,39 +1353,38 @@ struct NetdiskCategoryCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .center, spacing: 8) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(category.color.opacity(count > 0 ? 0.18 : 0.1))
-                        .frame(width: 38, height: 38)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    category.color.opacity(count > 0 ? 0.95 : 0.3),
+                                    category.color.opacity(count > 0 ? 0.65 : 0.18)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 40, height: 40)
+                        .shadow(color: category.color.opacity(count > 0 ? 0.25 : 0), radius: 6, x: 0, y: 3)
                     Image(systemName: category.icon)
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(count > 0 ? category.color : .secondary)
+                        .foregroundColor(count > 0 ? .white : .secondary)
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 if count > 0 {
-                    HStack(spacing: 2) {
-                        Text("\(count)")
-                            .font(.caption2.weight(.bold))
-                            .monospacedDigit()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .bold))
-                    }
-                    .foregroundColor(category.color)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule()
-                            .fill(category.color.opacity(0.12))
-                    )
-                } else {
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundColor(.secondary.opacity(0.35))
+                    Text("\(count) 个")
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundColor(category.color)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(category.color.opacity(0.12)))
                 }
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(category.title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(.primary)
@@ -1001,42 +1393,34 @@ struct NetdiskCategoryCard: View {
                     .foregroundColor(.secondary)
                     .lineLimit(1)
             }
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(category.color.opacity(0.1))
-                    Capsule()
-                        .fill(category.color.opacity(0.7))
-                        .frame(width: max(share > 0 ? 4 : 0, geo.size.width * share))
+            HStack(spacing: 6) {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(category.color.opacity(0.1))
+                        Capsule()
+                            .fill(category.color.opacity(0.75))
+                            .frame(width: max(share > 0 ? 4 : 0, geo.size.width * share))
+                    }
                 }
+                .frame(height: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(category.color.opacity(count > 0 ? 0.7 : 0.3))
             }
-            .frame(height: 3)
-            .opacity(count > 0 ? 1 : 0)
         }
-        .padding(13)
-        .frame(maxWidth: .infinity, minHeight: 128, alignment: .topLeading)
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 122, alignment: .topLeading)
         .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(Color(.secondarySystemGroupedBackground))
         )
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            category.color.opacity(count > 0 ? 0.09 : 0.03),
-                            category.color.opacity(0)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-        )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(category.color.opacity(count > 0 ? 0.18 : 0.05), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(category.color.opacity(count > 0 ? 0.15 : 0.05), lineWidth: 1)
         )
-        .opacity(count == 0 ? 0.64 : 1)
+        .shadow(color: Color.black.opacity(count > 0 ? 0.04 : 0), radius: 8, x: 0, y: 3)
+        .opacity(count == 0 ? 0.72 : 1)
     }
 }
 
