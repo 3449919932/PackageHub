@@ -372,8 +372,7 @@ struct GitHubAPI {
         var lastError: Error?
         for attempt in 0..<3 {
             do {
-                let (data, response) = try await BackgroundReleaseUploader.shared.upload(req, fromFile: fileURL)
-                guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+                let (data, http) = try await BackgroundReleaseUploader.shared.upload(req, fromFile: fileURL)
                 await RateLimitCenter.shared.update(from: http)
                 if (200...299).contains(http.statusCode) {
                     return try decode(ReleaseAsset.self, from: data)

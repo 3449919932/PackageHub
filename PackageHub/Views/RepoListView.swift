@@ -3180,7 +3180,7 @@ struct PublicRepoDetailView: View {
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
                         .lineLimit(18)
-                    NavigationLink(destination: MarkdownReadmePage(title: readmePath, text: text, owner: repo.ownerName, repoName: repo.name)) {
+                    NavigationLink(destination: MarkdownReadmePage(title: readmePath, text: text, owner: owner, repoName: repoName)) {
                         Label("查看 README 全文（渲染版）", systemImage: "doc.richtext")
                             .font(.footnote)
                     }
