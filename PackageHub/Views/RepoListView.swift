@@ -863,6 +863,12 @@ struct NetdiskView: View {
                 }
             }
             .task { await initialLoad() }
+            .onChange(of: uploading) { newValue in
+                UIApplication.shared.isIdleTimerDisabled = newValue
+            }
+            .onDisappear {
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
             .onChange(of: selectedFullName) { newValue in
                 guard !newValue.isEmpty else { return }
                 showAllRecent = false
@@ -1143,6 +1149,9 @@ struct NetdiskView: View {
                             .font(.caption2)
                             .foregroundColor(.secondary)
                     }
+                    Text("使用后台上传通道，切到后台会继续；网络抖动会自动重试")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
                 }
                 Spacer(minLength: 0)
             }
@@ -3171,8 +3180,8 @@ struct PublicRepoDetailView: View {
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
                         .lineLimit(18)
-                    NavigationLink(destination: PlainTextView(title: readmePath, text: text, monospaced: false)) {
-                        Label("查看 README 全文", systemImage: "doc.richtext")
+                    NavigationLink(destination: MarkdownReadmePage(title: readmePath, text: text, owner: repo.ownerName, repoName: repo.name)) {
+                        Label("查看 README 全文（渲染版）", systemImage: "doc.richtext")
                             .font(.footnote)
                     }
                 }
@@ -3685,11 +3694,17 @@ struct RepoFileViewer: View {
     let size: Int64?
 
     @EnvironmentObject var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
     @State private var text: String?
     @State private var loaded = false
     @State private var loading = false
     @State private var errorMessage: String?
     @State private var tooLarge = false
+    @State private var showEditor = false
+    @State private var editText = ""
+    @State private var showDeleteConfirm = false
+    @State private var fileActionWorking = false
+    @State private var fileActionError: String?
 
     private var fileName: String {
         (path as NSString).lastPathComponent
@@ -3697,6 +3712,11 @@ struct RepoFileViewer: View {
 
     private var isTooLarge: Bool {
         (size ?? 0) > 400_000
+    }
+
+    private var isOwner: Bool {
+        guard let login = auth.user?.login else { return false }
+        return login.caseInsensitiveCompare(repo.ownerName) == .orderedSame
     }
 
     private var browserURL: URL? {
@@ -3760,7 +3780,26 @@ struct RepoFileViewer: View {
         .navigationTitle(fileName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if isOwner {
+                    Menu {
+                        Button {
+                            editText = text ?? ""
+                            showEditor = true
+                        } label: {
+                            Label("编辑文件", systemImage: "pencil")
+                        }
+                        .disabled(text == nil || isTooLarge || fileActionWorking)
+                        Button(role: .destructive) {
+                            showDeleteConfirm = true
+                        } label: {
+                            Label("删除文件", systemImage: "trash")
+                        }
+                        .disabled(fileActionWorking)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                }
                 if let url = browserURL {
                     Button {
                         SchemeHandler.openInSafari(url)
@@ -3770,7 +3809,108 @@ struct RepoFileViewer: View {
                 }
             }
         }
+        .sheet(isPresented: $showEditor) { editorSheet }
+        .confirmationDialog("删除这个文件？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                Task { await deleteCurrentFile() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会从仓库默认分支删除 \(path)，提交后生效；GitHub 历史里仍可找回。")
+        }
+        .alert("文件操作失败", isPresented: Binding(
+            get: { fileActionError != nil },
+            set: { if !$0 { fileActionError = nil } }
+        )) {
+            Button("知道了", role: .cancel) { fileActionError = nil }
+        } message: {
+            Text(fileActionError ?? "")
+        }
         .task { await load(force: false) }
+    }
+
+    private var editorSheet: some View {
+        NavigationView {
+            TextEditor(text: $editText)
+                .font(.system(.footnote, design: .monospaced))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+                .padding(8)
+                .navigationTitle("编辑 \(fileName)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { showEditor = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(fileActionWorking ? "保存中…" : "保存") {
+                            Task { await saveFile() }
+                        }
+                        .disabled(fileActionWorking)
+                    }
+                }
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    private func saveFile() async {
+        guard !fileActionWorking, let token = auth.token else { return }
+        await MainActor.run { fileActionWorking = true }
+        do {
+            let api = GitHubAPI(token: token)
+            guard let info = try await api.fileInfo(owner: repo.ownerName, repo: repo.name, path: path) else {
+                throw APIError.http(status: 404, message: "文件不存在")
+            }
+            let data = Data(editText.utf8)
+            try await api.putFile(
+                owner: repo.ownerName,
+                repo: repo.name,
+                path: path,
+                data: data,
+                message: "docs: update \(path)",
+                sha: info.sha
+            )
+            await MainActor.run {
+                text = editText
+                showEditor = false
+                fileActionWorking = false
+            }
+        } catch {
+            await MainActor.run {
+                showEditor = false
+                fileActionWorking = false
+                fileActionError = error.localizedDescription
+                if let apiError = error as? APIError, case .unauthorized = apiError { auth.handleUnauthorized() }
+            }
+        }
+    }
+
+    private func deleteCurrentFile() async {
+        guard !fileActionWorking, let token = auth.token else { return }
+        await MainActor.run { fileActionWorking = true }
+        do {
+            let api = GitHubAPI(token: token)
+            guard let info = try await api.fileInfo(owner: repo.ownerName, repo: repo.name, path: path) else {
+                throw APIError.http(status: 404, message: "文件不存在")
+            }
+            try await api.deleteFile(
+                owner: repo.ownerName,
+                repo: repo.name,
+                path: path,
+                message: "chore: delete \(path)",
+                sha: info.sha
+            )
+            await MainActor.run {
+                fileActionWorking = false
+                dismiss()
+            }
+        } catch {
+            await MainActor.run {
+                fileActionWorking = false
+                fileActionError = error.localizedDescription
+                if let apiError = error as? APIError, case .unauthorized = apiError { auth.handleUnauthorized() }
+            }
+        }
     }
 
     private func infoView(title: String, message: String) -> some View {

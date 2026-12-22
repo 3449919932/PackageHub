@@ -369,14 +369,58 @@ struct GitHubAPI {
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         req.setValue("\(fileSize)", forHTTPHeaderField: "Content-Length")
 
-        let (data, response) = try await URLSession.shared.upload(for: req, fromFile: fileURL)
-        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
-        await RateLimitCenter.shared.update(from: http)
-        guard (200...299).contains(http.statusCode) else {
-            if http.statusCode == 401 { throw APIError.unauthorized }
-            throw APIError.http(status: http.statusCode, message: Self.message(from: data, fallback: "上传失败（HTTP \(http.statusCode)）"))
+        var lastError: Error?
+        for attempt in 0..<3 {
+            do {
+                let (data, response) = try await BackgroundReleaseUploader.shared.upload(req, fromFile: fileURL)
+                guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+                await RateLimitCenter.shared.update(from: http)
+                if (200...299).contains(http.statusCode) {
+                    return try decode(ReleaseAsset.self, from: data)
+                }
+                if http.statusCode == 401 { throw APIError.unauthorized }
+                let err = APIError.http(status: http.statusCode, message: Self.message(from: data, fallback: "上传失败（HTTP \(http.statusCode)）"))
+                if (500...599).contains(http.statusCode) && attempt < 2 {
+                    lastError = err
+                    try? await Task.sleep(nanoseconds: UInt64(attempt + 1) * 2_000_000_000)
+                    continue
+                }
+                throw err
+            } catch let error as URLError where attempt < 2 {
+                lastError = error
+                try? await Task.sleep(nanoseconds: UInt64(attempt + 1) * 2_000_000_000)
+            }
         }
-        return try decode(ReleaseAsset.self, from: data)
+        throw lastError ?? APIError.invalidResponse
+    }
+
+    // MARK: - Actions / 构建状态
+
+    struct WorkflowRun: Decodable, Equatable {
+        let id: Int64
+        let status: String
+        let conclusion: String?
+        let htmlUrl: String?
+        let createdAt: String?
+        let updatedAt: String?
+    }
+
+    struct WorkflowRunsResponse: Decodable {
+        let workflowRuns: [WorkflowRun]
+    }
+
+    /// 读取某个仓库指定 workflow 的最近一次运行状态；workflow 或权限不存在时返回 nil。
+    func latestWorkflowRun(owner: String, repo: String, workflowFile: String) async throws -> WorkflowRun? {
+        let query = [URLQueryItem(name: "per_page", value: "1")]
+        guard let req = makeRequest("repos/\(owner)/\(repo)/actions/workflows/\(workflowFile)/runs", query: query) else {
+            throw APIError.invalidResponse
+        }
+        do {
+            let (data, _) = try await perform(req)
+            return try decode(WorkflowRunsResponse.self, from: data).workflowRuns.first
+        } catch APIError.http(let status, _) where status == 404 {
+            return nil
+        }
     }
 
     // MARK: - Public repos (explore / search / source browsing)
@@ -454,5 +498,61 @@ struct GitHubAPI {
             return nil
         }
         return nil
+    }
+}
+
+// MARK: - 网盘大文件后台上传
+
+/// 用后台 URLSession 从文件流式上传 Release 资产：退到后台后上传任务继续执行，
+/// 网络抖动由 GitHubAPI.uploadReleaseAsset 自动重试；完成后回调回到前台状态。
+final class BackgroundReleaseUploader: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
+    static let shared = BackgroundReleaseUploader()
+
+    private var session: URLSession!
+    private let lock = NSLock()
+    private var continuations: [Int: CheckedContinuation<(Data, HTTPURLResponse), Error>] = [:]
+    private var buffers: [Int: Data] = [:]
+
+    private override init() {
+        super.init()
+        let config = URLSessionConfiguration.background(withIdentifier: "com.dafeiyu.packagehub.release-upload")
+        config.sessionSendsLaunchEvents = true
+        config.isDiscretionary = false
+        config.timeoutIntervalForRequest = 60 * 60 * 4
+        config.timeoutIntervalForResource = 60 * 60 * 4
+        config.waitsForConnectivity = true
+        session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    }
+
+    func upload(_ request: URLRequest, fromFile fileURL: URL) async throws -> (Data, HTTPURLResponse) {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) in
+            let task = session.uploadTask(with: request, fromFile: fileURL)
+            lock.lock()
+            continuations[task.taskIdentifier] = continuation
+            lock.unlock()
+            task.resume()
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        buffers[dataTask.taskIdentifier, default: Data()].append(data)
+        lock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let id = task.taskIdentifier
+        lock.lock()
+        let continuation = continuations.removeValue(forKey: id)
+        let data = buffers.removeValue(forKey: id) ?? Data()
+        lock.unlock()
+        guard let continuation = continuation else { return }
+        if let error = error {
+            continuation.resume(throwing: error)
+        } else if let http = task.response as? HTTPURLResponse {
+            continuation.resume(returning: (data, http))
+        } else {
+            continuation.resume(throwing: APIError.invalidResponse)
+        }
     }
 }

@@ -111,6 +111,8 @@ struct RepoSource: Codable, Identifiable, Equatable, Hashable {
     var label: String
     var baseUrl: String
     var addedAt: Date = Date()
+    /// 软件源真实图标（CydiaIcon.png）的本地缓存，列表直接显示，离线也能看。
+    var iconData: Data? = nil
 }
 
 struct SourcePackage: Codable, Identifiable, Equatable, Hashable {

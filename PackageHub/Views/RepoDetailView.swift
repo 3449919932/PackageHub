@@ -189,6 +189,7 @@ struct RepoDetailView: View {
     private var mainList: some View {
         List {
             headerSection
+            sourceSection
             statusSections
             if let err = errorMessage {
                 Section {
@@ -201,6 +202,24 @@ struct RepoDetailView: View {
             Section {
                 Toggle("显示其他类型资产（非 deb/ipa）", isOn: $showOtherAssets)
                     .font(.footnote)
+            }
+        }
+    }
+
+    private var sourceSection: some View {
+        Section(header: Text("源码与文件"), footer: Text("可以像文件管理器一样逐层浏览仓库全部文件，也能在这里直接管理 README 和源码 zip。")) {
+            NavigationLink(destination: RepoSourceBrowserView(repo: repo)) {
+                Label("浏览全部源码和文件", systemImage: "folder")
+            }
+            Button {
+                activeSheet = .editReadme
+            } label: {
+                Label("编辑 README 说明", systemImage: "doc.richtext")
+            }
+            Button {
+                activeSheet = .sourceZip
+            } label: {
+                Label("上传源码 zip（自动解压）", systemImage: "doc.zipper")
             }
         }
     }
@@ -1304,14 +1323,11 @@ struct RepoReadmeSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .glassCard(cornerRadius: 20, tint: GlassTheme.accent)
                         } else if let text = readmeText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 10) {
                                 Label(readmePath, systemImage: "doc.richtext")
                                     .font(.caption.weight(.semibold))
                                     .foregroundColor(GlassTheme.accent)
-                                Text(text)
-                                    .font(.system(size: 14))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                MarkdownReadmeView(text: text, owner: owner, repoName: repoName)
                             }
                             .padding(16)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1393,5 +1409,370 @@ struct RepoReadmeSheet: View {
                 errorMessage = "读取说明失败：\(error.localizedDescription)"
             }
         }
+    }
+}
+
+
+// MARK: - README Markdown 渲染
+
+struct MarkdownReadmeView: View {
+    let text: String
+    let owner: String
+    let repoName: String
+
+    private enum Block {
+        case heading(String, Int)
+        case paragraph(String)
+        case code(String)
+        case bullet(String)
+        case numbered(String, String)
+        case quote(String)
+        case image(String, String)
+        case divider
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(parseBlocks(text).enumerated()), id: \.offset) { _, block in
+                blockView(block)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: Block) -> some View {
+        switch block {
+        case .heading(let content, let level):
+            Text(inlineMarkdown(content))
+                .font(headingFont(level))
+                .fontWeight(.bold)
+                .foregroundColor(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, level <= 2 ? 4 : 2)
+        case .paragraph(let content):
+            Text(inlineMarkdown(content))
+                .font(.system(size: 14))
+                .foregroundColor(.primary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .code(let content):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(content)
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(10)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(.tertiarySystemFill))
+            )
+        case .bullet(let content):
+            HStack(alignment: .top, spacing: 8) {
+                Text("•")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(GlassTheme.accent)
+                    .frame(width: 10, alignment: .leading)
+                Text(inlineMarkdown(content))
+                    .font(.system(size: 14))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+        case .numbered(let number, let content):
+            HStack(alignment: .top, spacing: 8) {
+                Text("\(number).")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(GlassTheme.accent)
+                    .frame(minWidth: 18, alignment: .leading)
+                Text(inlineMarkdown(content))
+                    .font(.system(size: 14))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+        case .quote(let content):
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(GlassTheme.accent.opacity(0.55))
+                    .frame(width: 3)
+                Text(inlineMarkdown(content))
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+        case .image(let alt, let path):
+            ReadmeImageView(alt: alt, path: path, owner: owner, repoName: repoName)
+        case .divider:
+            Divider().padding(.vertical, 2)
+        }
+    }
+
+    private func headingFont(_ level: Int) -> Font {
+        switch level {
+        case 1: return .system(size: 21, weight: .bold)
+        case 2: return .system(size: 18, weight: .bold)
+        case 3: return .system(size: 16, weight: .semibold)
+        default: return .system(size: 14, weight: .semibold)
+        }
+    }
+
+    private func inlineMarkdown(_ raw: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: raw, options: options)) ?? AttributedString(raw)
+    }
+
+    private func parseBlocks(_ raw: String) -> [Block] {
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+        var result: [Block] = []
+        var paragraph: [String] = []
+        var codeLines: [String] = []
+        var inCode = false
+
+        func flushParagraph() {
+            guard !paragraph.isEmpty else { return }
+            result.append(.paragraph(paragraph.joined(separator: " ")))
+            paragraph.removeAll()
+        }
+        func flushCode() {
+            guard !codeLines.isEmpty || inCode else { return }
+            let code = codeLines.joined(separator: "\n")
+            if !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                result.append(.code(code))
+            }
+            codeLines.removeAll()
+        }
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                if inCode {
+                    inCode = false
+                    flushCode()
+                } else {
+                    flushParagraph()
+                    inCode = true
+                    codeLines.removeAll()
+                }
+                continue
+            }
+            if inCode {
+                codeLines.append(line)
+                continue
+            }
+            if trimmed.isEmpty {
+                flushParagraph()
+                continue
+            }
+            if trimmed.hasPrefix("#") {
+                let hashes = trimmed.prefix(while: { $0 == "#" })
+                if hashes.count >= 1 && hashes.count <= 6 {
+                    let content = trimmed.dropFirst(hashes.count).trimmingCharacters(in: .whitespaces)
+                    if !content.isEmpty {
+                        flushParagraph()
+                        result.append(.heading(content, hashes.count))
+                        continue
+                    }
+                }
+            }
+            if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+                flushParagraph()
+                result.append(.divider)
+                continue
+            }
+            if trimmed.hasPrefix(">") {
+                flushParagraph()
+                let content = trimmed.dropFirst().trimmingCharacters(in: .whitespaces)
+                if !content.isEmpty { result.append(.quote(content)) }
+                continue
+            }
+            if let item = bulletContent(trimmed) {
+                flushParagraph()
+                result.append(.bullet(item))
+                continue
+            }
+            if let (number, item) = numberedContent(trimmed) {
+                flushParagraph()
+                result.append(.numbered(number, item))
+                continue
+            }
+            if let image = imageLine(trimmed) {
+                flushParagraph()
+                result.append(.image(image.alt, image.path))
+                continue
+            }
+            if let src = htmlImageSource(trimmed) {
+                flushParagraph()
+                result.append(.image("", src))
+                continue
+            }
+            paragraph.append(trimmed)
+        }
+        flushParagraph()
+        if inCode { flushCode() }
+        return result
+    }
+
+    private func bulletContent(_ line: String) -> String? {
+        for prefix in ["- ", "* ", "+ "] {
+            if line.hasPrefix(prefix) {
+                let content = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+                return content.isEmpty ? nil : content
+            }
+        }
+        return nil
+    }
+
+    private func numberedContent(_ line: String) -> (String, String)? {
+        var digits = ""
+        var idx = line.startIndex
+        while idx < line.endIndex, line[idx].isNumber {
+            digits.append(line[idx])
+            idx = line.index(after: idx)
+        }
+        guard !digits.isEmpty, idx < line.endIndex else { return nil }
+        let marker = line[idx]
+        guard marker == "." || marker == ")" else { return nil }
+        let after = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
+        guard !after.isEmpty else { return nil }
+        return (digits, after)
+    }
+
+    private func imageLine(_ line: String) -> (alt: String, path: String)? {
+        guard line.hasPrefix("!["), let sep = line.range(of: "](") else { return nil }
+        let alt = String(line[line.index(line.startIndex, offsetBy: 2)..<sep.lowerBound])
+        let rest = line[sep.upperBound...]
+        guard let close = rest.firstIndex(of: ")") else { return nil }
+        var path = String(rest[..<close]).trimmingCharacters(in: .whitespaces)
+        if let space = path.firstIndex(of: " ") { path = String(path[..<space]) }
+        guard !path.isEmpty else { return nil }
+        return (alt, path)
+    }
+
+    private func htmlImageSource(_ line: String) -> String? {
+        let lower = line.lowercased()
+        guard lower.contains("<img") else { return nil }
+        for quote in ["\"", "'"] {
+            let token = "src=" + quote
+            guard let range = line.range(of: token, options: [.caseInsensitive]) else { continue }
+            let rest = line[range.upperBound...]
+            if let end = rest.firstIndex(of: Character(quote)) {
+                let src = String(rest[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !src.isEmpty { return src }
+            }
+        }
+        return nil
+    }
+
+}
+
+struct ReadmeImageView: View {
+    let alt: String
+    let path: String
+    let owner: String
+    let repoName: String
+
+    @EnvironmentObject var auth: AuthManager
+    @State private var loadedImage: UIImage?
+    @State private var failed = false
+
+    private var isRemote: Bool {
+        let lower = path.lowercased()
+        return lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("//")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let image = loadedImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else if failed {
+                Label("图片加载失败：\(alt.isEmpty ? path : alt)", systemImage: "photo")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .padding(.vertical, 6)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(.tertiarySystemFill))
+                    ProgressView()
+                }
+                .frame(height: 120)
+            }
+            if !alt.isEmpty {
+                Text(alt)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .task(id: path) { await loadImage() }
+    }
+
+    private func loadImage() async {
+        if isRemote {
+            var urlString = path
+            if urlString.hasPrefix("//") { urlString = "https:" + urlString }
+            guard let url = URL(string: urlString) else {
+                await MainActor.run { failed = true }
+                return
+            }
+            let config = URLSessionConfiguration.ephemeral
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            config.timeoutIntervalForRequest = 20
+            let session = URLSession(configuration: config)
+            if let (data, _) = try? await session.data(from: url), let image = UIImage(data: data) {
+                await MainActor.run { loadedImage = image; failed = false }
+            } else {
+                await MainActor.run { failed = true }
+            }
+            return
+        }
+
+        guard let token = auth.token, !token.isEmpty else {
+            await MainActor.run { failed = true }
+            return
+        }
+        var clean = path.removingPercentEncoding ?? path
+        while clean.hasPrefix("./") { clean.removeFirst(2) }
+        while clean.hasPrefix("/") { clean.removeFirst() }
+        guard !clean.isEmpty else {
+            await MainActor.run { failed = true }
+            return
+        }
+        do {
+            if let res = try await GitHubAPI(token: token).getFileData(owner: owner, repo: repoName, path: clean),
+               let image = UIImage(data: res.data) {
+                await MainActor.run { loadedImage = image; failed = false }
+            } else {
+                await MainActor.run { failed = true }
+            }
+        } catch {
+            await MainActor.run { failed = true }
+        }
+    }
+}
+
+struct MarkdownReadmePage: View {
+    let title: String
+    let text: String
+    let owner: String
+    let repoName: String
+
+    var body: some View {
+        ScrollView {
+            MarkdownReadmeView(text: text, owner: owner, repoName: repoName)
+                .padding(16)
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

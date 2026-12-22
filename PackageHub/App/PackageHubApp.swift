@@ -1,6 +1,7 @@
 import SwiftUI
 import Foundation
 import UIKit
+import LocalAuthentication
 
 @main
 struct PackageHubApp: App {
@@ -84,25 +85,179 @@ extension Bundle {
 struct RootView: View {
     @EnvironmentObject var auth: AuthManager
     @EnvironmentObject var settings: AppSettings
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var locked = false
+    @State private var didCompleteInitialLockCheck = false
 
     var body: some View {
-        Group {
-            if auth.isRestoring {
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text("正在检查登录状态…")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
+        ZStack {
+            Group {
+                if auth.isRestoring {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text("正在检查登录状态…")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                } else if auth.isLoggedIn {
+                    MainTabView()
+                } else {
+                    LoginView()
                 }
-            } else if auth.isLoggedIn {
-                MainTabView()
-            } else {
-                LoginView()
+            }
+
+            if settings.appLockEnabled && locked && auth.isLoggedIn {
+                AppLockView {
+                    withAnimation(.easeInOut(duration: 0.2)) { locked = false }
+                }
+                .transition(.opacity)
+                .zIndex(999)
             }
         }
         .preferredColorScheme(settings.appearanceMode.colorScheme)
         .accentColor(GlassTheme.accent)
         .task { await auth.restoreSession() }
+        .onAppear {
+            if !auth.isRestoring && !didCompleteInitialLockCheck {
+                didCompleteInitialLockCheck = true
+                if settings.appLockEnabled && auth.isLoggedIn { locked = true }
+            }
+        }
+        .onChange(of: auth.isRestoring) { restoring in
+            guard !restoring, !didCompleteInitialLockCheck else { return }
+            didCompleteInitialLockCheck = true
+            if settings.appLockEnabled && auth.isLoggedIn { locked = true }
+        }
+        .onChange(of: scenePhase) { phase in
+            // 从后台回来重新上锁；Face ID 弹窗只触发 inactive，不会反复上锁。
+            if phase == .background, settings.appLockEnabled, auth.isLoggedIn {
+                locked = true
+            }
+        }
+        .onChange(of: settings.appLockEnabled) { enabled in
+            if !enabled { locked = false }
+        }
+    }
+}
+
+// MARK: - 应用锁验证
+
+enum AppLockAuth {
+    static func canAuthenticate() -> Bool {
+        let context = LAContext()
+        var error: NSError?
+        return context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+    }
+
+    static func authenticate(reason: String, completion: @escaping (Bool, String?) -> Void) {
+        let context = LAContext()
+        context.localizedCancelTitle = "取消"
+        context.localizedFallbackTitle = "使用密码"
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            let msg = "设备未设置锁屏密码，无法使用应用锁。请先在系统设置里设置面容/触控 ID 和密码。"
+            DispatchQueue.main.async { completion(false, msg) }
+            return
+        }
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, authError in
+            DispatchQueue.main.async {
+                if success {
+                    completion(true, nil)
+                } else {
+                    let ns = authError as NSError?
+                    if ns?.code == LAError.userCancel.rawValue || ns?.code == LAError.appCancel.rawValue {
+                        completion(false, nil)
+                    } else {
+                        completion(false, "验证未通过，请重试")
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct AppLockView: View {
+    var onUnlocked: () -> Void
+
+    @State private var authenticating = false
+    @State private var message: String?
+    @State private var didAutoPrompt = false
+
+    var body: some View {
+        ZStack {
+            GlassBackdrop()
+
+            VStack(spacing: 16) {
+                ZStack {
+                    Circle()
+                        .fill(GlassTheme.accent.opacity(0.16))
+                        .frame(width: 88, height: 88)
+                    Image(systemName: "lock.shield.fill")
+                        .font(.system(size: 36, weight: .semibold))
+                        .foregroundColor(GlassTheme.accent)
+                }
+                Text("PackageHub 已锁定")
+                    .font(.title3.weight(.bold))
+                Text("使用 Face ID / 触控 ID 或锁屏密码解锁")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+
+                if let message = message {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 8)
+                }
+
+                Button {
+                    authenticate()
+                } label: {
+                    HStack(spacing: 8) {
+                        if authenticating {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "faceid")
+                        }
+                        Text(authenticating ? "正在验证…" : "解锁")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: 220)
+                    .padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(GlassTheme.accent)
+                    )
+                }
+                .disabled(authenticating)
+                .padding(.top, 4)
+            }
+            .padding(28)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+        .onAppear {
+            guard !didAutoPrompt else { return }
+            didAutoPrompt = true
+            authenticate()
+        }
+    }
+
+    private func authenticate() {
+        guard !authenticating else { return }
+        authenticating = true
+        message = nil
+        AppLockAuth.authenticate(reason: "解锁 PackageHub") { success, errorMessage in
+            authenticating = false
+            if success {
+                onUnlocked()
+            } else if let errorMessage = errorMessage {
+                message = errorMessage
+            }
+        }
     }
 }
 

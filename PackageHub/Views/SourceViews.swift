@@ -41,6 +41,30 @@ final class SourcesStore: ObservableObject {
         persist()
     }
 
+    func setIconData(id: UUID, data: Data?) {
+        guard let idx = sources.firstIndex(where: { $0.id == id }) else { return }
+        sources[idx].iconData = data
+        persist()
+    }
+
+    func setIconData(baseUrl: String, data: Data?) {
+        let normalized = SourceService.normalizedBase(baseUrl)
+        guard let idx = sources.firstIndex(where: { SourceService.normalizedBase($0.baseUrl) == normalized }) else { return }
+        sources[idx].iconData = data
+        persist()
+    }
+
+    func setIconDataIfNeeded(id: UUID, data: Data) {
+        guard data.count <= 512 * 1024, let idx = sources.firstIndex(where: { $0.id == id }), sources[idx].iconData == nil else { return }
+        sources[idx].iconData = data
+        persist()
+    }
+
+    func replaceAll(_ list: [RepoSource]) {
+        sources = list
+        persist()
+    }
+
     private func persist() {
         CacheStore.shared.save(sources, to: fileName)
     }
@@ -75,6 +99,11 @@ final class PackageAliasStore: ObservableObject {
         } else {
             aliases[k] = clean
         }
+        CacheStore.shared.save(aliases, to: fileName)
+    }
+
+    func replaceAll(_ dict: [String: String]) {
+        aliases = dict
         CacheStore.shared.save(aliases, to: fileName)
     }
 }
@@ -377,14 +406,7 @@ struct SourceListView: View {
         HStack(spacing: 0) {
             NavigationLink(destination: SourceDetailView(source: source)) {
                 HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(GlassTheme.accent.opacity(0.86))
-                            .frame(width: 44, height: 44)
-                        Image(systemName: "tray.full.fill")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundColor(.white)
-                    }
+                    SourceIconView(source: source, size: 44)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(source.label)
                             .font(.headline)
@@ -700,12 +722,15 @@ struct SourceDetailView: View {
     @State private var uploading = false
     @State private var uploadStatus: String?
     @State private var uploadError: String?
-    @State private var pendingUpload: PendingSourceUpload?
+    @State private var pendingUploads: [PendingSourceUpload] = []
+    @State private var pendingSkipped: [String] = []
     @State private var showOverwriteConfirm = false
     @State private var deleteTarget: SourcePackage?
     @State private var deleting = false
     @State private var manageMessage: String?
     @State private var manageError: String?
+    @State private var buildRun: GitHubAPI.WorkflowRun?
+    @State private var buildStatusLoading = false
 
     private var repoRef: (owner: String, repo: String)? { SourceRepoResolver.parse(source.baseUrl) }
 
@@ -820,18 +845,20 @@ struct SourceDetailView: View {
                         manageError = nil
                         showImporter = true
                     } label: {
-                        Label(uploading ? "正在上传…" : "上传 deb 到源", systemImage: "square.and.arrow.up")
+                        Label(uploading ? "正在上传…" : "上传 deb 到源（可多选）", systemImage: "square.and.arrow.up")
                     }
                     .disabled(uploading || deleting)
 
                     if uploading || deleting {
                         HStack(spacing: 8) {
                             ProgressView()
-                            Text(uploading ? "正在上传并提交到仓库…" : "正在删除并提交…")
+                            Text(uploading ? (uploadStatus ?? "正在上传并提交到仓库…") : "正在删除并提交…")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }
                     }
+
+                    buildStatusView(ref: ref)
                     if let msg = uploadStatus {
                         Label(msg, systemImage: "checkmark.circle").font(.caption).foregroundColor(.green)
                     }
@@ -910,13 +937,17 @@ struct SourceDetailView: View {
             }
         }
         .refreshable { await sync(force: true) }
-        .task { await sync(force: false) }
+        .task {
+            await sync(force: false)
+            await refreshBuildStatus()
+        }
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
         }
         .sheet(isPresented: $showImporter) {
             AnyFilePicker(
                 allowedTypes: [.data],
+                allowsMultiple: true,
                 onPick: { urls in
                     showImporter = false
                     handlePicked(urls)
@@ -927,12 +958,21 @@ struct SourceDetailView: View {
             )
         }
         .confirmationDialog("同名文件已存在", isPresented: $showOverwriteConfirm, titleVisibility: .visible) {
-            Button("覆盖上传", role: .destructive) {
-                if let item = pendingUpload { performUpload(item) }
+            Button("覆盖并上传 \(pendingUploads.count) 个", role: .destructive) {
+                let batch = pendingUploads
+                let skipped = pendingSkipped
+                pendingUploads = []
+                pendingSkipped = []
+                performUploadBatch(batch, skipped: skipped)
             }
-            Button("取消", role: .cancel) { pendingUpload = nil }
+            Button("取消", role: .cancel) {
+                pendingUploads = []
+                pendingSkipped = []
+                uploading = false
+                uploadStatus = nil
+            }
         } message: {
-            Text(pendingUpload.map { "源里已有 \($0.name)，要覆盖吗？" } ?? "")
+            Text("源里已有这些同名文件：\(pendingUploads.map { $0.name }.joined(separator: "、"))。覆盖后旧包会被替换。")
         }
         .confirmationDialog(
             "从源中删除这个包？",
@@ -1003,75 +1043,143 @@ struct SourceDetailView: View {
         manageMessage = nil
         manageError = nil
 
-        guard let url = urls.first else { return }
-        let name = url.lastPathComponent
-        guard name.lowercased().hasSuffix(".deb") else {
-            uploadError = "只能上传 .deb 文件（选中的是 \(name)）"
-            return
-        }
+        guard !urls.isEmpty else { return }
         guard let ref = repoRef, let token = auth.token else {
             uploadError = "请先用仓库 owner 账号登录"
             return
         }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let data = try Data(contentsOf: url)
-            guard data.count <= 50 * 1024 * 1024 else {
-                uploadError = "文件有 \(Fmt.bytes(Int64(data.count)))，超过 50 MB 不支持在 App 内上传"
-                return
+
+        let debURLs = urls.filter { $0.lastPathComponent.lowercased().hasSuffix(".deb") }
+        guard !debURLs.isEmpty else {
+            uploadError = "只能上传 .deb 文件"
+            return
+        }
+
+        var skipped: [String] = []
+        let invalidCount = urls.count - debURLs.count
+        if invalidCount > 0 { skipped.append("\(invalidCount) 个非 .deb 文件") }
+
+        var items: [PendingSourceUpload] = []
+        for url in debURLs {
+            let name = url.lastPathComponent
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let data = try Data(contentsOf: url)
+                if data.isEmpty {
+                    skipped.append("\(name)（空文件）")
+                } else if data.count > 50 * 1024 * 1024 {
+                    skipped.append("\(name)（超过 50 MB）")
+                } else {
+                    items.append(PendingSourceUpload(name: name, data: data, existingSHA: nil))
+                }
+            } catch {
+                skipped.append("\(name)（读取失败）")
             }
-            Task {
-                do {
-                    let info = try await GitHubAPI(token: token).fileInfo(owner: ref.owner, repo: ref.repo, path: "debs/\(name)")
-                    await MainActor.run {
-                        let item = PendingSourceUpload(name: name, data: data, existingSHA: info?.sha)
-                        pendingUpload = item
-                        if info != nil {
-                            showOverwriteConfirm = true
-                        } else {
-                            performUpload(item)
-                        }
+        }
+
+        guard !items.isEmpty else {
+            uploadError = "没有可上传的 .deb 文件" + (skipped.isEmpty ? "" : "（已跳过：\(skipped.joined(separator: "、"))）")
+            return
+        }
+
+        uploading = true
+        uploadStatus = "正在检查 \(items.count) 个文件的同名冲突…"
+        Task {
+            do {
+                let api = GitHubAPI(token: token)
+                var checked: [PendingSourceUpload] = []
+                var duplicates: [String] = []
+                for item in items {
+                    let info = try await api.fileInfo(owner: ref.owner, repo: ref.repo, path: "debs/\(item.name)")
+                    checked.append(PendingSourceUpload(name: item.name, data: item.data, existingSHA: info?.sha))
+                    if info != nil { duplicates.append(item.name) }
+                }
+                await MainActor.run {
+                    uploading = false
+                    if !duplicates.isEmpty {
+                        pendingUploads = checked
+                        pendingSkipped = skipped
+                        uploadStatus = "发现 \(duplicates.count) 个同名包，等待确认覆盖"
+                        showOverwriteConfirm = true
+                    } else {
+                        performUploadBatch(checked, skipped: skipped)
                     }
-                } catch {
-                    await MainActor.run { uploadError = "检查同名文件失败: \(error.localizedDescription)" }
+                }
+            } catch {
+                await MainActor.run {
+                    uploading = false
+                    uploadStatus = nil
+                    uploadError = "检查同名文件失败: \(error.localizedDescription)"
                 }
             }
-        } catch {
-            uploadError = "读取文件失败: \(error.localizedDescription)"
         }
     }
 
-    private func performUpload(_ item: PendingSourceUpload) {
+    private func performUploadBatch(_ items: [PendingSourceUpload], skipped: [String]) {
+        guard !items.isEmpty else { return }
         guard let ref = repoRef, let token = auth.token else { return }
         uploading = true
         uploadError = nil
-        uploadStatus = nil
+        uploadStatus = items.count > 1 ? "准备上传 \(items.count) 个包…" : "正在上传 \(items[0].name)…"
         manageMessage = nil
         manageError = nil
+
         Task {
-            do {
-                try await GitHubAPI(token: token).putFile(
-                    owner: ref.owner,
-                    repo: ref.repo,
-                    path: "debs/\(item.name)",
-                    data: item.data,
-                    message: "feat(src): upload \(item.name)",
-                    sha: item.existingSHA
-                )
-                LogStore.shared.info("源上传成功: \(item.name)（\(item.data.count) bytes）→ \(ref.owner)/\(ref.repo)")
+            let api = GitHubAPI(token: token)
+            var uploaded: [String] = []
+            var failureText: String?
+            for (idx, item) in items.enumerated() {
                 await MainActor.run {
-                    uploading = false
-                    pendingUpload = nil
-                    uploadStatus = "已上传 \(item.name)，正在等待 Actions 重建索引（通常 30–60 秒）…"
+                    uploadStatus = items.count > 1
+                        ? "正在上传 \(idx + 1)/\(items.count)：\(item.name)"
+                        : "正在上传 \(item.name)…"
                 }
-                scheduleRebuildCheck(expectFileName: item.name, expectGoneName: nil)
-            } catch {
-                LogStore.shared.error("源上传失败: \(error.localizedDescription)")
-                await MainActor.run {
-                    uploading = false
-                    uploadError = "上传失败: \(error.localizedDescription)"
+                do {
+                    var sha = item.existingSHA
+                    if sha == nil {
+                        sha = try? await api.fileInfo(owner: ref.owner, repo: ref.repo, path: "debs/\(item.name)")?.sha
+                    }
+                    try await api.putFile(
+                        owner: ref.owner,
+                        repo: ref.repo,
+                        path: "debs/\(item.name)",
+                        data: item.data,
+                        message: "feat(src): upload \(item.name)",
+                        sha: sha
+                    )
+                    uploaded.append(item.name)
+                    LogStore.shared.info("源上传成功: \(item.name)（\(item.data.count) bytes）→ \(ref.owner)/\(ref.repo)")
+                } catch {
+                    failureText = "\(item.name): \(error.localizedDescription)"
+                    LogStore.shared.error("源上传失败: \(failureText ?? "")")
+                    break
                 }
+            }
+
+            await MainActor.run {
+                uploading = false
+                if uploaded.isEmpty {
+                    uploadStatus = nil
+                    uploadError = "上传失败" + (failureText.map { "（\($0)）" } ?? "")
+                    return
+                }
+                var msg: String
+                if uploaded.count == 1 {
+                    msg = "已上传 \(uploaded[0])"
+                } else {
+                    msg = "已上传 \(uploaded.count) 个包：\(uploaded.joined(separator: "、"))"
+                }
+                if !skipped.isEmpty {
+                    msg += "；已跳过：\(skipped.joined(separator: "、"))"
+                }
+                if let failureText = failureText {
+                    uploadError = "部分上传失败：\(failureText)"
+                }
+                uploadStatus = msg + "，正在等待 Actions 重建索引（通常 30–60 秒）…"
+            }
+            if !uploaded.isEmpty {
+                scheduleRebuildCheck(expectFileNames: uploaded, expectGoneName: nil)
             }
         }
     }
@@ -1113,7 +1221,7 @@ struct SourceDetailView: View {
                     withAnimation { packages.removeAll { $0.id == pkg.id } }
                     manageMessage = "已删除 \(path)，正在等待 Actions 重建索引（通常 30–60 秒）…"
                 }
-                scheduleRebuildCheck(expectFileName: nil, expectGoneName: (path as NSString).lastPathComponent)
+                scheduleRebuildCheck(expectFileNames: [], expectGoneName: (path as NSString).lastPathComponent)
             } catch {
                 LogStore.shared.error("源删除失败: \(error.localizedDescription)")
                 await MainActor.run {
@@ -1125,17 +1233,20 @@ struct SourceDetailView: View {
     }
 
     /// 上传/删除后轮询仓库最新 Packages，等 Actions 重建完成自动刷新。
-    /// 走 Contents API 无缓存读取，通常 Actions 一提交就能立刻看到；最长等待约 4 分钟。
-    private func scheduleRebuildCheck(expectFileName: String?, expectGoneName: String?) {
+    /// 同时检查 Actions 运行状态，构建失败时直接显示失败并给日志入口，不再只提示等待。
+    private func scheduleRebuildCheck(expectFileNames: [String], expectGoneName: String?) {
         Task {
             var finished = false
+            var failedBuild = false
             for attempt in 0..<60 {
                 try? await Task.sleep(nanoseconds: attempt == 0 ? 3_000_000_000 : 4_000_000_000)
                 if Task.isCancelled { return }
                 await sync(force: true, silent: true)
                 var done = false
-                if let want = expectFileName {
-                    done = packages.contains { ($0.filename as NSString).lastPathComponent == want }
+                if !expectFileNames.isEmpty {
+                    done = expectFileNames.allSatisfy { name in
+                        packages.contains { ($0.filename as NSString).lastPathComponent == name }
+                    }
                 } else if let gone = expectGoneName {
                     done = !packages.contains { ($0.filename as NSString).lastPathComponent == gone }
                 }
@@ -1145,29 +1256,142 @@ struct SourceDetailView: View {
                         uploadStatus = nil
                         manageMessage = "索引已更新（共 \(packages.count) 个包）"
                     }
+                    _ = await refreshBuildStatus()
                     break
                 }
-                if attempt == 15 {
+                if attempt == 15 || attempt == 30 || attempt == 45 {
+                    let run = await refreshBuildStatus()
+                    if let run = run, run.status == "completed",
+                       ["failure", "cancelled", "startup_failure"].contains(run.conclusion ?? "") {
+                        failedBuild = true
+                        let failMsg = "Actions 构建失败（\(conclusionTitle(run.conclusion))），点上方「查看日志」定位原因"
+                        await MainActor.run {
+                            if uploadStatus != nil { uploadStatus = failMsg }
+                            if manageMessage != nil { manageMessage = failMsg }
+                        }
+                        break
+                    }
                     await MainActor.run {
-                        if uploadStatus != nil {
-                            uploadStatus = "Actions 仍在重建索引，继续等待自动刷新…"
-                        }
-                        if manageMessage != nil {
-                            manageMessage = "Actions 仍在重建索引，继续等待自动刷新…"
-                        }
+                        let msg = "Actions 正在重建索引，继续等待自动刷新…"
+                        if uploadStatus != nil { uploadStatus = msg }
+                        if manageMessage != nil { manageMessage = msg }
                     }
                 }
             }
-            if !finished {
+            if !finished && !failedBuild {
                 await MainActor.run {
                     if uploadStatus != nil {
-                        uploadStatus = "索引仍未更新，可稍后下拉刷新，或去 GitHub Actions 查看构建状态"
+                        uploadStatus = "索引仍未更新，可稍后下拉刷新，或点上方「查看日志」看构建状态"
                     }
                     if manageMessage != nil {
-                        manageMessage = "索引仍未更新，可稍后下拉刷新，或去 GitHub Actions 查看构建状态"
+                        manageMessage = "索引仍未更新，可稍后下拉刷新，或点上方「查看日志」看构建状态"
                     }
                 }
             }
+            _ = await refreshBuildStatus()
+        }
+    }
+
+    // MARK: - Actions 构建状态
+
+    private func conclusionTitle(_ conclusion: String?) -> String {
+        switch conclusion ?? "" {
+        case "success": return "成功"
+        case "failure": return "失败"
+        case "cancelled": return "已取消"
+        case "startup_failure": return "启动失败"
+        case "skipped": return "已跳过"
+        case "timed_out": return "超时"
+        default: return conclusion ?? "未知"
+        }
+    }
+
+    private var buildStatusTitle: String {
+        guard let run = buildRun else { return buildStatusLoading ? "检查中…" : "暂无记录" }
+        switch run.status {
+        case "completed": return conclusionTitle(run.conclusion)
+        case "in_progress": return "构建中…"
+        case "queued": return "排队中…"
+        case "waiting": return "等待中…"
+        case "requested": return "已请求…"
+        default: return run.status
+        }
+    }
+
+    private var buildStatusColor: Color {
+        guard let run = buildRun else { return .secondary }
+        if run.status != "completed" { return .orange }
+        switch run.conclusion ?? "" {
+        case "success": return .green
+        case "failure", "startup_failure", "timed_out": return .red
+        case "cancelled": return .orange
+        default: return .secondary
+        }
+    }
+
+    private var buildStatusIcon: String {
+        guard let run = buildRun else { return "clock" }
+        if run.status != "completed" { return "arrow.triangle.2.circlepath" }
+        switch run.conclusion ?? "" {
+        case "success": return "checkmark.circle.fill"
+        case "failure", "startup_failure", "timed_out": return "xmark.octagon.fill"
+        case "cancelled": return "slash.circle.fill"
+        default: return "info.circle"
+        }
+    }
+
+    @ViewBuilder
+    private func buildStatusView(ref: (owner: String, repo: String)) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: buildStatusIcon)
+                    .foregroundColor(buildStatusColor)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("最近构建：\(buildStatusTitle)")
+                        .font(.caption)
+                    if let run = buildRun, run.status == "completed",
+                       ["failure", "cancelled", "startup_failure", "timed_out"].contains(run.conclusion ?? "") {
+                        Text("构建失败时索引不会更新")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                Spacer()
+                if let urlStr = buildRun?.htmlUrl, let url = URL(string: urlStr) {
+                    Button("查看日志") { SchemeHandler.openInSafari(url) }
+                        .font(.caption.weight(.semibold))
+                }
+                Button {
+                    Task { await refreshBuildStatus() }
+                } label: {
+                    if buildStatusLoading { ProgressView().scaleEffect(0.7) }
+                    else { Image(systemName: "arrow.clockwise").font(.caption) }
+                }
+                .buttonStyle(.borderless)
+                .disabled(buildStatusLoading)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @discardableResult
+    private func refreshBuildStatus() async -> GitHubAPI.WorkflowRun? {
+        guard canManage, let ref = repoRef, let token = auth.token else { return nil }
+        await MainActor.run { buildStatusLoading = true }
+        do {
+            let run = try await GitHubAPI(token: token).latestWorkflowRun(
+                owner: ref.owner,
+                repo: ref.repo,
+                workflowFile: "build-repo.yml"
+            )
+            await MainActor.run {
+                buildRun = run
+                buildStatusLoading = false
+            }
+            return run
+        } catch {
+            await MainActor.run { buildStatusLoading = false }
+            return nil
         }
     }
 }
@@ -2804,6 +3028,7 @@ struct SourceBuilderSheet: View {
                 } else {
                     store.add(label: sourceName, baseUrl: baseUrl)
                 }
+                store.setIconData(baseUrl: baseUrl, data: iconData)
                 createdName = sourceName
                 createdURL = baseUrl
                 working = false
@@ -3415,6 +3640,7 @@ struct SourceEditSheet: View {
 
             await MainActor.run {
                 store.updateLabel(id: source.id, label: sourceName)
+                store.setIconData(id: source.id, data: iconData)
                 saving = false
                 step = ""
             }
@@ -3434,6 +3660,64 @@ struct SourceEditSheet: View {
                 errorMessage = error.localizedDescription
             }
             LogStore.shared.error("编辑越狱源失败: \(error.localizedDescription)")
+        }
+    }
+}
+
+
+// MARK: - 软件源真实图标
+
+/// 优先显示本地缓存/编辑后的 CydiaIcon.png；没有时从源地址拉取一次并缓存。
+struct SourceIconView: View {
+    let source: RepoSource
+    var size: CGFloat = 44
+
+    @State private var remoteImage: UIImage?
+
+    private var localImage: UIImage? {
+        guard let data = source.iconData else { return nil }
+        return UIImage(data: data)
+    }
+
+    var body: some View {
+        Group {
+            if let image = localImage ?? remoteImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                        .fill(GlassTheme.accent.opacity(0.86))
+                    Image(systemName: "tray.full.fill")
+                        .font(.system(size: size * 0.39, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+        )
+        .task(id: "icon-\(source.id.uuidString)-\(source.iconData == nil ? "remote" : "local")") {
+            guard source.iconData == nil, remoteImage == nil else { return }
+            let base = SourceService.normalizedBase(source.baseUrl)
+            guard let url = URL(string: base + "/CydiaIcon.png") else { return }
+            let config = URLSessionConfiguration.ephemeral
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            config.timeoutIntervalForRequest = 12
+            let session = URLSession(configuration: config)
+            var req = URLRequest(url: url)
+            req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            guard let (data, resp) = try? await session.data(for: req),
+                  let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                  let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else { return }
+            await MainActor.run {
+                remoteImage = image
+                SourcesStore.shared.setIconDataIfNeeded(id: source.id, data: data)
+            }
         }
     }
 }

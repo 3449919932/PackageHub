@@ -91,6 +91,33 @@ final class AppSettings: ObservableObject {
         get { (ud.object(forKey: "logging_enabled") as? Bool) ?? true }
         set { objectWillChange.send(); ud.set(newValue, forKey: "logging_enabled") }
     }
+
+    /// 应用锁：开启后每次冷启动或从后台回来都需要 Face ID / 触控 ID / 锁屏密码。
+    var appLockEnabled: Bool {
+        get { (ud.object(forKey: "appLockEnabled") as? Bool) ?? false }
+        set { objectWillChange.send(); ud.set(newValue, forKey: "appLockEnabled") }
+    }
+}
+
+// MARK: - 配置备份
+
+struct PackageHubBackupSettings: Codable {
+    var appearanceMode: String
+    var showRateLimit: Bool
+    var cacheTTLMinutes: Int
+    var autoVerify: Bool
+    var autoOpenIPA: Bool
+    var autoShareDeb: Bool
+    var loggingEnabled: Bool
+    var netdiskRepo: String?
+}
+
+struct PackageHubConfigBackup: Codable {
+    var schemaVersion: Int
+    var exportedAt: Date
+    var sources: [RepoSource]
+    var aliases: [String: String]
+    var settings: PackageHubBackupSettings
 }
 
 struct RateLimitInfo: Equatable {
