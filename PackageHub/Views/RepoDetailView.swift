@@ -46,6 +46,7 @@ struct RepoDetailView: View {
 
     @State private var editedDescription: String?
     @State private var showEditDesc = false
+    @State private var showReadme = false
     @State private var descText = ""
     @State private var manageStatus: String?
     @State private var manageError: String?
@@ -208,6 +209,24 @@ struct RepoDetailView: View {
         Section(footer: Text("点右上角 + 可管理项目：发布 Release、上传源码 zip、编辑描述 / README、切换公开或私有，或删除项目。")) {
             if let desc = displayDescription, !desc.isEmpty {
                 Text(desc).font(.subheadline)
+            }
+            Button {
+                showReadme = true
+            } label: {
+                HStack {
+                    Label("查看说明", systemImage: "doc.text")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.accentColor)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $showReadme) {
+                RepoReadmeSheet(owner: repo.ownerName, repoName: repo.name, description: displayDescription)
             }
             HStack(spacing: 8) {
                 Label(currentIsPrivate ? "私有仓库" : "公开仓库", systemImage: currentIsPrivate ? "lock.fill" : "globe")
@@ -1229,6 +1248,149 @@ struct EditReadmeSheet: View {
             await MainActor.run {
                 saving = false
                 saveError = "保存失败：" + repoManageErrorText(error)
+            }
+        }
+    }
+}
+
+// MARK: - 项目说明（README）查看器
+
+struct RepoReadmeSheet: View {
+    let owner: String
+    let repoName: String
+    let description: String?
+
+    @EnvironmentObject var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var loading = true
+    @State private var readmeText: String?
+    @State private var readmePath = "README.md"
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                GlassBackdrop()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "shippingbox.fill")
+                                    .foregroundColor(GlassTheme.accent)
+                                Text("\(owner)/\(repoName)")
+                                    .font(.headline)
+                                    .lineLimit(1)
+                            }
+                            if let desc = description?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
+                                Text(desc)
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .glassCard(cornerRadius: 20, tint: GlassTheme.accent)
+
+                        if loading {
+                            HStack(spacing: 10) {
+                                ProgressView().tint(GlassTheme.accent)
+                                Text("正在读取 README…")
+                                    .font(.footnote)
+                                    .foregroundColor(.secondary)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .glassCard(cornerRadius: 20, tint: GlassTheme.accent)
+                        } else if let text = readmeText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label(readmePath, systemImage: "doc.richtext")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(GlassTheme.accent)
+                                Text(text)
+                                    .font(.system(size: 14))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .glassCard(cornerRadius: 20, tint: GlassTheme.accent)
+                        } else if let err = errorMessage {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Label(err, systemImage: "exclamationmark.triangle.fill")
+                                    .font(.footnote)
+                                    .foregroundColor(.red)
+                                Button("重试") { Task { await load() } }
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .glassCard(cornerRadius: 20, tint: .orange)
+                        } else {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Label("没有找到 README 说明", systemImage: "doc.text")
+                                    .font(.subheadline.weight(.semibold))
+                                Text("这个项目还没有写 README，可以先看上面的项目描述。")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .glassCard(cornerRadius: 20, tint: GlassTheme.accent)
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+            .navigationTitle("项目说明")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .task { await load() }
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    private func load() async {
+        guard let token = auth.token, !token.isEmpty else {
+            await MainActor.run {
+                loading = false
+                errorMessage = "请先登录 GitHub 后再查看说明"
+            }
+            return
+        }
+        await MainActor.run {
+            loading = true
+            errorMessage = nil
+        }
+        let api = GitHubAPI(token: token)
+        let candidates = ["README.md", "README.markdown", "README.rst", "README.txt", "readme.md", "Readme.md", "README"]
+        do {
+            for path in candidates {
+                if let res = try await api.getFileText(owner: owner, repo: repoName, path: path) {
+                    await MainActor.run {
+                        readmeText = res.text
+                        readmePath = path
+                        loading = false
+                    }
+                    return
+                }
+            }
+            await MainActor.run {
+                readmeText = nil
+                loading = false
+            }
+        } catch APIError.unauthorized {
+            await MainActor.run { loading = false }
+            auth.handleUnauthorized()
+        } catch {
+            await MainActor.run {
+                loading = false
+                errorMessage = "读取说明失败：\(error.localizedDescription)"
             }
         }
     }

@@ -48,6 +48,8 @@ struct GitHubAPI {
         var req = URLRequest(url: finalURL)
         req.httpMethod = method
         req.timeoutInterval = 30
+        // 始终向 GitHub 取最新内容，避免 URLSession 用旧缓存导致索引/Release 延迟刷新
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue(AppConfig.apiVersion, forHTTPHeaderField: "X-GitHub-Api-Version")
@@ -320,6 +322,30 @@ struct GitHubAPI {
             guard let content = fc.content else { return (fc.sha, "") }
             let clean = content.replacingOccurrences(of: "\n", with: "")
             let decoded = Data(base64Encoded: clean).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            return (fc.sha, decoded)
+        } catch APIError.http(let status, _) where status == 404 {
+            return nil
+        }
+    }
+
+    /// 读取仓库二进制文件内容（base64 解码）；不存在返回 nil。
+    func getFileData(owner: String, repo: String, path: String) async throws -> (sha: String, data: Data)? {
+        guard let req = makeRequest("repos/\(owner)/\(repo)/contents/\(path)") else {
+            throw APIError.invalidResponse
+        }
+        do {
+            let (data, _) = try await perform(req)
+            struct FileContent: Decodable {
+                let sha: String
+                let content: String?
+                let encoding: String?
+            }
+            let fc = try decode(FileContent.self, from: data)
+            guard let content = fc.content else { return (fc.sha, Data()) }
+            let clean = content.replacingOccurrences(of: "\n", with: "")
+            guard let decoded = Data(base64Encoded: clean) else {
+                throw APIError.decoding("文件内容不是有效的 base64")
+            }
             return (fc.sha, decoded)
         } catch APIError.http(let status, _) where status == 404 {
             return nil

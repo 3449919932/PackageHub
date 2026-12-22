@@ -34,6 +34,13 @@ final class SourcesStore: ObservableObject {
         persist()
     }
 
+    func updateLabel(id: UUID, label: String) {
+        let clean = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, let idx = sources.firstIndex(where: { $0.id == id }) else { return }
+        sources[idx].label = clean
+        persist()
+    }
+
     private func persist() {
         CacheStore.shared.save(sources, to: fileName)
     }
@@ -678,15 +685,18 @@ struct SourceDetailView: View {
     @EnvironmentObject var auth: AuthManager
     @ObservedObject var dm = DownloadManager.shared
     @ObservedObject var aliasStore = PackageAliasStore.shared
+    @ObservedObject var sourceStore = SourcesStore.shared
 
     @State private var packages: [SourcePackage] = []
     @State private var fetchedAt: Date?
     @State private var loading = false
+    @State private var syncing = false
     @State private var errorMessage: String?
     @State private var shareItem: ShareSheetItem?
     @State private var query = ""
 
     @State private var showImporter = false
+    @State private var showEditor = false
     @State private var uploading = false
     @State private var uploadStatus: String?
     @State private var uploadError: String?
@@ -698,6 +708,10 @@ struct SourceDetailView: View {
     @State private var manageError: String?
 
     private var repoRef: (owner: String, repo: String)? { SourceRepoResolver.parse(source.baseUrl) }
+
+    private var currentSource: RepoSource {
+        sourceStore.sources.first(where: { $0.id == source.id }) ?? source
+    }
 
     private var canManage: Bool {
         guard let r = repoRef, let login = auth.user?.login, auth.token != nil else { return false }
@@ -729,12 +743,12 @@ struct SourceDetailView: View {
                 HStack {
                     Text("标签")
                     Spacer()
-                    Text(source.label).foregroundColor(.secondary)
+                    Text(currentSource.label).foregroundColor(.secondary)
                 }
                 HStack {
                     Text("地址")
                     Spacer()
-                    Text(source.baseUrl)
+                    Text(currentSource.baseUrl)
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
@@ -783,8 +797,22 @@ struct SourceDetailView: View {
             if canManage, let ref = repoRef {
                 Section(
                     header: Text("源管理"),
-                    footer: Text("直接提交到 GitHub 仓库 \(ref.owner)/\(ref.repo) 的 debs/ 目录，提交后由 Actions 自动重建索引（约 1 分钟）。支持 .deb，最大 50 MB。")
+                    footer: Text("上传/删除会提交到 \(ref.owner)/\(ref.repo)，Actions 自动重建索引（通常 30–60 秒）。应用内直接读取仓库最新 Packages，不再被 Pages 缓存拖慢。支持 .deb，最大 50 MB。")
                 ) {
+                    Button {
+                        showEditor = true
+                    } label: {
+                        Label("编辑源名称、简介与图片", systemImage: "pencil.and.scribble")
+                    }
+                    .disabled(uploading || deleting)
+                    .sheet(isPresented: $showEditor) {
+                        SourceEditSheet(
+                            source: currentSource,
+                            owner: ref.owner,
+                            repo: ref.repo
+                        )
+                    }
+
                     Button {
                         uploadError = nil
                         uploadStatus = nil
@@ -861,14 +889,14 @@ struct SourceDetailView: View {
 
             Section {
                 Text(canManage
-                     ? "提示：左滑某个包可以把它从源里删除；上传/删除后会等 GitHub Actions 自动重建 Packages，约 1 分钟内生效。"
-                     : "上传新 deb / 删除旧包需要用仓库 owner 账号登录；或者在仓库的 GitHub Actions 里重建索引。")
+                     ? "提示：左滑某个包可以把它从源里删除；上传/删除后会自动等待 Actions 重建索引（通常 30–60 秒），完成后自动刷新，也可以随时下拉强制刷新。"
+                     : "上传新 deb / 删除旧包需要用仓库 owner 账号登录；也可以在仓库的 GitHub Actions 里重建索引。")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle(source.label)
+        .navigationTitle(currentSource.label)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索包名 / 别名 / 版本 / 描述")
         .toolbar {
@@ -930,29 +958,39 @@ struct SourceDetailView: View {
 
     // MARK: - Sync
 
-    private func sync(force: Bool) async {
+    private func sync(force: Bool, silent: Bool = false) async {
         let cacheName = "source_\(source.id.uuidString).json"
 
         if !force, let cached = CacheStore.shared.load(CachedSourcePackages.self, from: cacheName) {
             packages = cached.packages
             fetchedAt = cached.fetchedAt
             errorMessage = nil
-            if Date().timeIntervalSince(cached.fetchedAt) < 3600 { return }
+            if Date().timeIntervalSince(cached.fetchedAt) < 15 { return }
         }
 
-        guard !loading else { return }
-        loading = true
-        defer { loading = false }
+        guard !syncing else { return }
+        syncing = true
+        if !silent { loading = true }
+        defer {
+            syncing = false
+            if !silent { loading = false }
+        }
 
         do {
-            let list = try await SourceService.fetchPackages(baseUrl: source.baseUrl)
+            let list = try await SourceService.fetchPackages(
+                baseUrl: source.baseUrl,
+                token: auth.token,
+                repoRef: repoRef
+            )
             packages = list
             fetchedAt = Date()
             errorMessage = nil
             CacheStore.shared.save(CachedSourcePackages(packages: list, fetchedAt: Date()), to: cacheName)
             LogStore.shared.info("软件源索引同步成功: \(source.label)，共 \(list.count) 个包")
         } catch {
-            errorMessage = error.localizedDescription
+            if packages.isEmpty {
+                errorMessage = error.localizedDescription
+            }
             LogStore.shared.error("软件源索引同步失败: \(error.localizedDescription)")
         }
     }
@@ -1025,7 +1063,7 @@ struct SourceDetailView: View {
                 await MainActor.run {
                     uploading = false
                     pendingUpload = nil
-                    uploadStatus = "已上传 \(item.name)，Actions 正在重建索引，稍后自动刷新…"
+                    uploadStatus = "已上传 \(item.name)，正在等待 Actions 重建索引（通常 30–60 秒）…"
                 }
                 scheduleRebuildCheck(expectFileName: item.name, expectGoneName: nil)
             } catch {
@@ -1073,7 +1111,7 @@ struct SourceDetailView: View {
                 await MainActor.run {
                     deleting = false
                     withAnimation { packages.removeAll { $0.id == pkg.id } }
-                    manageMessage = "已删除 \(path)，Actions 正在重建索引…"
+                    manageMessage = "已删除 \(path)，正在等待 Actions 重建索引（通常 30–60 秒）…"
                 }
                 scheduleRebuildCheck(expectFileName: nil, expectGoneName: (path as NSString).lastPathComponent)
             } catch {
@@ -1086,12 +1124,15 @@ struct SourceDetailView: View {
         }
     }
 
-    /// 上传/删除后后台轮询 Packages，等 Actions 重建完成自动刷新。
+    /// 上传/删除后轮询仓库最新 Packages，等 Actions 重建完成自动刷新。
+    /// 走 Contents API 无缓存读取，通常 Actions 一提交就能立刻看到；最长等待约 4 分钟。
     private func scheduleRebuildCheck(expectFileName: String?, expectGoneName: String?) {
         Task {
-            for _ in 0..<12 {
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
-                await sync(force: true)
+            var finished = false
+            for attempt in 0..<60 {
+                try? await Task.sleep(nanoseconds: attempt == 0 ? 3_000_000_000 : 4_000_000_000)
+                if Task.isCancelled { return }
+                await sync(force: true, silent: true)
                 var done = false
                 if let want = expectFileName {
                     done = packages.contains { ($0.filename as NSString).lastPathComponent == want }
@@ -1099,11 +1140,32 @@ struct SourceDetailView: View {
                     done = !packages.contains { ($0.filename as NSString).lastPathComponent == gone }
                 }
                 if done {
+                    finished = true
                     await MainActor.run {
                         uploadStatus = nil
                         manageMessage = "索引已更新（共 \(packages.count) 个包）"
                     }
                     break
+                }
+                if attempt == 15 {
+                    await MainActor.run {
+                        if uploadStatus != nil {
+                            uploadStatus = "Actions 仍在重建索引，继续等待自动刷新…"
+                        }
+                        if manageMessage != nil {
+                            manageMessage = "Actions 仍在重建索引，继续等待自动刷新…"
+                        }
+                    }
+                }
+            }
+            if !finished {
+                await MainActor.run {
+                    if uploadStatus != nil {
+                        uploadStatus = "索引仍未更新，可稍后下拉刷新，或去 GitHub Actions 查看构建状态"
+                    }
+                    if manageMessage != nil {
+                        manageMessage = "索引仍未更新，可稍后下拉刷新，或去 GitHub Actions 查看构建状态"
+                    }
                 }
             }
         }
@@ -1657,12 +1719,52 @@ enum SourceAssetFactory {
         }
     }
 
+    /// 把图片方向摆正并统一到 scale=1，方便裁剪时按像素坐标计算。
+    static func normalize(_ image: UIImage) -> UIImage {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return image }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
+    /// 按指定裁剪区域输出目标尺寸图片（图标 512×512 / 背景 1200×765）。
+    static func renderCropped(_ image: UIImage, cropRect: CGRect, to outputSize: CGSize, opaque: Bool) -> UIImage? {
+        let normalized = normalize(image)
+        let bounds = CGRect(origin: .zero, size: normalized.size)
+        let rect = cropRect.intersection(bounds)
+        guard rect.width > 1, rect.height > 1 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = opaque
+        return UIGraphicsImageRenderer(size: outputSize, format: format).image { _ in
+            let scale = max(outputSize.width / rect.width, outputSize.height / rect.height)
+            let drawSize = CGSize(width: normalized.size.width * scale, height: normalized.size.height * scale)
+            let origin = CGPoint(
+                x: -(rect.minX * scale) + (outputSize.width - rect.width * scale) / 2,
+                y: -(rect.minY * scale) + (outputSize.height - rect.height * scale) / 2
+            )
+            normalized.draw(in: CGRect(origin: origin, size: drawSize))
+        }
+    }
+
     static func iconData(_ image: UIImage) -> Data? {
-        crop(image, to: CGSize(width: 512, height: 512)).pngData()
+        let size = CGSize(width: 512, height: 512)
+        if abs(image.size.width - size.width) < 1, abs(image.size.height - size.height) < 1 {
+            return image.pngData()
+        }
+        return crop(image, to: size).pngData()
     }
 
     static func bannerData(_ image: UIImage) -> Data? {
-        crop(image, to: CGSize(width: 1200, height: 765)).jpegData(compressionQuality: 0.82)
+        let size = CGSize(width: 1200, height: 765)
+        if abs(image.size.width - size.width) < 1, abs(image.size.height - size.height) < 1 {
+            return image.jpegData(compressionQuality: 0.82)
+        }
+        return crop(image, to: size).jpegData(compressionQuality: 0.82)
     }
 }
 
@@ -1705,6 +1807,303 @@ private enum BuilderImageTarget: String, Identifiable {
     case icon
     case banner
     var id: String { rawValue }
+
+    var cropKind: SourceCropKind {
+        self == .icon ? .icon : .banner
+    }
+}
+
+private enum BuilderImageRoute: Identifiable {
+    case picker(BuilderImageTarget)
+    case crop(UIImage, BuilderImageTarget)
+
+    var id: String {
+        switch self {
+        case .picker(let t): return "picker-\(t.rawValue)"
+        case .crop(_, let t): return "crop-\(t.rawValue)"
+        }
+    }
+}
+
+enum SourceCropKind {
+    case icon
+    case banner
+
+    var aspect: CGFloat {
+        switch self {
+        case .icon: return 1
+        case .banner: return 1200.0 / 765.0
+        }
+    }
+
+    var outputSize: CGSize {
+        switch self {
+        case .icon: return CGSize(width: 512, height: 512)
+        case .banner: return CGSize(width: 1200, height: 765)
+        }
+    }
+
+    var opaque: Bool { self == .banner }
+
+    var title: String {
+        switch self {
+        case .icon: return "裁剪源图标"
+        case .banner: return "裁剪源背景图"
+        }
+    }
+
+    var maxPreviewWidth: CGFloat {
+        switch self {
+        case .icon: return 300
+        case .banner: return 340
+        }
+    }
+}
+
+/// 图片裁剪：默认自动居中裁剪；也可以拖动、双指缩放手动裁剪。
+struct SourceCropSheet: View {
+    let image: UIImage
+    let kind: SourceCropKind
+    let onDone: (UIImage?) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var normalizedImage: UIImage?
+    @State private var zoom: CGFloat = 1
+    @State private var lastZoom: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+
+    private var workingImage: UIImage { normalizedImage ?? image }
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                GeometryReader { geo in
+                    let w = max(120, min(geo.size.width - 32, kind.maxPreviewWidth))
+                    let h = w / kind.aspect
+                    let viewport = CGSize(width: w, height: h)
+
+                    VStack(spacing: 16) {
+                        Spacer(minLength: 6)
+
+                        Text("拖动图片调整位置，双指缩放进行手动裁剪")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.72))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 18)
+
+                        ZStack {
+                            Color.black.opacity(0.55)
+                            let drawSize = displayedSize(in: viewport)
+                            Image(uiImage: workingImage)
+                                .resizable()
+                                .frame(width: drawSize.width, height: drawSize.height)
+                                .offset(offset)
+                        }
+                        .frame(width: w, height: h)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: kind == .icon ? 22 : 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: kind == .icon ? 22 : 14, style: .continuous)
+                                .stroke(Color.white.opacity(0.9), lineWidth: 2)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: kind == .icon ? 22 : 14, style: .continuous)
+                                .stroke(Color.black.opacity(0.35), lineWidth: 1)
+                                .padding(-1)
+                        )
+                        .contentShape(Rectangle())
+                        .gesture(dragGesture(viewport: viewport))
+                        .simultaneousGesture(magnificationGesture(viewport: viewport))
+
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.caption)
+                                .foregroundColor(.white.opacity(0.65))
+                            Text("缩放 \(String(format: "%.1f", zoom))×")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundColor(.white.opacity(0.65))
+                            Spacer()
+                            Button {
+                                resetCrop()
+                            } label: {
+                                Label("复位", systemImage: "arrow.counterclockwise")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .frame(width: w)
+
+                        Spacer(minLength: 8)
+
+                        HStack(spacing: 10) {
+                            Button {
+                                applyAutoCrop(viewport: viewport)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "wand.and.stars")
+                                    Text("自动裁剪")
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 13)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(Color.white.opacity(0.12))
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                applyManualCrop(viewport: viewport)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "checkmark")
+                                    Text("完成裁剪")
+                                }
+                                .font(.subheadline.weight(.bold))
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 13)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(GlassTheme.greenGlass)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .navigationTitle(kind.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("取消") { dismiss() }
+                        .foregroundColor(.white)
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("恢复默认") {
+                        resetToDefault()
+                    }
+                    .foregroundColor(.white.opacity(0.75))
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .navigationViewStyle(StackNavigationViewStyle())
+        .onAppear {
+            if normalizedImage == nil {
+                normalizedImage = SourceAssetFactory.normalize(image)
+            }
+        }
+    }
+
+    private func displayedSize(in viewport: CGSize) -> CGSize {
+        let img = workingImage.size
+        guard img.width > 0, img.height > 0 else { return viewport }
+        let fit = max(viewport.width / img.width, viewport.height / img.height)
+        return CGSize(width: img.width * fit * zoom, height: img.height * fit * zoom)
+    }
+
+    private func clampOffset(_ candidate: CGSize, viewport: CGSize) -> CGSize {
+        let img = workingImage.size
+        guard img.width > 0, img.height > 0 else { return .zero }
+        let fit = max(viewport.width / img.width, viewport.height / img.height)
+        let rw = img.width * fit * zoom
+        let rh = img.height * fit * zoom
+        let maxX = max(0, (rw - viewport.width) / 2)
+        let maxY = max(0, (rh - viewport.height) / 2)
+        return CGSize(
+            width: min(max(candidate.width, -maxX), maxX),
+            height: min(max(candidate.height, -maxY), maxY)
+        )
+    }
+
+    private func dragGesture(viewport: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 1)
+            .onChanged { value in
+                let candidate = CGSize(
+                    width: lastOffset.width + value.translation.width,
+                    height: lastOffset.height + value.translation.height
+                )
+                offset = clampOffset(candidate, viewport: viewport)
+            }
+            .onEnded { _ in
+                lastOffset = offset
+            }
+    }
+
+    private func magnificationGesture(viewport: CGSize) -> some Gesture {
+        MagnificationGesture()
+            .onChanged { value in
+                let next = min(max(lastZoom * value, 1), 4)
+                zoom = next
+                offset = clampOffset(offset, viewport: viewport)
+            }
+            .onEnded { _ in
+                lastZoom = zoom
+                lastOffset = offset
+            }
+    }
+
+    private func resetCrop() {
+        zoom = 1
+        lastZoom = 1
+        offset = .zero
+        lastOffset = .zero
+    }
+
+    private func resetToDefault() {
+        onDone(nil)
+        dismiss()
+    }
+
+    private func applyAutoCrop(viewport: CGSize) {
+        let img = workingImage
+        guard img.size.width > 0, img.size.height > 0 else { return }
+        let fit = max(viewport.width / img.size.width, viewport.height / img.size.height)
+        let cropW = viewport.width / fit
+        let cropH = viewport.height / fit
+        let rect = CGRect(
+            x: (img.size.width - cropW) / 2,
+            y: (img.size.height - cropH) / 2,
+            width: cropW,
+            height: cropH
+        )
+        guard let out = SourceAssetFactory.renderCropped(img, cropRect: rect, to: kind.outputSize, opaque: kind.opaque) else { return }
+        onDone(out)
+        dismiss()
+    }
+
+    private func applyManualCrop(viewport: CGSize) {
+        let img = workingImage
+        guard img.size.width > 0, img.size.height > 0 else { return }
+        let fit = max(viewport.width / img.size.width, viewport.height / img.size.height)
+        let total = fit * zoom
+        let renderedW = img.size.width * total
+        let renderedH = img.size.height * total
+        let originX = (viewport.width - renderedW) / 2 + offset.width
+        let originY = (viewport.height - renderedH) / 2 + offset.height
+        let rect = CGRect(
+            x: -originX / total,
+            y: -originY / total,
+            width: viewport.width / total,
+            height: viewport.height / total
+        )
+        guard let out = SourceAssetFactory.renderCropped(img, cropRect: rect, to: kind.outputSize, opaque: kind.opaque) else { return }
+        onDone(out)
+        dismiss()
+    }
 }
 
 struct SourceBuilderSheet: View {
@@ -1718,7 +2117,7 @@ struct SourceBuilderSheet: View {
     @State private var accent: SourceAccent = .emerald
     @State private var iconImage: UIImage?
     @State private var bannerImage: UIImage?
-    @State private var pickerTarget: BuilderImageTarget?
+    @State private var imageRoute: BuilderImageRoute?
     @State private var working = false
     @State private var step = ""
     @State private var errorMessage: String?
@@ -1789,14 +2188,24 @@ struct SourceBuilderSheet: View {
                         .disabled(working)
                 }
             }
-            .sheet(item: $pickerTarget) { target in
-                SourcePhotoPicker { image in
-                    pickerTarget = nil
-                    guard let image = image else { return }
-                    if target == .icon {
-                        iconImage = image
-                    } else {
-                        bannerImage = image
+            .sheet(item: $imageRoute) { route in
+                switch route {
+                case .picker(let target):
+                    SourcePhotoPicker { image in
+                        imageRoute = nil
+                        guard let image = image else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            imageRoute = .crop(image, target)
+                        }
+                    }
+                case .crop(let image, let target):
+                    SourceCropSheet(image: image, kind: target.cropKind) { cropped in
+                        if let cropped = cropped {
+                            if target == .icon { iconImage = cropped } else { bannerImage = cropped }
+                        } else {
+                            if target == .icon { iconImage = nil } else { bannerImage = nil }
+                        }
+                        imageRoute = nil
                     }
                 }
             }
@@ -1950,11 +2359,11 @@ struct SourceBuilderSheet: View {
                 iconPreview(size: 56)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("源图标").font(.subheadline.weight(.semibold))
-                    Text("会生成 CydiaIcon.png（512×512）").font(.caption2).foregroundColor(.secondary)
+                    Text("512×512 · 支持自动 / 手动裁剪").font(.caption2).foregroundColor(.secondary)
                 }
                 Spacer(minLength: 4)
                 Button(iconImage == nil ? "选择" : "更换") {
-                    pickerTarget = .icon
+                    imageRoute = .picker(.icon)
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundColor(GlassTheme.accent)
@@ -1962,7 +2371,17 @@ struct SourceBuilderSheet: View {
                 .padding(.vertical, 7)
                 .background(Capsule().fill(GlassTheme.accent.opacity(0.14)))
                 .buttonStyle(.plain)
-                if iconImage != nil {
+                if let icon = iconImage {
+                    Button {
+                        imageRoute = .crop(icon, .icon)
+                    } label: {
+                        Image(systemName: "crop")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(GlassTheme.accent)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(GlassTheme.accent.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
                     Button {
                         iconImage = nil
                     } label: {
@@ -2002,11 +2421,11 @@ struct SourceBuilderSheet: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("源背景图").font(.subheadline.weight(.semibold))
-                    Text("用于网页背景和 Sileo 精选横幅").font(.caption2).foregroundColor(.secondary)
+                    Text("网页背景 / 精选横幅 · 自动 / 手动裁剪").font(.caption2).foregroundColor(.secondary)
                 }
                 Spacer(minLength: 4)
                 Button(bannerImage == nil ? "选择" : "更换") {
-                    pickerTarget = .banner
+                    imageRoute = .picker(.banner)
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundColor(GlassTheme.accent)
@@ -2014,7 +2433,17 @@ struct SourceBuilderSheet: View {
                 .padding(.vertical, 7)
                 .background(Capsule().fill(GlassTheme.accent.opacity(0.14)))
                 .buttonStyle(.plain)
-                if bannerImage != nil {
+                if let banner = bannerImage {
+                    Button {
+                        imageRoute = .crop(banner, .banner)
+                    } label: {
+                        Image(systemName: "crop")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(GlassTheme.accent)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(GlassTheme.accent.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
                     Button {
                         bannerImage = nil
                     } label: {
@@ -2370,7 +2799,9 @@ struct SourceBuilderSheet: View {
 
             await MainActor.run {
                 let normalized = SourceService.normalizedBase(baseUrl)
-                if !store.sources.contains(where: { SourceService.normalizedBase($0.baseUrl) == normalized }) {
+                if let existing = store.sources.first(where: { SourceService.normalizedBase($0.baseUrl) == normalized }) {
+                    store.updateLabel(id: existing.id, label: sourceName)
+                } else {
                     store.add(label: sourceName, baseUrl: baseUrl)
                 }
                 createdName = sourceName
@@ -2393,6 +2824,616 @@ struct SourceBuilderSheet: View {
                 errorMessage = error.localizedDescription
             }
             LogStore.shared.error("一键建源失败: \(error.localizedDescription)")
+        }
+    }
+}
+
+// MARK: - 编辑已有越狱源（名称 / 简介 / 主题色 / 图标与背景图裁剪）
+
+struct SourceEditSheet: View {
+    let source: RepoSource
+    let owner: String
+    let repo: String
+
+    @EnvironmentObject var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var store = SourcesStore.shared
+
+    @State private var name = ""
+    @State private var summary = ""
+    @State private var accent: SourceAccent = .emerald
+    @State private var iconImage: UIImage?
+    @State private var bannerImage: UIImage?
+    @State private var imageRoute: BuilderImageRoute?
+    @State private var loading = true
+    @State private var didLoad = false
+    @State private var loadError: String?
+    @State private var saving = false
+    @State private var step = ""
+    @State private var errorMessage: String?
+
+    private var baseUrl: String {
+        SourceRepoContent.pagesBaseURL(owner: owner, repo: repo)
+    }
+
+    private var cleanName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var cleanSummary: String {
+        summary.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                GlassBackdrop()
+                ScrollView {
+                    VStack(spacing: 16) {
+                        previewCard
+                        if loading {
+                            progressCard("正在读取源配置与图片…")
+                        } else if let err = loadError {
+                            loadErrorCard(err)
+                        } else {
+                            basicCard
+                            appearanceCard
+                            if let err = errorMessage {
+                                errorCard(err)
+                            }
+                            if saving {
+                                progressCard(step.isEmpty ? "正在保存修改…" : step)
+                            }
+                            saveButton
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, 30)
+                }
+            }
+            .navigationTitle("编辑越狱源")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("关闭") { dismiss() }
+                        .disabled(saving)
+                }
+            }
+            .sheet(item: $imageRoute) { route in
+                switch route {
+                case .picker(let target):
+                    SourcePhotoPicker { image in
+                        imageRoute = nil
+                        guard let image = image else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            imageRoute = .crop(image, target)
+                        }
+                    }
+                case .crop(let image, let target):
+                    SourceCropSheet(image: image, kind: target.cropKind) { cropped in
+                        if let cropped = cropped {
+                            if target == .icon { iconImage = cropped } else { bannerImage = cropped }
+                        } else {
+                            if target == .icon { iconImage = nil } else { bannerImage = nil }
+                        }
+                        imageRoute = nil
+                    }
+                }
+            }
+            .task {
+                if !didLoad { await loadExisting() }
+            }
+            .interactiveDismissDisabled(saving)
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    // MARK: - 预览
+
+    private var previewCard: some View {
+        ZStack(alignment: .bottomLeading) {
+            GeometryReader { geo in
+                Group {
+                    if let bannerImage = bannerImage {
+                        Image(uiImage: bannerImage)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                    } else {
+                        ZStack {
+                            LinearGradient(
+                                colors: [
+                                    accent.color.opacity(0.70),
+                                    Color(red: 0.04, green: 0.12, blue: 0.09),
+                                    Color.black
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                            Circle()
+                                .fill(accent.color.opacity(0.28))
+                                .frame(width: 220, height: 220)
+                                .offset(x: geo.size.width * 0.28, y: -54)
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height)
+                    }
+                }
+            }
+            .frame(height: 190)
+
+            LinearGradient(colors: [.clear, Color.black.opacity(0.78)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 150)
+
+            HStack(spacing: 13) {
+                iconPreview(size: 62)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(cleanName.isEmpty ? source.label : cleanName)
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Text(cleanSummary.isEmpty ? "自定义源名称、图标与背景" : cleanSummary)
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.80))
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Text("预览")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.white.opacity(0.9))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.white.opacity(0.16)))
+            }
+            .padding(16)
+        }
+        .frame(height: 190)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(GlassTheme.cardStroke, lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private func iconPreview(size: CGFloat) -> some View {
+        Group {
+            if let iconImage = iconImage {
+                Image(uiImage: iconImage)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    LinearGradient(
+                        colors: [accent.color.opacity(0.92), GlassTheme.accentDeep],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    Image(systemName: "shippingbox.fill")
+                        .font(.system(size: size * 0.38, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.94))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                .stroke(Color.white.opacity(0.34), lineWidth: 1)
+        )
+    }
+
+    // MARK: - 表单
+
+    private var basicCard: some View {
+        formCard("基本信息") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("源名称").font(.caption).foregroundColor(.secondary)
+                fieldBox {
+                    TextField("例如：大飞鱼的源", text: $name)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("简介").font(.caption).foregroundColor(.secondary)
+                fieldBox {
+                    TextField("一句话介绍你的源", text: $summary)
+                        .autocorrectionDisabled(true)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("仓库与源地址").font(.caption).foregroundColor(.secondary)
+                Text("\(owner)/\(repo)")
+                    .font(.subheadline.weight(.medium))
+                Text(baseUrl)
+                    .font(.caption2)
+                    .foregroundColor(GlassTheme.accent)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("仓库名和源地址保持不变，避免已经添加源的设备失效。")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+
+    private var appearanceCard: some View {
+        formCard("外观与图片") {
+            HStack(spacing: 12) {
+                iconPreview(size: 56)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("源图标").font(.subheadline.weight(.semibold))
+                    Text("512×512 · 支持自动 / 手动裁剪").font(.caption2).foregroundColor(.secondary)
+                }
+                Spacer(minLength: 4)
+                Button(iconImage == nil ? "选择" : "更换") {
+                    imageRoute = .picker(.icon)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundColor(GlassTheme.accent)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(GlassTheme.accent.opacity(0.14)))
+                .buttonStyle(.plain)
+                if let icon = iconImage {
+                    Button {
+                        imageRoute = .crop(icon, .icon)
+                    } label: {
+                        Image(systemName: "crop")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(GlassTheme.accent)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(GlassTheme.accent.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        iconImage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 12) {
+                Group {
+                    if let bannerImage = bannerImage {
+                        Image(uiImage: bannerImage)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        ZStack {
+                            LinearGradient(
+                                colors: [accent.color.opacity(0.70), Color.black.opacity(0.65)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                            Image(systemName: "photo.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.85))
+                        }
+                    }
+                }
+                .frame(width: 88, height: 58)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(Color.white.opacity(0.22), lineWidth: 1)
+                )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("源背景图").font(.subheadline.weight(.semibold))
+                    Text("网页背景 / 精选横幅 · 自动 / 手动裁剪").font(.caption2).foregroundColor(.secondary)
+                }
+                Spacer(minLength: 4)
+                Button(bannerImage == nil ? "选择" : "更换") {
+                    imageRoute = .picker(.banner)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundColor(GlassTheme.accent)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(GlassTheme.accent.opacity(0.14)))
+                .buttonStyle(.plain)
+                if let banner = bannerImage {
+                    Button {
+                        imageRoute = .crop(banner, .banner)
+                    } label: {
+                        Image(systemName: "crop")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(GlassTheme.accent)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(GlassTheme.accent.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        bannerImage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("主题色").font(.caption).foregroundColor(.secondary)
+                    Spacer()
+                    Text(accent.title).font(.caption.weight(.semibold)).foregroundColor(accent.color)
+                }
+                HStack(spacing: 10) {
+                    ForEach(SourceAccent.allCases) { item in
+                        Button {
+                            accent = item
+                        } label: {
+                            Circle()
+                                .fill(item.color)
+                                .frame(width: 28, height: 28)
+                                .overlay(
+                                    Circle()
+                                        .stroke(accent == item ? Color.white.opacity(0.95) : GlassTheme.hairline, lineWidth: accent == item ? 2.5 : 1)
+                                )
+                                .padding(3)
+                                .background(
+                                    Circle()
+                                        .fill(accent == item ? GlassTheme.subtleFill : Color.clear)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    private func progressCard(_ text: String) -> some View {
+        HStack(spacing: 12) {
+            ProgressView().tint(GlassTheme.accent)
+            Text(text)
+                .font(.footnote.weight(.semibold))
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .glassCard(cornerRadius: 18, tint: GlassTheme.accent)
+    }
+
+    private func loadErrorCard(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(text, systemImage: "exclamationmark.triangle.fill")
+                .font(.footnote)
+                .foregroundColor(.red)
+            Button("重试") {
+                Task { await loadExisting() }
+            }
+            .font(.caption.weight(.semibold))
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(cornerRadius: 18, tint: .orange)
+    }
+
+    private func errorCard(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundColor(.orange)
+                .padding(.top, 1)
+            Text(text)
+                .font(.caption)
+                .foregroundColor(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(cornerRadius: 18, tint: .orange)
+    }
+
+    private var saveButton: some View {
+        Button {
+            Task { await save() }
+        } label: {
+            HStack(spacing: 8) {
+                Spacer()
+                if saving {
+                    ProgressView().tint(.white)
+                } else {
+                    Image(systemName: "checkmark.circle.fill")
+                }
+                Text(saving ? "正在保存…" : "保存并发布更新")
+                    .font(.subheadline.weight(.bold))
+                Spacer()
+            }
+            .foregroundColor(.white)
+            .padding(.vertical, 15)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(GlassTheme.greenGlass)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(Color.white.opacity(0.35), lineWidth: 1)
+            )
+            .opacity((saving || cleanName.isEmpty) ? 0.55 : 1)
+        }
+        .buttonStyle(NetdiskPressStyle())
+        .disabled(saving || cleanName.isEmpty)
+    }
+
+    private func formCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Text(title).font(.caption.weight(.semibold)).foregroundColor(.secondary)
+            content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(cornerRadius: 22, tint: accent.color)
+    }
+
+    private func fieldBox<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(GlassTheme.fieldFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(GlassTheme.hairline, lineWidth: 1)
+            )
+    }
+
+    // MARK: - 加载与保存
+
+    private func loadExisting() async {
+        guard let token = auth.token, !token.isEmpty else {
+            await MainActor.run {
+                loading = false
+                loadError = "请先登录 GitHub 账号再编辑源"
+            }
+            return
+        }
+        await MainActor.run {
+            loading = true
+            loadError = nil
+        }
+        let api = GitHubAPI(token: token)
+        do {
+            let cfg = try await api.getFileText(owner: owner, repo: repo, path: "source.json")
+            var loadedName = source.label
+            var loadedSummary = ""
+            var loadedAccent: SourceAccent = .emerald
+            if let text = cfg?.text,
+               let data = text.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if let n = obj["name"] as? String, !n.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    loadedName = n
+                }
+                if let d = obj["description"] as? String {
+                    loadedSummary = d
+                }
+                if let hex = obj["accent"] as? String,
+                   let matched = SourceAccent.allCases.first(where: { $0.hex.caseInsensitiveCompare(hex) == .orderedSame }) {
+                    loadedAccent = matched
+                }
+            }
+            var iconBytes: Data?
+            do {
+                if let res = try await api.getFileData(owner: owner, repo: repo, path: "CydiaIcon.png") {
+                    iconBytes = res.data
+                }
+            } catch {}
+            var bannerBytes: Data?
+            do {
+                if let res = try await api.getFileData(owner: owner, repo: repo, path: "banner.jpg") {
+                    bannerBytes = res.data
+                }
+            } catch {}
+            let loadedIcon = iconBytes.flatMap { UIImage(data: $0) }
+            let loadedBanner = bannerBytes.flatMap { UIImage(data: $0) }
+            await MainActor.run {
+                name = loadedName
+                summary = loadedSummary
+                accent = loadedAccent
+                if let img = loadedIcon { iconImage = img }
+                if let img = loadedBanner { bannerImage = img }
+                didLoad = true
+                loading = false
+            }
+        } catch APIError.unauthorized {
+            await MainActor.run {
+                loading = false
+                loadError = "GitHub 登录已失效，请重新登录后再试"
+            }
+            auth.handleUnauthorized()
+        } catch {
+            await MainActor.run {
+                loading = false
+                loadError = "读取源配置失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func save() async {
+        guard !saving else { return }
+        let sourceName = cleanName
+        guard !sourceName.isEmpty, sourceName.count <= 60 else {
+            errorMessage = SourceBuilderError.invalidName.errorDescription
+            return
+        }
+        guard let token = auth.token, !token.isEmpty else {
+            errorMessage = SourceBuilderError.notLoggedIn.errorDescription
+            return
+        }
+        let desc = cleanSummary.isEmpty ? "精选越狱插件与工具" : cleanSummary
+        let selectedAccent = accent
+
+        await MainActor.run {
+            saving = true
+            errorMessage = nil
+            step = "准备图标与背景图…"
+        }
+
+        do {
+            let icon = iconImage ?? SourceAssetFactory.makeIcon(title: sourceName, accent: selectedAccent.uiColor)
+            let banner = bannerImage ?? SourceAssetFactory.makeBanner(title: sourceName, accent: selectedAccent.uiColor)
+            guard let iconData = SourceAssetFactory.iconData(icon),
+                  let bannerData = SourceAssetFactory.bannerData(banner) else {
+                throw SourceBuilderError.imageFailed
+            }
+
+            let api = GitHubAPI(token: token)
+            let url = baseUrl
+            await MainActor.run { step = "上传图标与背景图…" }
+            try await api.upsertFile(owner: owner, repo: repo, path: "CydiaIcon.png", data: iconData, message: "feat(source): update source icon")
+            try await api.upsertFile(owner: owner, repo: repo, path: "banner.jpg", data: bannerData, message: "feat(source): update source banner")
+
+            await MainActor.run { step = "更新源配置与网页…" }
+            try await api.upsertFile(
+                owner: owner, repo: repo, path: "source.json",
+                data: SourceRepoContent.makeSourceJSON(name: sourceName, description: desc, accentHex: selectedAccent.hex),
+                message: "feat(source): update source metadata"
+            )
+            try await api.upsertFile(
+                owner: owner, repo: repo, path: "index.html",
+                data: SourceRepoContent.makeIndexHTML(name: sourceName, description: desc, url: url, accentHex: selectedAccent.hex),
+                message: "feat(source): update source landing page"
+            )
+            try await api.upsertFile(
+                owner: owner, repo: repo, path: "sileo-featured.json",
+                data: SourceRepoContent.makeFeaturedJSON(name: sourceName, url: url),
+                message: "feat(source): update featured banner"
+            )
+
+            await MainActor.run {
+                store.updateLabel(id: source.id, label: sourceName)
+                saving = false
+                step = ""
+            }
+            LogStore.shared.info("编辑越狱源成功: \(sourceName) → \(url)")
+            await MainActor.run { dismiss() }
+        } catch APIError.unauthorized {
+            await MainActor.run {
+                saving = false
+                step = ""
+                errorMessage = "GitHub 登录已失效，请重新登录后再试"
+                auth.handleUnauthorized()
+            }
+        } catch {
+            await MainActor.run {
+                saving = false
+                step = ""
+                errorMessage = error.localizedDescription
+            }
+            LogStore.shared.error("编辑越狱源失败: \(error.localizedDescription)")
         }
     }
 }
