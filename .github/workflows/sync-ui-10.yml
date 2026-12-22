@@ -1,0 +1,57 @@
+name: Sync UI Batch 10
+
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-ui-10.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Wait for old build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          current="$GITHUB_SHA"
+          for i in $(seq 1 120); do
+            out=$(gh run list --workflow build-ipa.yml --limit 20 --json headSha,status --jq "[.[] | select(.headSha == \"$current\")] | .[0].status // empty" 2>/dev/null || true)
+            if [ -z "$out" ]; then sleep 5; continue; fi
+            if [ "$out" != "in_progress" ] && [ "$out" != "queued" ] && [ "$out" != "waiting" ] && [ "$out" != "requested" ]; then echo "old build finished: $out"; break; fi
+            sleep 5
+          done
+
+      - name: Fetch and commit fixes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          fetch() {
+            url="$1"; dest="$2"; ok=0
+            for t in 1 2 3 4 5; do
+              if curl -fsSL --connect-timeout 20 --max-time 90 "$url" -o "$dest" && [ -s "$dest" ]; then ok=1; break; fi
+              sleep 3
+            done
+            if [ "$ok" != "1" ]; then echo "fetch failed: $dest"; exit 1; fi
+          }
+          fetch "https://aka.doubaocdn.com/s/6UkuGyM48h" "PackageHub/Views/RepoListView.swift"
+          fetch "https://aka.doubaocdn.com/s/XmBEkDyVlL" "PackageHub/Services/GitHubAPI.swift"
+          rm -f .github/workflows/sync-ui-10.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A PackageHub .github/workflows
+          git commit -m "fix(app): public readme owner binding and upload response warning"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          sleep 3
+          gh workflow run build-ipa.yml --ref main
