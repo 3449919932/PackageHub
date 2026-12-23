@@ -1,0 +1,32 @@
+# PackageHub Android
+
+PackageHub 的 Android MVP 版本（当前 v1.0.3），使用 Kotlin + Jetpack Compose 编写，最低支持 Android 8.0（API 26）。
+
+## 当前功能
+
+- **GitHub 登录**：GitHub OAuth Device Flow，浏览器输入一次性验证码自动完成登录；支持自定义 OAuth Client ID，自定义失效时自动回退内置默认值。
+- **我的项目**：查看自己的公开 / 私有仓库，支持本地搜索、「全部 / 私有 / 公开」筛选、分页加载和下拉式手动刷新；项目详情支持「查看说明」（README）、逐层浏览仓库源码与文件、在线预览/编辑文本文件、编辑 README 与项目描述。
+- **Release 下载安装**：查看项目 Release 与附件；APK 下载完成后可直接拉起系统安装（自动引导开启「安装未知应用」）；其他格式可分享 / 打开；支持 SHA256 自动校验；优先走 GitHub Release Asset API，兼容私有仓库资产跳转。
+- **软件源**：用于添加越狱源（Sileo / Cydia 等）或其他提供 `Packages` / `Packages.gz` 的第三方源；首次启动预置「大飞鱼源」（标记「预置」，可删除），解析包名 / 版本 / 架构 / 简介 / SHA256，支持源真实图标、搜索、RootHide / Rootless 标签区分、下载与分享。
+- **发现开源**：按关键词搜索 GitHub 公开仓库，或粘贴 GitHub 链接 / `owner/repo` 直接打开；查看仓库信息、顶层文件、README 和 Release 附件下载。
+- **设置**：GitHub 头像、昵称、简介、仓库数 / 关注者 / 正在关注、主页入口；API 剩余配额显示开关；SHA256 校验开关；配置备份导出 / 导入（不含登录令牌）；应用锁 PIN；使用说明、关于（大飞鱼 © 2026）、OAuth Client ID 管理。
+
+## 暂未包含（后续可补）
+
+- 在 App 内新建 / 删除仓库、上传源码 zip
+- 在 App 内新建 Release、上传 Release 附件
+- 网盘功能
+
+## 构建
+
+需要 JDK 17 和 Android SDK Platform 35 / Build-Tools 35.0.0：
+
+```bash
+export JAVA_HOME=/path/to/jdk17
+export ANDROID_HOME=/path/to/android-sdk
+./gradlew assembleRelease
+```
+
+产物：`app/build/outputs/apk/release/app-release.apk`
+
+本地签名密钥位于 `keystore/packagehub-release.jks`（仅用于个人侧载安装，后续升级需保持同一签名）。
