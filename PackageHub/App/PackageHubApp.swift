@@ -19,32 +19,21 @@ struct PackageHubApp: App {
         }
         _ = DownloadManager.shared
 
-        // 玻璃外观：半透明 Tab / 导航栏（随深浅色自动适配）+ iOS 15 列表透明背景
-        let barTint = UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor.black.withAlphaComponent(0.22)
-                : UIColor.white.withAlphaComponent(0.55)
-        }
-        let titleColor = UIColor { traits in
-            traits.userInterfaceStyle == .dark ? UIColor.white : UIColor.black.withAlphaComponent(0.86)
-        }
+        // Apple 支持风格：不透明系统 Tab / 导航栏，保持干净、耐看的系统外观。
+        let titleColor = UIColor.label
         let tabAppearance = UITabBarAppearance()
-        tabAppearance.configureWithTransparentBackground()
-        tabAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
-        tabAppearance.backgroundColor = barTint
+        tabAppearance.configureWithOpaqueBackground()
+        tabAppearance.backgroundColor = .systemBackground
+        tabAppearance.shadowColor = .separator
         UITabBar.appearance().standardAppearance = tabAppearance
         if #available(iOS 15.0, *) {
             UITabBar.appearance().scrollEdgeAppearance = tabAppearance
         }
 
         let navAppearance = UINavigationBarAppearance()
-        navAppearance.configureWithTransparentBackground()
-        navAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
-        navAppearance.backgroundColor = UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor.black.withAlphaComponent(0.10)
-                : UIColor.white.withAlphaComponent(0.42)
-        }
+        navAppearance.configureWithOpaqueBackground()
+        navAppearance.backgroundColor = .systemBackground
+        navAppearance.shadowColor = .separator
         navAppearance.titleTextAttributes = [.foregroundColor: titleColor]
         navAppearance.largeTitleTextAttributes = [.foregroundColor: titleColor]
         UINavigationBar.appearance().standardAppearance = navAppearance

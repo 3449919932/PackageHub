@@ -80,44 +80,18 @@ fun ProjectDetailScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
     val install = rememberApkInstaller()
-    val scope = rememberCoroutineScope()
-    var editedDescription by remember { mutableStateOf<String?>(null) }
     var showReadme by remember { mutableStateOf(false) }
     var showSourceBrowser by remember { mutableStateOf(false) }
-    var showEditReadme by remember { mutableStateOf(false) }
-    var showEditDesc by remember { mutableStateOf(false) }
-    var descInput by remember { mutableStateOf("") }
-    var savingDesc by remember { mutableStateOf(false) }
-    var manageStatus by remember { mutableStateOf<String?>(null) }
-    var manageError by remember { mutableStateOf<String?>(null) }
-    val displayDescription = editedDescription ?: repo.description
 
     if (showSourceBrowser) {
         SourceBrowserScreen(vm = vm, repo = repo, onBack = { showSourceBrowser = false })
-        return
-    }
-    if (showEditReadme) {
-        EditReadmeScreen(
-            vm = vm,
-            repo = repo,
-            onSaved = {
-                showEditReadme = false
-                manageStatus = "README 已更新"
-                reloadKey += 1
-            },
-            onBack = { showEditReadme = false }
-        )
         return
     }
     if (showReadme) {
         ReadmeViewerScreen(
             vm = vm,
             repo = repo,
-            description = displayDescription,
-            onEdit = {
-                showReadme = false
-                showEditReadme = true
-            },
+            description = repo.description,
             onBack = { showReadme = false }
         )
         return
@@ -180,44 +154,37 @@ fun ProjectDetailScreen(
         ) {
             item {
                 RepoHeaderCard(
-                    repo = repo.copy(description = displayDescription),
+                    repo = repo,
                     onOpenReadme = { showReadme = true },
-                    onOpenSource = { showSourceBrowser = true },
-                    onEditDescription = {
-                        descInput = displayDescription.orEmpty()
-                        showEditDesc = true
-                    }
+                    onOpenSource = { showSourceBrowser = true }
                 )
             }
 
-            if (!manageStatus.isNullOrBlank()) {
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+            item {
+                val zipKey = vm.repoZipKey(repo)
+                val zipDl: DownloadState? = downloads[zipKey]
+                ElevatedCard(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text("下载项目源码 ZIP", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = manageStatus.orEmpty(),
-                            color = MaterialTheme.colorScheme.primary,
+                            "下载当前默认分支的完整源码压缩包；Android 端项目页只提供查看与下载，不提供上传、删除或编辑。",
                             fontSize = 12.sp,
-                            modifier = Modifier.padding(12.dp)
+                            lineHeight = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                }
-            }
-            if (!manageError.isNullOrBlank()) {
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = manageError.orEmpty(),
-                            color = MaterialTheme.colorScheme.error,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(12.dp)
+                        Spacer(Modifier.height(10.dp))
+                        DownloadControl(
+                            state = zipDl,
+                            isApk = false,
+                            onDownload = { vm.downloadRepoZip(repo) },
+                            onRetry = { vm.downloadRepoZip(repo) },
+                            onInstall = {},
+                            onShare = { path -> shareFile(context, path, zipDl?.fileName ?: "source.zip") }
                         )
                     }
                 }
@@ -306,53 +273,13 @@ fun ProjectDetailScreen(
         }
     }
 
-    if (showEditDesc) {
-        AlertDialog(
-            onDismissRequest = { if (!savingDesc) showEditDesc = false },
-            title = { Text("编辑项目描述") },
-            text = {
-                OutlinedTextField(
-                    value = descInput,
-                    onValueChange = { descInput = it },
-                    label = { Text("项目描述") },
-                    enabled = !savingDesc,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !savingDesc,
-                    onClick = {
-                        savingDesc = true
-                        manageError = null
-                        manageStatus = null
-                        scope.launch {
-                            val clean = descInput.trim().ifBlank { null }
-                            vm.saveDescription(repo, clean)
-                                .onSuccess { updated ->
-                                    editedDescription = updated.description
-                                    manageStatus = "项目描述已更新"
-                                    showEditDesc = false
-                                }
-                                .onFailure { manageError = "更新描述失败：${it.message ?: "未知错误"}" }
-                            savingDesc = false
-                        }
-                    }
-                ) { Text(if (savingDesc) "保存中…" else "保存") }
-            },
-            dismissButton = {
-                TextButton(enabled = !savingDesc, onClick = { showEditDesc = false }) { Text("取消") }
-            }
-        )
-    }
 }
 
 @Composable
 fun RepoHeaderCard(
     repo: Repo,
     onOpenReadme: (() -> Unit)? = null,
-    onOpenSource: (() -> Unit)? = null,
-    onEditDescription: (() -> Unit)? = null
+    onOpenSource: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     ElevatedCard(
@@ -427,12 +354,6 @@ fun RepoHeaderCard(
                             onClick = onOpenSource,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) { Text("浏览源码", fontSize = 12.sp) }
-                    }
-                    if (onEditDescription != null) {
-                        TextButton(
-                            onClick = onEditDescription,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                        ) { Text("编辑描述", fontSize = 12.sp) }
                     }
                 }
             }

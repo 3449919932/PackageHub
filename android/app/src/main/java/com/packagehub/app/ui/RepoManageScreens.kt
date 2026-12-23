@@ -67,7 +67,6 @@ fun ReadmeViewerScreen(
     vm: AppViewModel,
     repo: Repo,
     description: String?,
-    onEdit: () -> Unit,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -97,7 +96,6 @@ fun ReadmeViewerScreen(
                 },
                 title = { Text("项目说明", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
                 actions = {
-                    TextButton(onClick = onEdit) { Text("编辑") }
                     IconButton(onClick = { reloadKey += 1 }, enabled = !loading) {
                         Icon(Icons.Default.Refresh, contentDescription = "刷新")
                     }
@@ -150,7 +148,7 @@ fun ReadmeViewerScreen(
                             readme.isNullOrBlank() -> Column {
                                 Text("这个项目还没有 README 说明", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                 Spacer(Modifier.height(4.dp))
-                                Text("点右上角「编辑」可以直接写一份 README。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("当前 Android 端只读展示，可在 GitHub 网页维护 README。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             else -> Column {
                                 Text("README.md", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
@@ -263,7 +261,7 @@ fun SourceBrowserScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "当前目录：/${path.ifBlank { "" }}\n点文件夹继续进入，点文件查看内容；文本文件可以直接编辑后提交到 GitHub。",
+                        text = "当前目录：/${path.ifBlank { "" }}\n点文件夹继续进入，点文件查看内容；Android 端只读浏览，不提供编辑或上传。",
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -389,32 +387,7 @@ fun FileViewerScreen(
                 title = {
                     Text(path.substringAfterLast('/'), fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
-                actions = {
-                    if (file != null && !binary) {
-                        if (editing) {
-                            TextButton(
-                                enabled = !saving,
-                                onClick = {
-                                    saving = true
-                                    status = null
-                                    scope.launch {
-                                        vm.saveFile(repo, path, draft, file?.sha)
-                                            .onSuccess {
-                                                status = "已保存并提交到 GitHub"
-                                                editing = false
-                                                reloadKey += 1
-                                            }
-                                            .onFailure { error = "保存失败：${it.message ?: "未知错误"}" }
-                                        saving = false
-                                    }
-                                }
-                            ) { Text(if (saving) "保存中…" else "保存") }
-                            TextButton(enabled = !saving, onClick = { draft = file?.text.orEmpty(); editing = false }) { Text("取消") }
-                        } else {
-                            TextButton(onClick = { draft = file?.text.orEmpty(); editing = true }) { Text("编辑") }
-                        }
-                    }
-                },
+
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         }
@@ -440,14 +413,7 @@ fun FileViewerScreen(
                     Text(status.orEmpty(), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.height(10.dp))
-                if (editing) {
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        modifier = Modifier.fillMaxSize(),
-                        textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp)
-                    )
-                } else if (binary) {
+                if (binary) {
                     Column {
                         Text("这是二进制或较大的文件，App 内不直接预览。", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(10.dp))

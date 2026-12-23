@@ -1592,9 +1592,11 @@ struct NetdiskView: View {
         statusMessage = nil
         Task {
             let scoped = url.startAccessingSecurityScopedResource()
+            // 遇到同名文件时需要把临时文件留给「覆盖上传」确认流程，不能在这里直接清理。
+            var keepTemporaryFile = false
             defer {
                 if scoped { url.stopAccessingSecurityScopedResource() }
-                cleanupPickedTmp(url)
+                if !keepTemporaryFile { cleanupPickedTmp(url) }
             }
             do {
                 let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -1620,6 +1622,21 @@ struct NetdiskView: View {
                 }
                 let api = GitHubAPI(token: token)
                 var rel = try await api.releaseByTag(owner: repo.ownerName, repo: repo.name, tag: netdiskTag)
+
+                // 上传前先以服务端最新资产列表为准检查重名：本地列表可能还没刷新，
+                // 直接上传同名文件 GitHub 会返回 422（already_exists）。
+                if let existing = rel?.assets.first(where: { $0.name == name }) {
+                    keepTemporaryFile = true
+                    await MainActor.run {
+                        uploading = false
+                        uploadingName = nil
+                        pendingUploadURL = url
+                        confirmOverwriteAsset = existing
+                        showOverwriteDialog = true
+                    }
+                    return
+                }
+
                 if rel == nil {
                     rel = try await api.createRelease(
                         owner: repo.ownerName,
@@ -1655,8 +1672,16 @@ struct NetdiskView: View {
                 await MainActor.run {
                     uploading = false
                     uploadingName = nil
-                    uploadError = "上传失败（\(name)）: \(error.localizedDescription)"
+                    var friendly = error.localizedDescription
+                    if case APIError.http(let status, _) = error, status == 422 {
+                        friendly = "GitHub 拒绝上传（422）：同名文件已存在、文件超过限制或当前账号没有该仓库写入权限"
+                    }
+                    uploadError = "上传失败（\(name)）: \(friendly)"
                     processNextUpload()
+                }
+                // 422 / 冲突时同步一次最新资产列表，避免界面文件数与 GitHub 不一致。
+                if case APIError.http(let status, _) = error, status == 422 {
+                    await loadAssets(silent: true)
                 }
             }
         }

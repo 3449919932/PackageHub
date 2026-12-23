@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 玻璃主题（深色/浅色自适应 + 荧光绿点缀）
+// MARK: - Apple 支持风格主题（系统分组背景 + 白色卡片 + 系统蓝点缀，深浅色自适应）
 
 enum GlassTheme {
     private static func adaptive(dark: UIColor, light: UIColor) -> Color {
@@ -11,274 +11,135 @@ enum GlassTheme {
     }
 
     static let accent = adaptive(
-        dark: UIColor(red: 0.20, green: 0.88, blue: 0.58, alpha: 1),
-        light: UIColor(red: 0.03, green: 0.58, blue: 0.36, alpha: 1)
+        dark: UIColor(red: 0.04, green: 0.52, blue: 1.00, alpha: 1),
+        light: UIColor(red: 0.00, green: 0.48, blue: 1.00, alpha: 1)
     )
     static let accentDeep = adaptive(
-        dark: UIColor(red: 0.05, green: 0.48, blue: 0.32, alpha: 1),
-        light: UIColor(red: 0.02, green: 0.43, blue: 0.27, alpha: 1)
+        dark: UIColor(red: 0.00, green: 0.42, blue: 0.88, alpha: 1),
+        light: UIColor(red: 0.00, green: 0.36, blue: 0.82, alpha: 1)
     )
     static let accentUIColor = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.20, green: 0.88, blue: 0.58, alpha: 1)
-            : UIColor(red: 0.03, green: 0.58, blue: 0.36, alpha: 1)
+            ? UIColor(red: 0.04, green: 0.52, blue: 1.00, alpha: 1)
+            : UIColor(red: 0.00, green: 0.48, blue: 1.00, alpha: 1)
     }
 
-    /// 卡片玻璃渐变：深色为白+黑半透明，浅色为高透白玻璃 + 淡绿灰
-    static let cardFill = LinearGradient(
-        colors: [
-            adaptive(dark: UIColor.white.withAlphaComponent(0.13), light: UIColor.white.withAlphaComponent(0.86)),
-            adaptive(dark: UIColor.white.withAlphaComponent(0.055), light: UIColor.white.withAlphaComponent(0.64)),
-            adaptive(dark: UIColor.black.withAlphaComponent(0.12), light: UIColor(red: 0.86, green: 0.93, blue: 0.90, alpha: 0.62))
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
+    static let surfaceColor = adaptive(
+        dark: UIColor(red: 0.110, green: 0.110, blue: 0.118, alpha: 1),
+        light: UIColor.white
     )
-
-    /// 卡片高光描边
-    static let cardStroke = LinearGradient(
-        colors: [
-            adaptive(dark: UIColor.white.withAlphaComponent(0.32), light: UIColor.white.withAlphaComponent(0.98)),
-            adaptive(dark: UIColor.white.withAlphaComponent(0.07), light: UIColor.white.withAlphaComponent(0.46)),
-            adaptive(dark: UIColor.white.withAlphaComponent(0.14), light: UIColor(red: 0.48, green: 0.60, blue: 0.54, alpha: 0.42))
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
+    static let groupedBackgroundColor = adaptive(
+        dark: UIColor.black,
+        light: UIColor(red: 0.949, green: 0.949, blue: 0.969, alpha: 1)
     )
-
-    /// 主视觉玻璃：深色为深绿黑玻璃，浅色为浅薄荷绿玻璃，文字随模式自适应
-    static let heroFill = LinearGradient(
-        colors: [
-            adaptive(
-                dark: UIColor(red: 0.08, green: 0.24, blue: 0.17, alpha: 1),
-                light: UIColor(red: 0.90, green: 0.98, blue: 0.94, alpha: 0.96)
-            ),
-            adaptive(
-                dark: UIColor(red: 0.035, green: 0.11, blue: 0.09, alpha: 1),
-                light: UIColor(red: 0.77, green: 0.94, blue: 0.86, alpha: 0.96)
-            ),
-            adaptive(
-                dark: UIColor(red: 0.018, green: 0.025, blue: 0.03, alpha: 1),
-                light: UIColor(red: 0.66, green: 0.89, blue: 0.80, alpha: 0.96)
-            )
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
+    static let separatorColor = adaptive(
+        dark: UIColor.white.withAlphaComponent(0.14),
+        light: UIColor.black.withAlphaComponent(0.09)
     )
-
-    static let heroText = adaptive(
+    static let labelColor = adaptive(
         dark: UIColor.white,
-        light: UIColor(red: 0.03, green: 0.24, blue: 0.17, alpha: 1)
+        light: UIColor.black
+    )
+    static let secondaryLabelColor = adaptive(
+        dark: UIColor.white.withAlphaComponent(0.62),
+        light: UIColor.black.withAlphaComponent(0.50)
     )
 
-    static let heroSubtext = adaptive(
-        dark: UIColor.white.withAlphaComponent(0.78),
-        light: UIColor(red: 0.03, green: 0.24, blue: 0.17, alpha: 0.68)
+    /// 卡片：纯白 / 深色系统卡片，不再使用玻璃渐变
+    static let cardFill = LinearGradient(
+        colors: [surfaceColor, surfaceColor],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+    static let cardStroke = LinearGradient(
+        colors: [separatorColor, separatorColor],
+        startPoint: .top,
+        endPoint: .bottom
     )
 
-    static let heroIconFill = adaptive(
-        dark: UIColor.white.withAlphaComponent(0.18),
-        light: UIColor(red: 0.03, green: 0.24, blue: 0.17, alpha: 0.10)
+    /// 顶栏主卡片：和普通卡片一致，保持 Apple 支持 App 的干净分组样式
+    static let heroFill = LinearGradient(
+        colors: [surfaceColor, surfaceColor],
+        startPoint: .top,
+        endPoint: .bottom
     )
-
+    static let heroText = labelColor
+    static let heroSubtext = secondaryLabelColor
+    static let heroIconFill = accent.opacity(0.12)
     static let heroButtonFill = adaptive(
-        dark: UIColor.white.withAlphaComponent(0.17),
-        light: UIColor(red: 0.03, green: 0.24, blue: 0.17, alpha: 0.08)
+        dark: UIColor.white.withAlphaComponent(0.10),
+        light: UIColor.black.withAlphaComponent(0.045)
     )
-
     static let heroInnerFill = adaptive(
-        dark: UIColor.white.withAlphaComponent(0.12),
-        light: UIColor(red: 0.03, green: 0.24, blue: 0.17, alpha: 0.06)
+        dark: UIColor.white.withAlphaComponent(0.06),
+        light: UIColor.black.withAlphaComponent(0.035)
     )
+    static let heroButtonStroke = separatorColor
 
-    static let heroButtonStroke = adaptive(
-        dark: UIColor.white.withAlphaComponent(0.18),
-        light: UIColor(red: 0.03, green: 0.24, blue: 0.17, alpha: 0.14)
-    )
-
-    /// 荧光绿玻璃按钮 / 入口卡片
+    /// 主按钮 / 入口：系统蓝
     static let greenGlass = LinearGradient(
-        colors: [
-            adaptive(dark: UIColor(red: 0.30, green: 0.92, blue: 0.58, alpha: 0.92), light: UIColor(red: 0.10, green: 0.68, blue: 0.44, alpha: 0.96)),
-            adaptive(dark: UIColor(red: 0.08, green: 0.62, blue: 0.38, alpha: 0.78), light: UIColor(red: 0.04, green: 0.52, blue: 0.33, alpha: 0.94)),
-            adaptive(dark: UIColor(red: 0.04, green: 0.34, blue: 0.23, alpha: 0.72), light: UIColor(red: 0.03, green: 0.35, blue: 0.23, alpha: 0.90))
-        ],
+        colors: [accent, accentDeep],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
 
-    /// 玻璃卡片下的衬底（浅色时用白色，深色时用黑色）
-    static let cardUnderlay = adaptive(
-        dark: UIColor.black.withAlphaComponent(0.22),
-        light: UIColor.white.withAlphaComponent(0.28)
-    )
-
-    /// 输入框 / 代码块底色
+    static let cardUnderlay = Color.clear
     static let fieldFill = adaptive(
-        dark: UIColor.black.withAlphaComponent(0.24),
-        light: UIColor.black.withAlphaComponent(0.05)
+        dark: UIColor.white.withAlphaComponent(0.075),
+        light: UIColor.black.withAlphaComponent(0.035)
     )
-
-    /// 次要按钮 / 选中态底色
     static let subtleFill = adaptive(
         dark: UIColor.white.withAlphaComponent(0.10),
         light: UIColor.black.withAlphaComponent(0.055)
     )
-
-    /// 细分隔线 / 描边
-    static let hairline = adaptive(
-        dark: UIColor.white.withAlphaComponent(0.10),
-        light: UIColor(red: 0.38, green: 0.50, blue: 0.44, alpha: 0.24)
-    )
-
-    static let glassHighlightColor = adaptive(
-        dark: UIColor.white.withAlphaComponent(0.30),
-        light: UIColor.white.withAlphaComponent(0.98)
-    )
-
-    static let glassSoftColor = adaptive(
-        dark: UIColor.white.withAlphaComponent(0.06),
-        light: UIColor.white.withAlphaComponent(0.46)
-    )
+    static let hairline = separatorColor
+    static let glassHighlightColor = Color.clear
+    static let glassSoftColor = Color.clear
 
     static func tintedCardFill(_ tint: Color) -> LinearGradient {
-        LinearGradient(
-            colors: [
-                tint.opacity(0.22),
-                adaptive(dark: UIColor.white.withAlphaComponent(0.065), light: UIColor.white.withAlphaComponent(0.82)),
-                adaptive(dark: UIColor.black.withAlphaComponent(0.10), light: UIColor(red: 0.85, green: 0.92, blue: 0.89, alpha: 0.60))
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+        LinearGradient(colors: [surfaceColor, surfaceColor], startPoint: .top, endPoint: .bottom)
     }
 
     static func tintedCardStroke(_ tint: Color) -> LinearGradient {
-        LinearGradient(
-            colors: [
-                adaptive(dark: UIColor.white.withAlphaComponent(0.34), light: UIColor.white.withAlphaComponent(0.98)),
-                tint.opacity(0.26),
-                adaptive(dark: UIColor.white.withAlphaComponent(0.06), light: UIColor(red: 0.48, green: 0.60, blue: 0.54, alpha: 0.34))
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+        LinearGradient(colors: [separatorColor, separatorColor], startPoint: .top, endPoint: .bottom)
     }
 }
 
 struct GlassBackdrop: View {
     var tint: Color = GlassTheme.accent
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            let isDark = colorScheme == .dark
-            ZStack {
-                LinearGradient(
-                    colors: isDark
-                        ? [
-                            Color(red: 0.025, green: 0.042, blue: 0.036),
-                            Color(red: 0.014, green: 0.022, blue: 0.024),
-                            Color.black
-                        ]
-                        : [
-                            Color(red: 0.93, green: 0.97, blue: 0.95),
-                            Color(red: 0.86, green: 0.94, blue: 0.92),
-                            Color(red: 0.96, green: 0.98, blue: 0.97)
-                        ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                // 右上角绿色光晕
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                tint.opacity(isDark ? 0.34 : 0.22),
-                                tint.opacity(isDark ? 0.10 : 0.05),
-                                .clear
-                            ],
-                            center: .center,
-                            startRadius: 2,
-                            endRadius: w * 0.72
-                        )
-                    )
-                    .frame(width: w * 1.5, height: w * 1.5)
-                    .offset(x: w * 0.42, y: -h * 0.24)
-                // 左下角冷色光晕
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                Color(red: 0.24, green: 0.42, blue: 1.0).opacity(isDark ? 0.22 : 0.12),
-                                .clear
-                            ],
-                            center: .center,
-                            startRadius: 2,
-                            endRadius: w * 0.62
-                        )
-                    )
-                    .frame(width: w * 1.3, height: w * 1.3)
-                    .offset(x: -w * 0.52, y: h * 0.26)
-                // 玻璃斜向反光
-                LinearGradient(
-                    colors: [
-                        .clear,
-                        Color.white.opacity(isDark ? 0.055 : 0.42),
-                        Color.white.opacity(isDark ? 0.02 : 0.16),
-                        .clear
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(width: w * 0.36, height: h * 1.35)
-                .rotationEffect(.degrees(24))
-                .offset(x: w * 0.12, y: -h * 0.06)
-            }
-            .frame(width: w, height: h)
-            .clipped()
+        GlassTheme.groupedBackgroundColor
             .ignoresSafeArea()
-        }
-        .ignoresSafeArea()
     }
 }
 
 struct GlassCardModifier: ViewModifier {
-    var cornerRadius: CGFloat = 22
+    var cornerRadius: CGFloat = 18
     var tint: Color = .white
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         content
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(GlassTheme.cardFill)
-                    .background(
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(GlassTheme.cardUnderlay)
-                    )
+                    .fill(GlassTheme.surfaceColor)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: [
-                                GlassTheme.glassHighlightColor,
-                                GlassTheme.glassSoftColor,
-                                tint.opacity(0.18)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
+                    .stroke(GlassTheme.separatorColor, lineWidth: 0.5)
+            )
+            .shadow(
+                color: Color.black.opacity(colorScheme == .dark ? 0.0 : 0.045),
+                radius: 8,
+                x: 0,
+                y: 2
             )
     }
 }
 
 extension View {
-    func glassCard(cornerRadius: CGFloat = 22, tint: Color = .white) -> some View {
+    func glassCard(cornerRadius: CGFloat = 18, tint: Color = .white) -> some View {
         modifier(GlassCardModifier(cornerRadius: cornerRadius, tint: tint))
     }
 
@@ -294,11 +155,11 @@ extension View {
 
 struct GlassRowBackground: View {
     var body: some View {
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .fill(GlassTheme.cardFill)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(GlassTheme.surfaceColor)
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(GlassTheme.hairline, lineWidth: 0.8)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(GlassTheme.separatorColor, lineWidth: 0.5)
             )
     }
 }

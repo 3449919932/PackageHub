@@ -523,6 +523,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    suspend fun fetchNetdiskRelease(repo: Repo): Result<Release?> {
+        return try {
+            Result.success(Api.releaseByTag(_token.value, repo.owner, repo.repoName, "netdisk"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is ApiException && e.statusCode == 401) handleUnauthorized()
+            Result.failure(e)
+        }
+    }
+
     // ==================== 软件源 ====================
 
     private fun loadSources() {
@@ -759,6 +770,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             dest = dest,
             expectedSha256 = asset.expectedSha256,
             mime = mimeForFile(asset.name)
+        )
+    }
+
+    fun repoZipKey(repo: Repo): String = "repozip:${repo.fullName}"
+
+    fun downloadRepoZip(repo: Repo) {
+        val t = _token.value
+        if (t.isNullOrBlank()) {
+            setDownload(
+                repoZipKey(repo),
+                DownloadState(key = repoZipKey(repo), fileName = "源码.zip", status = DownloadStatus.FAILED, message = "请先登录 GitHub")
+            )
+            return
+        }
+        val key = repoZipKey(repo)
+        if (_downloads.value[key]?.status == DownloadStatus.RUNNING) return
+        val ctx = getApplication<Application>()
+        val branch = repo.defaultBranch?.takeIf { it.isNotBlank() } ?: "main"
+        val fileName = "${safeFileName(repo.repoName)}-${safeFileName(branch)}.zip"
+        val dest = File(File(downloadsRoot(ctx), "repos"), fileName)
+        val url = "${Api.API_BASE}/repos/${repo.owner}/${repo.repoName}/zipball/${android.net.Uri.encode(branch)}"
+        val headers = Api.releaseAssetDownloadHeaders(t)
+        startDownload(
+            key = key,
+            fileName = fileName,
+            url = url,
+            headers = headers,
+            dest = dest,
+            expectedSha256 = null,
+            mime = "application/zip"
         )
     }
 

@@ -310,6 +310,12 @@ object Api {
         return list
     }
 
+    suspend fun releaseByTag(token: String?, owner: String, repo: String, tag: String): Release? {
+        val res = apiGet("/repos/${enc(owner)}/${enc(repo)}/releases/tags/${enc(tag)}", token, allow404 = true)
+        if (res.code == 404) return null
+        return parseRelease(JSONObject(res.text()))
+    }
+
     suspend fun readme(token: String?, owner: String, repo: String): String? {
         val res = apiGet(
             "/repos/${enc(owner)}/${enc(repo)}/readme",

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.packagehub.app.ui.AppLockScreen
 import com.packagehub.app.ui.ExploreScreen
 import com.packagehub.app.ui.LoginScreen
+import com.packagehub.app.ui.NetdiskScreen
 import com.packagehub.app.ui.PackageHubTheme
 import com.packagehub.app.ui.ProjectDetailScreen
 import com.packagehub.app.ui.ProjectsScreen
@@ -69,6 +70,7 @@ private data class TabItem(val label: String, val emoji: String)
 private val tabs = listOf(
     TabItem("项目", "📦"),
     TabItem("软件源", "📚"),
+    TabItem("网盘", "☁️"),
     TabItem("发现", "🌐"),
     TabItem("设置", "⚙️")
 )
@@ -173,7 +175,11 @@ fun AppRoot(vm: AppViewModel) {
                             vm = vm,
                             onOpenSource = { selectedSource = it }
                         )
-                        2 -> ExploreScreen(
+                        2 -> NetdiskScreen(
+                            vm = vm,
+                            onLogin = { showLogin = true }
+                        )
+                        3 -> ExploreScreen(
                             vm = vm,
                             onOpenPublic = { publicTarget = it }
                         )

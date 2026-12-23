@@ -37,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -127,9 +128,9 @@ fun SettingsScreen(
     }
     val currentVersion = remember {
         try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.3"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.4"
         } catch (_: Exception) {
-            "1.0.3"
+            "1.0.4"
         }
     }
     var updateChecking by remember { mutableStateOf(false) }
@@ -176,6 +177,12 @@ fun SettingsScreen(
             } finally {
                 updateChecking = false
             }
+        }
+    }
+
+    LaunchedEffect(token) {
+        if (!token.isNullOrBlank() && updateMessage == null && updateError == null && !updateChecking) {
+            checkForUpdate()
         }
     }
 
@@ -502,7 +509,7 @@ fun SettingsScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingRow(
                             title = "关于 PackageHub",
-                            subtitle = "Android 版 v1.0.3",
+                            subtitle = "Android 版 v1.0.4",
                             onClick = { showAbout = true }
                         )
                     }
@@ -601,7 +608,7 @@ fun SettingsScreen(
             title = { Text("关于 PackageHub") },
             text = {
                 Text(
-                    text = "PackageHub Android 版 v1.0.3\n\n管理 GitHub 项目、查看说明与源码、下载安装 Release 附件、浏览软件源和发现开源项目。\n\n作者：大飞鱼 © 2026",
+                    text = "PackageHub Android 版 v1.0.4\n\n管理 GitHub 项目、查看说明与源码、下载安装 Release 附件、浏览软件源和发现开源项目。\n\n作者：大飞鱼 © 2026",
                     fontSize = 13.sp,
                     lineHeight = 20.sp
                 )
@@ -724,13 +731,15 @@ fun SettingsScreen(
 }
 
 private fun helpText(): String = """
-• 项目：登录 GitHub 后可查看自己的全部仓库，支持本地搜索和「全部 / 私有 / 公开」筛选；点进项目可查看说明（README）、逐层浏览源码与文件、编辑文本文件 / README / 项目描述，也可以查看 Release。
+• 项目：登录 GitHub 后可查看自己的全部仓库，支持本地搜索和「全部 / 私有 / 公开」筛选；点进项目可查看说明（README）、逐层只读浏览源码与文件、下载项目源码 ZIP，并下载安装 Release 附件。
 • Release 下载安装：点「下载 APK」下载安装包；下载完成后点「安装」，首次需要允许 PackageHub「安装未知应用」。其他格式文件可点「分享 / 打开」。
 • 软件源：用于添加越狱源（Sileo / Cydia 等）或其他提供 Packages / Packages.gz 的第三方源；首次启动预置了「大飞鱼源」，可删除或自行添加。同步后可搜索包名、查看版本/架构标签并下载。
 • 发现开源：输入关键词搜索公开仓库，或粘贴 GitHub 链接 / owner/repo 直接打开，可查看仓库信息、顶层文件、README 和 Release 附件。
 • 登录：使用 GitHub 官方 Device Flow，验证码只在浏览器中授权，令牌仅保存在本机；可在设置里退出登录或更换 OAuth Client ID。
 • 下载校验：设置里默认开启「下载后自动校验 SHA256」，源或 Release 提供摘要时会自动核对文件完整性。
+• 网盘：读取指定仓库的 netdisk Release，只提供文件查看和下载，不提供上传或删除。
 • 配置备份与应用锁：设置里可以导出 / 导入软件源与设置项（不包含登录令牌），也可以设置 4-8 位数字 PIN 应用锁。
+• 应用更新：设置页会自动检查新版本，找到新 APK 后可直接在 App 内下载并拉起安装覆盖更新。
 """.trimIndent()
 
 private fun parseVersionNumbers(text: String): List<Int> {

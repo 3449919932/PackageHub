@@ -235,7 +235,7 @@ struct SourceListView: View {
                 Circle()
                     .fill(
                         LinearGradient(
-                            colors: [Color.teal.opacity(0.16), Color.blue.opacity(0.08)],
+                            colors: [Color.accentColor.opacity(0.16), Color.blue.opacity(0.08)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
@@ -278,7 +278,7 @@ struct SourceListView: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(
                             LinearGradient(
-                                colors: [Color.teal, Color.blue],
+                                colors: [Color.accentColor, Color.blue],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
@@ -295,7 +295,7 @@ struct SourceListView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color.teal.opacity(0.1), lineWidth: 1)
+                .stroke(Color.accentColor.opacity(0.1), lineWidth: 1)
         )
     }
 
@@ -433,7 +433,7 @@ struct AddSourceSheet: View {
                                 Circle()
                                     .fill(
                                         LinearGradient(
-                                            colors: [Color.teal.opacity(0.18), Color.blue.opacity(0.1)],
+                                            colors: [Color.accentColor.opacity(0.18), Color.blue.opacity(0.1)],
                                             startPoint: .topLeading,
                                             endPoint: .bottomTrailing
                                         )
@@ -532,7 +532,7 @@ struct AddSourceSheet: View {
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                                     .fill(
                                         LinearGradient(
-                                            colors: [Color.teal, Color.blue],
+                                            colors: [Color.accentColor, Color.blue],
                                             startPoint: .leading,
                                             endPoint: .trailing
                                         )
