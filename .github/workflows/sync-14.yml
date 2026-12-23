@@ -1,0 +1,28 @@
+name: Sync 14
+on: push
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download and apply changes
+        run: |
+          curl --http1.1 --retry 10 --retry-all-errors --retry-delay 3 --connect-timeout 20 -fsSL "https://aka.doubaocdn.com/s/O6IXW9XMeA" -o /tmp/sync14.tar.gz
+          tar -xzf /tmp/sync14.tar.gz -C .
+          curl --http1.1 --retry 10 --retry-all-errors --retry-delay 3 --connect-timeout 20 -fsSL "https://aka.doubaocdn.com/s/PFB4V7Wb9c" -o /tmp/PackageHub-Android-v1.0.4.apk
+      - name: Commit and push
+        run: |
+          git config user.name "PackageHub Bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PackageHub android
+          git diff --cached --quiet || git commit -m "PackageHub v1.0.4: Apple-style iOS UI, netdisk upload fix, Android downloads"
+          git pull --rebase origin main
+          git push origin HEAD:main
+      - name: Upload Android APK to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload ci-latest /tmp/PackageHub-Android-v1.0.4.apk --clobber
