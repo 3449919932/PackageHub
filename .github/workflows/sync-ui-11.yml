@@ -1,0 +1,34 @@
+name: Sync UI 11
+
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-ui-11.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download updated files
+        run: |
+          set -e
+          curl -fsSL 'https://aka.doubaocdn.com/s/w625ViIEgB' -o PackageHub.xcodeproj/project.pbxproj
+          curl -fsSL 'https://aka.doubaocdn.com/s/iZvaI6rzor' -o PackageHub/Services/SourceStores.swift
+          curl -fsSL 'https://aka.doubaocdn.com/s/iVbCY3ez8Z' -o PackageHub/Services/FileImportService.swift
+          curl -fsSL 'https://aka.doubaocdn.com/s/R8u3jFLXUu' -o PackageHub/Services/DocumentPickerService.swift
+          curl -fsSL 'https://aka.doubaocdn.com/s/qqEpS50MKY' -o PackageHub/Views/Components.swift
+          curl -fsSL 'https://aka.doubaocdn.com/s/ZEv582NN7D' -o PackageHub/Views/SourceViews.swift
+          curl -fsSL 'https://aka.doubaocdn.com/s/leN3kGTKp3' -o PackageHub/Views/RepoDetailView.swift
+          curl -fsSL 'https://aka.doubaocdn.com/s/fO7NfHiygt' -o PackageHub/Views/RepoListView.swift
+          ls -l PackageHub.xcodeproj/project.pbxproj PackageHub/Services/SourceStores.swift PackageHub/Services/FileImportService.swift PackageHub/Services/DocumentPickerService.swift PackageHub/Views/*.swift
+      - name: Commit and push
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'fix(app): decouple file import and fix document picker'
+          git push
