@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 import UIKit
 import AVFoundation
 import QuickLook
@@ -722,7 +721,6 @@ struct NetdiskView: View {
     @State private var loadingAssets = false
     @State private var errorMessage: String?
 
-    @State private var showImporter = false
     @State private var showAllRecent = false
     @State private var uploading = false
     @State private var uploadingName: String?
@@ -877,21 +875,6 @@ struct NetdiskView: View {
             }
             .sheet(item: $shareItem) { item in
                 ShareSheet(items: [item.url])
-            }
-            .fileImporter(
-                isPresented: $showImporter,
-                allowedContentTypes: [.data],
-                allowsMultipleSelection: true
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    handlePicked(urls)
-                case .failure(let error):
-                    let ns = error as NSError
-                    if ns.code != NSUserCancelledError {
-                        uploadError = "选择文件失败：\(error.localizedDescription)"
-                    }
-                }
             }
             .alert("新建私有仓库当网盘", isPresented: $showNewRepoAlert) {
                 TextField("仓库名（如 Files）", text: $newRepoName)
@@ -1090,7 +1073,9 @@ struct NetdiskView: View {
         Button {
             uploadError = nil
             statusMessage = nil
-            showImporter = true
+            DocumentPickerService.pickFiles(allowsMultipleSelection: true) { urls in
+                handlePicked(urls)
+            }
         } label: {
             HStack(spacing: 14) {
                 ZStack {
@@ -1275,7 +1260,9 @@ struct NetdiskView: View {
             Button {
                 uploadError = nil
                 statusMessage = nil
-                showImporter = true
+                DocumentPickerService.pickFiles(allowsMultipleSelection: true) { urls in
+                    handlePicked(urls)
+                }
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "square.and.arrow.up")

@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 // MARK: - 玻璃主题（深色/浅色自适应 + 荧光绿点缀）
 
@@ -359,37 +358,4 @@ struct VerifyBadge: View {
     }
 }
 
-/// 通用文件选择器（UIKit 实现，避免 SwiftUI fileImporter 用 .item 时文件全部变灰的问题）。
-/// 使用 asCopy: true，选中的文件会被复制到 App 的 tmp 目录，拿到的 URL 无需安全作用域即可直接读。
-struct AnyFilePicker: UIViewControllerRepresentable {
-    let allowedTypes: [UTType]
-    var allowsMultiple: Bool = false
-    var onPick: ([URL]) -> Void
-    var onCancel: (() -> Void)? = nil
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let vc = UIDocumentPickerViewController(forOpeningContentTypes: allowedTypes, asCopy: true)
-        vc.allowsMultipleSelection = allowsMultiple
-        vc.delegate = context.coordinator
-        return vc
-    }
-
-    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
-
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let parent: AnyFilePicker
-        init(_ parent: AnyFilePicker) { self.parent = parent }
-
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            parent.onPick(urls)
-        }
-
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            DispatchQueue.main.async {
-                self.parent.onCancel?()
-            }
-        }
-    }
-}

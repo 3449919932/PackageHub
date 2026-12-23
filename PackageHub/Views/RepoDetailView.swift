@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 enum RepoDetailSheet: Identifiable {
     case share(URL)
@@ -771,7 +770,7 @@ struct SourceZipUploadSheet: View {
     @EnvironmentObject var auth: AuthManager
     @Environment(\.dismiss) private var dismiss
 
-    @State private var showPicker = false
+    @State private var importing = false
     @State private var pickedURL: URL?
     @State private var pickedName = ""
     @State private var pickedSize: Int64 = 0
@@ -790,11 +789,13 @@ struct SourceZipUploadSheet: View {
                         .foregroundColor(.secondary)
                     Button {
                         errorText = nil
-                        showPicker = true
+                        DocumentPickerService.pickFiles(allowsMultipleSelection: false) { urls in
+                            handlePickedZip(urls)
+                        }
                     } label: {
-                        Label(pickedName.isEmpty ? "选择 zip 文件" : pickedName, systemImage: "doc.zipper")
+                        Label(importing ? "正在读取…" : (pickedName.isEmpty ? "选择 zip 文件" : pickedName), systemImage: "doc.zipper")
                     }
-                    .disabled(working)
+                    .disabled(working || importing)
                     if !pickedName.isEmpty {
                         Text("大小：\(Fmt.bytes(pickedSize))")
                             .font(.caption)
@@ -805,7 +806,7 @@ struct SourceZipUploadSheet: View {
                     } label: {
                         Label(working ? "正在处理…" : "上传并自动解压", systemImage: "arrow.up.doc")
                     }
-                    .disabled(working || pickedURL == nil)
+                    .disabled(working || importing || pickedURL == nil)
                 }
 
                 if working || statusText != nil || errorText != nil {
@@ -834,28 +835,42 @@ struct SourceZipUploadSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("关闭") { dismiss() }
-                        .disabled(working)
+                    Button("关闭") {
+                        if let url = pickedURL {
+                            FileImportService.removeTemporaryFiles([url])
+                        }
+                        dismiss()
+                    }
+                    .disabled(working || importing)
                 }
             }
-            .sheet(isPresented: $showPicker) {
-                AnyFilePicker(
-                    allowedTypes: [.data],
-                    allowsMultiple: false,
-                    onPick: { urls in
-                        showPicker = false
-                        guard let url = urls.first else { return }
-                        pickedURL = url
-                        pickedName = url.lastPathComponent
-                        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-                        pickedSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-                        errorText = nil
-                        statusText = nil
-                    },
-                    onCancel: {
-                        showPicker = false
-                    }
-                )
+            .interactiveDismissDisabled(working || importing)
+        }
+    }
+
+    private func handlePickedZip(_ urls: [URL]) {
+        guard let url = urls.first else { return }
+        let name = url.lastPathComponent
+        guard name.lowercased().hasSuffix(".zip") else {
+            errorText = "只能上传 .zip 文件（选中的是 \(name)）"
+            return
+        }
+        importing = true
+        errorText = nil
+        statusText = nil
+        Task {
+            let copied = await FileImportService.copyToTemporary(from: [url])
+            await MainActor.run {
+                importing = false
+                guard let local = copied.urls.first else {
+                    let failed = copied.failedNames.joined(separator: "、")
+                    errorText = failed.isEmpty ? "读取所选文件失败" : "读取文件失败：\(failed)"
+                    return
+                }
+                pickedURL = local
+                pickedName = local.lastPathComponent
+                let attrs = try? FileManager.default.attributesOfItem(atPath: local.path)
+                pickedSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
             }
         }
     }
@@ -874,9 +889,7 @@ struct SourceZipUploadSheet: View {
         let scoped = url.startAccessingSecurityScopedResource()
         defer {
             if scoped { url.stopAccessingSecurityScopedResource() }
-            if url.path.hasPrefix(NSTemporaryDirectory()) {
-                try? FileManager.default.removeItem(at: url)
-            }
+            FileImportService.removeTemporaryFiles([url])
         }
 
         do {
@@ -959,7 +972,7 @@ struct NewReleaseSheet: View {
     @State private var notes = ""
     @State private var prerelease = false
     @State private var files: [URL] = []
-    @State private var showPicker = false
+    @State private var importingFiles = false
     @State private var publishing = false
     @State private var progressText: String?
     @State private var errorText: String?
@@ -986,11 +999,13 @@ struct NewReleaseSheet: View {
 
                 Section(header: Text("Release 附件（ipa / deb / zip 等，可多选）")) {
                     Button {
-                        showPicker = true
+                        DocumentPickerService.pickFiles(allowsMultipleSelection: true) { urls in
+                            handlePickedReleaseFiles(urls)
+                        }
                     } label: {
-                        Label("选择要上传的文件", systemImage: "paperclip")
+                        Label(importingFiles ? "正在导入文件…" : "选择要上传的文件", systemImage: "paperclip")
                     }
-                    .disabled(publishing)
+                    .disabled(publishing || importingFiles)
                     ForEach(files.indices, id: \.self) { idx in
                         HStack(spacing: 8) {
                             Image(systemName: "doc")
@@ -1000,13 +1015,14 @@ struct NewReleaseSheet: View {
                                 .lineLimit(1)
                             Spacer()
                             Button(role: .destructive) {
-                                files.remove(at: idx)
+                                let removed = files.remove(at: idx)
+                                FileImportService.removeTemporaryFiles([removed])
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundColor(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .disabled(publishing)
+                            .disabled(publishing || importingFiles)
                         }
                     }
                 }
@@ -1040,7 +1056,7 @@ struct NewReleaseSheet: View {
                             Spacer()
                         }
                     }
-                    .disabled(publishing || trimmedTag.isEmpty)
+                    .disabled(publishing || importingFiles || trimmedTag.isEmpty)
                 }
             }
             .navigationTitle("新建 Release")
@@ -1051,33 +1067,38 @@ struct NewReleaseSheet: View {
                         cleanupFiles()
                         dismiss()
                     }
-                    .disabled(publishing)
+                    .disabled(publishing || importingFiles)
                 }
             }
-            .sheet(isPresented: $showPicker) {
-                AnyFilePicker(
-                    allowedTypes: [.data],
-                    allowsMultiple: true,
-                    onPick: { urls in
-                        showPicker = false
-                        for u in urls {
-                            if !files.contains(where: { $0.lastPathComponent == u.lastPathComponent }) {
-                                files.append(u)
-                            }
-                        }
-                    },
-                    onCancel: {
-                        showPicker = false
+            .interactiveDismissDisabled(publishing || importingFiles)
+        }
+    }
+
+    private func handlePickedReleaseFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        importingFiles = true
+        errorText = nil
+        Task {
+            let copied = await FileImportService.copyToTemporary(from: urls)
+            await MainActor.run {
+                importingFiles = false
+                for url in copied.urls {
+                    if files.contains(where: { $0.lastPathComponent == url.lastPathComponent }) {
+                        FileImportService.removeTemporaryFiles([url])
+                    } else {
+                        files.append(url)
                     }
-                )
+                }
+                if !copied.failedNames.isEmpty {
+                    errorText = "部分文件导入失败：\(copied.failedNames.joined(separator: "、"))"
+                }
             }
         }
     }
 
     private func cleanupFiles() {
-        for url in files where url.path.hasPrefix(NSTemporaryDirectory()) {
-            try? FileManager.default.removeItem(at: url)
-        }
+        FileImportService.removeTemporaryFiles(files)
+        files.removeAll()
     }
 
     private func publish() async {
@@ -1118,9 +1139,7 @@ struct NewReleaseSheet: View {
                         fileSize: size
                     )
                     if scoped { url.stopAccessingSecurityScopedResource() }
-                    if url.path.hasPrefix(NSTemporaryDirectory()) {
-                        try? FileManager.default.removeItem(at: url)
-                    }
+                    FileImportService.removeTemporaryFiles([url])
                 } catch {
                     if scoped { url.stopAccessingSecurityScopedResource() }
                     throw error
