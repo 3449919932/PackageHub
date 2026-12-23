@@ -945,7 +945,7 @@ struct DownloadedFilesView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("还没有已下载的文件").font(.headline)
-                        Text("在项目或软件源里下载的 deb / ipa 会保存在这里，可左滑删除单个文件。")
+                        Text("在项目、网盘或软件源里下载的 deb / ipa / 源码 zip 会保存在这里，可左滑删除单个文件。")
                             .font(.footnote)
                             .foregroundColor(.secondary)
                     }
@@ -988,7 +988,7 @@ struct DownloadedFilesView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会删除所有已下载的 deb / ipa 文件，共 \(items.count) 个，不能恢复。")
+            Text("会删除所有已下载的 deb / ipa / 源码 zip 文件，共 \(items.count) 个，不能恢复。")
         }
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
@@ -1009,6 +1009,7 @@ struct DownloadedFileRow: View {
         switch ext {
         case "ipa": return "shippingbox.fill"
         case "deb": return "cube.fill"
+        case "zip": return "doc.zipper"
         default: return "doc.fill"
         }
     }
@@ -1017,6 +1018,7 @@ struct DownloadedFileRow: View {
         switch ext {
         case "ipa": return .blue
         case "deb": return .purple
+        case "zip": return GlassTheme.accent
         default: return .gray
         }
     }

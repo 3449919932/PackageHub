@@ -34,6 +34,7 @@ struct RepoDetailView: View {
     @EnvironmentObject var auth: AuthManager
     @EnvironmentObject var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject var dm = DownloadManager.shared
 
     @State private var releases: [Release] = []
     @State private var loading = false
@@ -205,11 +206,20 @@ struct RepoDetailView: View {
         }
     }
 
+    private var sourceZipKey: String { "repo-source-\(repo.id)" }
+    private var sourceZipState: DownloadState? { dm.states[sourceZipKey] }
+    private var sourceZipURL: URL? { dm.localURL(for: sourceZipKey) }
+    private var sourceZipError: String? {
+        if let st = sourceZipState, case .failed(let msg) = st.phase { return msg }
+        return nil
+    }
+
     private var sourceSection: some View {
-        Section(header: Text("源码与文件"), footer: Text("可以像文件管理器一样逐层浏览仓库全部文件，也能在这里直接管理 README 和源码 zip。")) {
+        Section(header: Text("源码与文件"), footer: Text("可以像文件管理器一样逐层浏览仓库全部文件，也可以下载默认分支源码 ZIP（保存在「设置 → 已下载文件」）。")) {
             NavigationLink(destination: RepoSourceBrowserView(repo: repo)) {
                 Label("浏览全部源码和文件", systemImage: "folder")
             }
+            sourceZipRow
             Button {
                 activeSheet = .editReadme
             } label: {
@@ -221,6 +231,49 @@ struct RepoDetailView: View {
                 Label("上传源码 zip（自动解压）", systemImage: "doc.zipper")
             }
         }
+    }
+
+    @ViewBuilder
+    private var sourceZipRow: some View {
+        if let url = sourceZipURL {
+            HStack(spacing: 10) {
+                Label("源码 ZIP 已下载", systemImage: "checkmark.circle.fill")
+                    .foregroundColor(.green)
+                    .font(.subheadline)
+                Spacer()
+                Button("分享") { activeSheet = .share(url) }
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.borderless)
+            }
+        } else if let st = sourceZipState, st.phase == .downloading {
+            VStack(alignment: .leading, spacing: 6) {
+                ProgressView(value: st.progress)
+                Text("正在下载源码 ZIP \(Int(st.progress * 100))%")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .padding(.vertical, 2)
+        } else if let err = sourceZipError {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("源码下载失败：\(err)", systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundColor(.red)
+                Button("重试下载源码 ZIP") { startSourceZip() }
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.borderless)
+            }
+        } else {
+            Button {
+                startSourceZip()
+            } label: {
+                Label("下载源码 ZIP", systemImage: "arrow.down.doc")
+            }
+        }
+    }
+
+    private func startSourceZip() {
+        guard let token = auth.token else { return }
+        _ = dm.startRepoArchive(repo: repo, token: token)
     }
 
     private var headerSection: some View {

@@ -205,13 +205,13 @@ struct RepoListView: View {
             Image(systemName: icon)
             Text(title)
         }
-        .font(.caption.weight(.semibold))
-        .foregroundColor(GlassTheme.heroText)
+        .font(.subheadline.weight(.semibold))
+        .foregroundColor(GlassTheme.accent)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
+        .padding(.vertical, 11)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(GlassTheme.heroButtonFill)
+                .fill(GlassTheme.accent.opacity(0.10))
         )
     }
 
@@ -264,11 +264,11 @@ struct RepoListView: View {
         VStack(spacing: 14) {
             ZStack {
                 Circle()
-                    .fill(Color.indigo.opacity(0.1))
+                    .fill(GlassTheme.accent.opacity(0.12))
                     .frame(width: 72, height: 72)
                 Image(systemName: "shippingbox.fill")
                     .font(.system(size: 28, weight: .semibold))
-                    .foregroundColor(.indigo)
+                    .foregroundColor(GlassTheme.accent)
             }
             VStack(spacing: 5) {
                 Text("还没有项目")
@@ -291,7 +291,7 @@ struct RepoListView: View {
                 .padding(.vertical, 13)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.indigo)
+                        .fill(GlassTheme.accent)
                 )
             }
             .buttonStyle(NetdiskPressStyle())
@@ -310,7 +310,7 @@ struct RepoListView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color.indigo.opacity(0.1), lineWidth: 1)
+                .stroke(Color.clear, lineWidth: 0)
         )
     }
 
@@ -1080,13 +1080,7 @@ struct NetdiskView: View {
             HStack(spacing: 14) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.blue, Color.cyan.opacity(0.85)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                        .fill(GlassTheme.accent)
                         .frame(width: 46, height: 46)
                     Image(systemName: "arrow.up.doc.fill")
                         .font(.system(size: 19, weight: .semibold))
@@ -1113,7 +1107,7 @@ struct NetdiskView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(GlassTheme.accent.opacity(0.28), lineWidth: 1)
+                    .stroke(Color.clear, lineWidth: 0)
             )
         }
         .buttonStyle(NetdiskPressStyle())
@@ -1227,13 +1221,7 @@ struct NetdiskView: View {
         VStack(spacing: 16) {
             ZStack {
                 Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.blue.opacity(0.16), Color.cyan.opacity(0.08)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .fill(GlassTheme.accent.opacity(0.12))
                     .frame(width: 88, height: 88)
                 Image(systemName: "tray.and.arrow.up.fill")
                     .font(.system(size: 34, weight: .semibold))
@@ -1274,13 +1262,7 @@ struct NetdiskView: View {
                 .padding(.vertical, 13)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.blue, Color(red: 0.12, green: 0.56, blue: 0.98)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
+                        .fill(GlassTheme.accent)
                 )
             }
             .buttonStyle(NetdiskPressStyle())
@@ -1293,10 +1275,7 @@ struct NetdiskView: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(GlassTheme.cardFill)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color.blue.opacity(0.1), lineWidth: 1)
-        )
+
     }
 
     private var categoriesSection: some View {
@@ -3099,7 +3078,7 @@ struct PublicRepoDetailView: View {
             HStack(spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .fill(GlassTheme.accent)
                         .frame(width: 42, height: 42)
                     Image(systemName: repo.isPrivate ? "lock.fill" : "shippingbox.fill")
                         .font(.system(size: 17, weight: .semibold))

@@ -52,7 +52,7 @@ enum GlassTheme {
         endPoint: .bottom
     )
     static let cardStroke = LinearGradient(
-        colors: [separatorColor, separatorColor],
+        colors: [Color.clear, Color.clear],
         startPoint: .top,
         endPoint: .bottom
     )
@@ -78,9 +78,9 @@ enum GlassTheme {
 
     /// 主按钮 / 入口：系统蓝
     static let greenGlass = LinearGradient(
-        colors: [accent, accentDeep],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
+        colors: [accent, accent],
+        startPoint: .top,
+        endPoint: .bottom
     )
 
     static let cardUnderlay = Color.clear
@@ -125,13 +125,9 @@ struct GlassCardModifier: ViewModifier {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(GlassTheme.surfaceColor)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(GlassTheme.separatorColor, lineWidth: 0.5)
-            )
             .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? 0.0 : 0.045),
-                radius: 8,
+                color: Color.black.opacity(colorScheme == .dark ? 0.0 : 0.04),
+                radius: 7,
                 x: 0,
                 y: 2
             )

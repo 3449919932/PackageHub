@@ -760,6 +760,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val ctx = getApplication<Application>()
         val dest = File(File(downloadsRoot(ctx), "releases"), safeFileName(asset.name))
+        dest.parentFile?.mkdirs()
         val url = "${Api.API_BASE}/repos/${repo.owner}/${repo.repoName}/releases/assets/${asset.id}"
         val headers = Api.releaseAssetDownloadHeaders(_token.value)
         startDownload(
@@ -790,6 +791,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val branch = repo.defaultBranch?.takeIf { it.isNotBlank() } ?: "main"
         val fileName = "${safeFileName(repo.repoName)}-${safeFileName(branch)}.zip"
         val dest = File(File(downloadsRoot(ctx), "repos"), fileName)
+        dest.parentFile?.mkdirs()
         val url = "${Api.API_BASE}/repos/${repo.owner}/${repo.repoName}/zipball/${android.net.Uri.encode(branch)}"
         val headers = Api.releaseAssetDownloadHeaders(t)
         startDownload(
@@ -817,6 +819,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val dir = File(downloadsRoot(ctx), "sources/${source.id.take(8)}")
         val name = safeFileName(pkg.filename)
         val dest = File(dir, name)
+        dest.parentFile?.mkdirs()
         val url = normalizeBaseUrl(source.baseUrl) + "/" + pkg.filename.trimStart('/')
         startDownload(
             key = key,

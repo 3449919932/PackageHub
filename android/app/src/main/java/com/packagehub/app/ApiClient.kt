@@ -660,7 +660,13 @@ object Api {
             val total = conn.contentLengthLong
             val digest = MessageDigest.getInstance("SHA-256")
             var read = 0L
+            dest.parentFile?.let { dir ->
+                if (!dir.exists() && !dir.mkdirs()) {
+                    throw ApiException(0, "无法创建下载目录：${dir.absolutePath}")
+                }
+            }
             val tmp = File(dest.absolutePath + ".part")
+            if (tmp.exists()) tmp.delete()
             conn.inputStream.use { input ->
                 FileOutputStream(tmp).use { out ->
                     val buf = ByteArray(64 * 1024)

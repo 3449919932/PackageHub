@@ -86,6 +86,7 @@ fun SettingsScreen(
     var showClientDialog by remember { mutableStateOf(false) }
     var configMessage by remember { mutableStateOf<String?>(null) }
     var showLockDialog by remember { mutableStateOf(false) }
+    var showDownloadsManager by remember { mutableStateOf(false) }
     var pinInput by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
 
@@ -128,9 +129,9 @@ fun SettingsScreen(
     }
     val currentVersion = remember {
         try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.4"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.5"
         } catch (_: Exception) {
-            "1.0.4"
+            "1.0.5"
         }
     }
     var updateChecking by remember { mutableStateOf(false) }
@@ -184,6 +185,16 @@ fun SettingsScreen(
         if (!token.isNullOrBlank() && updateMessage == null && updateError == null && !updateChecking) {
             checkForUpdate()
         }
+    }
+
+    val localDownloadSummary = remember(showDownloadsManager, downloads.values.count { it.status == DownloadStatus.DONE }) {
+        val items = listDownloadedFiles(context)
+        items.size to items.sumOf { it.size }
+    }
+
+    if (showDownloadsManager) {
+        DownloadsManagerScreen(onBack = { showDownloadsManager = false })
+        return
     }
 
     Scaffold(
@@ -320,6 +331,12 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
+                        SettingRow(
+                            title = "下载管理",
+                            subtitle = "已下载 ${localDownloadSummary.first} 个文件 · ${formatBytes(localDownloadSummary.second)}",
+                            onClick = { showDownloadsManager = true }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SwitchRow(
                             title = "下载后自动校验 SHA256",
                             checked = autoVerify,
@@ -509,7 +526,7 @@ fun SettingsScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingRow(
                             title = "关于 PackageHub",
-                            subtitle = "Android 版 v1.0.4",
+                            subtitle = "Android 版 v1.0.5",
                             onClick = { showAbout = true }
                         )
                     }
@@ -608,7 +625,7 @@ fun SettingsScreen(
             title = { Text("关于 PackageHub") },
             text = {
                 Text(
-                    text = "PackageHub Android 版 v1.0.4\n\n管理 GitHub 项目、查看说明与源码、下载安装 Release 附件、浏览软件源和发现开源项目。\n\n作者：大飞鱼 © 2026",
+                    text = "PackageHub Android 版 v1.0.5\n\n管理 GitHub 项目、查看说明与源码、下载安装 Release 附件、浏览软件源和发现开源项目。\n\n作者：大飞鱼 © 2026",
                     fontSize = 13.sp,
                     lineHeight = 20.sp
                 )
@@ -733,6 +750,7 @@ fun SettingsScreen(
 private fun helpText(): String = """
 • 项目：登录 GitHub 后可查看自己的全部仓库，支持本地搜索和「全部 / 私有 / 公开」筛选；点进项目可查看说明（README）、逐层只读浏览源码与文件、下载项目源码 ZIP，并下载安装 Release 附件。
 • Release 下载安装：点「下载 APK」下载安装包；下载完成后点「安装」，首次需要允许 PackageHub「安装未知应用」。其他格式文件可点「分享 / 打开」。
+• 下载管理：设置 → 下载管理可查看全部已下载文件、重新安装 APK、分享/打开或删除本地文件。
 • 软件源：用于添加越狱源（Sileo / Cydia 等）或其他提供 Packages / Packages.gz 的第三方源；首次启动预置了「大飞鱼源」，可删除或自行添加。同步后可搜索包名、查看版本/架构标签并下载。
 • 发现开源：输入关键词搜索公开仓库，或粘贴 GitHub 链接 / owner/repo 直接打开，可查看仓库信息、顶层文件、README 和 Release 附件。
 • 登录：使用 GitHub 官方 Device Flow，验证码只在浏览器中授权，令牌仅保存在本机；可在设置里退出登录或更换 OAuth Client ID。

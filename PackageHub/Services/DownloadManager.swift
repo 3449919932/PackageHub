@@ -254,6 +254,38 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     @discardableResult
+    func startRepoArchive(repo: Repo, token: String) -> String? {
+        let key = "repo-source-\(repo.id)"
+        if let st = states[key], st.phase == .downloading { return key }
+        let branch = (repo.defaultBranch?.isEmpty == false ? repo.defaultBranch! : "main")
+        let encoded = branch.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? branch
+        guard let url = URL(string: "https://api.github.com/repos/\(repo.fullName)/zipball/\(encoded)") else { return nil }
+
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 60 * 60 * 12
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue(AppConfig.apiVersion, forHTTPHeaderField: "X-GitHub-Api-Version")
+        req.setValue("PackageHub", forHTTPHeaderField: "User-Agent")
+
+        let safeRepo = CacheStore.sanitizeFilename(repo.name)
+        let safeBranch = CacheStore.sanitizeFilename(branch)
+        let fileName = "\(safeRepo)-\(safeBranch).zip"
+        let relativePath = "Downloads/\(safeRepo)/\(fileName)"
+        let pending = PendingDownload(
+            key: key,
+            relativePath: relativePath,
+            fileName: fileName,
+            kind: .other,
+            trollStoreURL: nil,
+            expectedSHA256: nil,
+            expectedSize: nil
+        )
+        enqueue(req, pending: pending)
+        return key
+    }
+
+    @discardableResult
     func startSourcePackage(_ pkg: SourcePackage, source: RepoSource) -> String? {
         let base = SourceService.normalizedBase(source.baseUrl)
         let encoded = pkg.filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pkg.filename

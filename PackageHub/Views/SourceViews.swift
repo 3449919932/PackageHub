@@ -114,19 +114,8 @@ struct SourceListView: View {
             }
             .padding(16)
             .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(GlassTheme.greenGlass)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.46), Color.white.opacity(0.10)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(GlassTheme.accent)
             )
         }
         .buttonStyle(NetdiskPressStyle())
@@ -178,16 +167,12 @@ struct SourceListView: View {
                     Text("添加软件源")
                 }
                 .font(.subheadline.weight(.semibold))
-                .foregroundColor(GlassTheme.heroText)
+                .foregroundColor(GlassTheme.accent)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(GlassTheme.heroButtonFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(GlassTheme.heroButtonStroke, lineWidth: 1)
+                        .fill(GlassTheme.accent.opacity(0.10))
                 )
             }
             .buttonStyle(NetdiskPressStyle())
