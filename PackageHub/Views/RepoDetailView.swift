@@ -592,7 +592,7 @@ struct AssetRowView: View {
                 Image(systemName: typeIcon)
                     .foregroundColor(typeColor)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(asset.name)
+                    Text(asset.displayName)
                         .font(.subheadline)
                         .lineLimit(2)
                     HStack(spacing: 6) {

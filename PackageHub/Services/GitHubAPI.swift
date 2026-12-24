@@ -353,11 +353,32 @@ struct GitHubAPI {
     }
 
     /// 上传 Release 资产（任意类型，最大 2GB），走 uploads.github.com，从文件流式上传不占内存。
+    func releaseAssets(owner: String, repo: String, releaseId: Int64) async throws -> [ReleaseAsset] {
+        guard let req = makeRequest(
+            "repos/\(owner)/\(repo)/releases/\(releaseId)/assets",
+            query: [URLQueryItem(name: "per_page", value: "100")]
+        ) else { throw APIError.invalidResponse }
+        let (data, _) = try await perform(req)
+        return try decode([ReleaseAsset].self, from: data)
+    }
+
+    /// 上传成功后响应体为空时，重新查询该 Release 最新资产，避免把已成功的上传误报成失败。
+    private func uploadedAsset(owner: String, repo: String, releaseId: Int64, requestedName: String) async throws -> ReleaseAsset? {
+        let list = try await releaseAssets(owner: owner, repo: repo, releaseId: releaseId)
+        if let matched = list.first(where: { $0.label == requestedName || $0.displayName == requestedName || $0.name == requestedName }) {
+            return matched
+        }
+        return list.max(by: { $0.id < $1.id })
+    }
+
     func uploadReleaseAsset(owner: String, repo: String, releaseId: Int64, fileName: String, fileURL: URL, fileSize: Int64) async throws -> ReleaseAsset {
         guard var comps = URLComponents(string: "https://uploads.github.com/repos/\(owner)/\(repo)/releases/\(releaseId)/assets") else {
             throw APIError.invalidResponse
         }
-        comps.queryItems = [URLQueryItem(name: "name", value: fileName)]
+        comps.queryItems = [
+            URLQueryItem(name: "name", value: fileName),
+            URLQueryItem(name: "label", value: String(fileName.prefix(120)))
+        ]
         guard let url = comps.url else { throw APIError.invalidResponse }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -375,6 +396,21 @@ struct GitHubAPI {
                 let (data, http) = try await BackgroundReleaseUploader.shared.upload(req, fromFile: fileURL)
                 await RateLimitCenter.shared.update(from: http)
                 if (200...299).contains(http.statusCode) {
+                    if !data.isEmpty, let asset = try? decode(ReleaseAsset.self, from: data) {
+                        return asset
+                    }
+                    // 后台上传任务可能拿不到响应体；上传已经成功，用 API 回查最新资产结果。
+                    if let fetched = try? await uploadedAsset(
+                        owner: owner,
+                        repo: repo,
+                        releaseId: releaseId,
+                        requestedName: fileName
+                    ) {
+                        return fetched
+                    }
+                    if data.isEmpty {
+                        throw APIError.http(status: http.statusCode, message: "上传已提交，但读取返回结果失败，请刷新网盘列表确认")
+                    }
                     return try decode(ReleaseAsset.self, from: data)
                 }
                 if http.statusCode == 401 { throw APIError.unauthorized }

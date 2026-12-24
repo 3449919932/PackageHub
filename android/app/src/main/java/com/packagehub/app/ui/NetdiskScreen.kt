@@ -319,7 +319,7 @@ fun NetdiskScreen(
                                     )
                                     Spacer(Modifier.size(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(asset.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(asset.displayName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         Spacer(Modifier.height(2.dp))
                                         Text(formatBytes(asset.size), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -331,7 +331,7 @@ fun NetdiskScreen(
                                     onDownload = { vm.downloadAsset(repo, asset) },
                                     onRetry = { vm.downloadAsset(repo, asset) },
                                     onInstall = install,
-                                    onShare = { path -> shareFile(context, path, asset.name) }
+                                    onShare = { path -> shareFile(context, path, asset.displayName) }
                                 )
                             }
                         }

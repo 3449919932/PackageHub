@@ -475,7 +475,7 @@ private fun ReleaseAssetItem(
             Spacer(Modifier.size(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = asset.name,
+                    text = asset.displayName,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2,
@@ -500,7 +500,7 @@ private fun ReleaseAssetItem(
             onDownload = { vm.downloadAsset(repo, asset) },
             onRetry = { vm.retryAsset(repo, asset) },
             onInstall = onInstall,
-            onShare = { path -> onShare(path, asset.name) }
+            onShare = { path -> onShare(path, asset.displayName) }
         )
     }
 }

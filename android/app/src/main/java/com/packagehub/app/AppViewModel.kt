@@ -754,23 +754,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (asset.id <= 0) {
             setDownload(
                 key,
-                DownloadState(key = key, fileName = asset.name, status = DownloadStatus.FAILED, message = "缺少资产 ID")
+                DownloadState(key = key, fileName = asset.displayName, status = DownloadStatus.FAILED, message = "缺少资产 ID")
             )
             return
         }
         val ctx = getApplication<Application>()
-        val dest = File(File(downloadsRoot(ctx), "releases"), safeFileName(asset.name))
+        val dest = File(File(downloadsRoot(ctx), "releases"), safeFileName(asset.displayName))
         dest.parentFile?.mkdirs()
         val url = "${Api.API_BASE}/repos/${repo.owner}/${repo.repoName}/releases/assets/${asset.id}"
         val headers = Api.releaseAssetDownloadHeaders(_token.value)
         startDownload(
             key = key,
-            fileName = asset.name,
+            fileName = asset.displayName,
             url = url,
             headers = headers,
             dest = dest,
             expectedSha256 = asset.expectedSha256,
-            mime = mimeForFile(asset.name)
+            mime = mimeForFile(asset.displayName)
         )
     }
 

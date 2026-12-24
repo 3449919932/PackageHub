@@ -129,9 +129,9 @@ fun SettingsScreen(
     }
     val currentVersion = remember {
         try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.5"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.6"
         } catch (_: Exception) {
-            "1.0.5"
+            "1.0.6"
         }
     }
     var updateChecking by remember { mutableStateOf(false) }
@@ -526,7 +526,7 @@ fun SettingsScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingRow(
                             title = "关于 PackageHub",
-                            subtitle = "Android 版 v1.0.5",
+                            subtitle = "Android 版 v1.0.6",
                             onClick = { showAbout = true }
                         )
                     }
@@ -625,7 +625,7 @@ fun SettingsScreen(
             title = { Text("关于 PackageHub") },
             text = {
                 Text(
-                    text = "PackageHub Android 版 v1.0.5\n\n管理 GitHub 项目、查看说明与源码、下载安装 Release 附件、浏览软件源和发现开源项目。\n\n作者：大飞鱼 © 2026",
+                    text = "PackageHub Android 版 v1.0.6\n\n管理 GitHub 项目、查看说明与源码、下载安装 Release 附件、浏览软件源和发现开源项目。\n\n作者：大飞鱼 © 2026",
                     fontSize = 13.sp,
                     lineHeight = 20.sp
                 )

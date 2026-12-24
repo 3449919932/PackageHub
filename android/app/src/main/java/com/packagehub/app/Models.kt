@@ -44,13 +44,18 @@ fun assetKind(filename: String): AssetKind {
 data class ReleaseAsset(
     val id: Long = 0,
     val name: String = "",
+    val label: String? = null,
     val size: Long = 0,
     val contentType: String? = null,
     val digest: String? = null,
     val downloadCount: Int? = null,
     val browserDownloadUrl: String? = null
 ) {
-    val kind: AssetKind get() = assetKind(name)
+    /// GitHub 会规范化资产 name（中文/空格被改写），label 用来保留原始文件名展示。
+    val displayName: String
+        get() = label?.trim()?.takeIf { it.isNotEmpty() } ?: name
+
+    val kind: AssetKind get() = assetKind(displayName)
     val expectedSha256: String?
         get() {
             val d = digest?.lowercase() ?: return null

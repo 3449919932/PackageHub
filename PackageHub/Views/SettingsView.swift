@@ -311,7 +311,7 @@ struct SettingsView: View {
                     Text("发现新的全量包")
                         .font(.subheadline.weight(.semibold))
                     if let date = update.latestDate {
-                        Text("构建于 \(Fmt.dateTime(date)) · \(asset.name) · \(Fmt.bytes(asset.size))")
+                        Text("构建于 \(Fmt.dateTime(date)) · \(asset.displayName) · \(Fmt.bytes(asset.size))")
                             .font(.caption2)
                             .foregroundColor(.secondary)
                     }

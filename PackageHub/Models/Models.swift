@@ -66,6 +66,7 @@ enum PackageType: String, Codable {
 struct ReleaseAsset: Codable, Identifiable, Equatable, Hashable {
     let id: Int64
     let name: String
+    let label: String?
     let size: Int64
     let contentType: String?
     let digest: String?
@@ -74,7 +75,15 @@ struct ReleaseAsset: Codable, Identifiable, Equatable, Hashable {
     let createdAt: Date
     let updatedAt: Date
 
-    var packageType: PackageType { PackageType(filename: name) }
+    /// GitHub 会改写资产 name（中文/空格会被规范化），label 用来保存并展示原始文件名。
+    var displayName: String {
+        if let value = label?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+            return value
+        }
+        return name
+    }
+
+    var packageType: PackageType { PackageType(filename: displayName) }
 
     var expectedSHA256: String? {
         guard let d = digest, d.lowercased().hasPrefix("sha256:") else { return nil }

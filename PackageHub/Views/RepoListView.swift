@@ -1522,7 +1522,7 @@ struct NetdiskView: View {
         }
         let item = uploadQueue.removeFirst()
         let name = item.url.lastPathComponent
-        if let existing = assets.first(where: { $0.name == name }) {
+        if let existing = assets.first(where: { $0.displayName == name || $0.name == name }) {
             pendingUploadURL = item.url
             confirmOverwriteAsset = existing
             showOverwriteDialog = true
@@ -1604,7 +1604,7 @@ struct NetdiskView: View {
 
                 // 上传前先以服务端最新资产列表为准检查重名：本地列表可能还没刷新，
                 // 直接上传同名文件 GitHub 会返回 422（already_exists）。
-                if let existing = rel?.assets.first(where: { $0.name == name }) {
+                if let existing = rel?.assets.first(where: { $0.displayName == name || $0.name == name }) {
                     keepTemporaryFile = true
                     await MainActor.run {
                         uploading = false
@@ -1634,12 +1634,12 @@ struct NetdiskView: View {
                     fileURL: url,
                     fileSize: size
                 )
-                LogStore.shared.info("网盘上传成功: \(asset.name)（\(Fmt.bytes(asset.size))）→ \(repo.fullName)")
+                LogStore.shared.info("网盘上传成功: \(asset.displayName)（\(Fmt.bytes(asset.size))）→ \(repo.fullName)")
                 await MainActor.run {
                     uploading = false
                     uploadingName = nil
                     uploadBatchDone += 1
-                    statusMessage = "已上传 \(asset.name)（\(Fmt.bytes(asset.size))）"
+                    statusMessage = "已上传 \(asset.displayName)（\(Fmt.bytes(asset.size))）"
                     currentRelease = release
                     assets.removeAll { $0.id == asset.id }
                     assets.insert(asset, at: 0)
@@ -1675,10 +1675,10 @@ struct NetdiskView: View {
         Task {
             do {
                 try await GitHubAPI(token: token).deleteAsset(owner: repo.ownerName, repo: repo.name, assetId: asset.id)
-                LogStore.shared.info("网盘删除: \(asset.name) → \(repo.fullName)")
+                LogStore.shared.info("网盘删除: \(asset.displayName) → \(repo.fullName)")
                 await MainActor.run {
                     assets.removeAll { $0.id == asset.id }
-                    statusMessage = "已删除 \(asset.name)"
+                    statusMessage = "已删除 \(asset.displayName)"
                 }
             } catch {
                 await MainActor.run {
@@ -1932,7 +1932,7 @@ struct NetdiskImagePreviewView: View {
                     }
                 }
             }
-            .navigationTitle(asset.name)
+            .navigationTitle(asset.displayName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -2135,7 +2135,7 @@ struct NetdiskMediaTile: View {
                             .padding(6)
                     }
                 }
-                Text(asset.name)
+                Text(asset.displayName)
                     .font(.caption2)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
@@ -2413,7 +2413,7 @@ struct NetdiskCategoryView: View {
                 .font(.title3)
                 .foregroundColor(selected ? .accentColor : .secondary)
             VStack(alignment: .leading, spacing: 2) {
-                Text(asset.name)
+                Text(asset.displayName)
                     .font(.subheadline)
                     .foregroundColor(.primary)
                     .lineLimit(2)
@@ -2598,7 +2598,7 @@ struct NetdiskCategoryView: View {
         deleteError = nil
         _ = dm.startReleaseAsset(asset: asset, repo: repo, release: release, token: token)
         pendingPreviewKey = key
-        bannerMessage = "正在下载 \(asset.name)，完成后自动打开预览"
+        bannerMessage = "正在下载 \(asset.displayName)，完成后自动打开预览"
     }
 
     // MARK: - Single delete
@@ -2611,7 +2611,7 @@ struct NetdiskCategoryView: View {
         Task {
             do {
                 try await GitHubAPI(token: token).deleteAsset(owner: repo.ownerName, repo: repo.name, assetId: asset.id)
-                LogStore.shared.info("网盘删除: \(asset.name) → \(repo.fullName)")
+                LogStore.shared.info("网盘删除: \(asset.displayName) → \(repo.fullName)")
                 await MainActor.run {
                     deleting = false
                     withAnimation { assets.removeAll { $0.id == asset.id } }
@@ -3339,7 +3339,7 @@ struct PublicAssetRowView: View {
                 Image(systemName: typeIcon)
                     .foregroundColor(typeColor)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(asset.name)
+                    Text(asset.displayName)
                         .font(.subheadline)
                         .lineLimit(2)
                     HStack(spacing: 6) {

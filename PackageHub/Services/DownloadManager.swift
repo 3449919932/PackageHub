@@ -237,13 +237,13 @@ final class DownloadManager: NSObject, ObservableObject {
 
         let safeRepo = CacheStore.sanitizeFilename(repo.name)
         let safeTag = CacheStore.sanitizeFilename(release.tagName.isEmpty ? "release" : release.tagName)
-        let safeName = CacheStore.sanitizeFilename(asset.name)
+        let safeName = CacheStore.sanitizeFilename(asset.displayName)
         let relativePath = "Downloads/\(safeRepo)/\(safeTag)/\(safeName)"
 
         let pending = PendingDownload(
             key: key,
             relativePath: relativePath,
-            fileName: asset.name,
+            fileName: asset.displayName,
             kind: DownloadKind(type),
             trollStoreURL: trollURL,
             expectedSHA256: asset.expectedSHA256,
