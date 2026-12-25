@@ -11,12 +11,17 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 
 class ApiException(val statusCode: Int, message: String) : Exception(message)
@@ -232,6 +237,7 @@ object Api {
     private fun parseAsset(o: JSONObject): ReleaseAsset = ReleaseAsset(
         id = o.optLong("id"),
         name = o.optString("name"),
+        label = o.nullableString("label"),
         size = o.optLong("size"),
         contentType = o.nullableString("content_type"),
         digest = o.nullableString("digest"),
@@ -637,14 +643,203 @@ object Api {
         return h
     }
 
-    suspend fun downloadToFile(
-        url: String,
+    private class RangeNotSupported(message: String) : Exception(message)
+
+    private data class RangeProbe(val url: String, val total: Long)
+
+    private const val RANGE_THRESHOLD = 1_500_000L
+    private const val RANGE_CONNECTIONS = 4
+    private const val PROGRESS_INTERVAL_NS = 200_000_000L
+
+    private fun withIdentityEncoding(headers: Map<String, String>): Map<String, String> {
+        val h = LinkedHashMap(headers)
+        if (h.keys.none { it.equals("Accept-Encoding", ignoreCase = true) }) {
+            h["Accept-Encoding"] = "identity"
+        }
+        return h
+    }
+
+    private fun parseContentRangeTotal(value: String?): Long? {
+        if (value.isNullOrBlank()) return null
+        val slash = value.lastIndexOf('/')
+        if (slash < 0 || slash == value.lastIndex) return null
+        return value.substring(slash + 1).trim().toLongOrNull()
+    }
+
+    /**
+     * 下载 Release 资产时探测 GitHub 的 302 目标是否支持 Range。
+     * 国内直连 GitHub CDN 单连接常被限速，支持时分 4 段并发拉取。
+     */
+    private fun probeRangeSupport(url: String, headers: Map<String, String>): RangeProbe? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val probeHeaders = LinkedHashMap(headers)
+            probeHeaders["Range"] = "bytes=0-0"
+            conn = openConnection(url, "GET", probeHeaders, null)
+            if (conn.responseCode != 206) return null
+            val total = parseContentRangeTotal(conn.getHeaderField("Content-Range")) ?: return null
+            if (total < RANGE_THRESHOLD) return null
+            RangeProbe(conn.url.toString(), total)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun verifyAndCommit(
+        tmp: File,
+        dest: File,
+        expectedSha256: String?,
+        verify: Boolean
+    ): DownloadResult {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var hashed = 0L
+        tmp.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+                hashed += n
+            }
+        }
+        val hash = digest.digest().joinToString("") { String.format("%02x", it) }
+        if (verify && !expectedSha256.isNullOrBlank() && !expectedSha256.equals(hash, ignoreCase = true)) {
+            tmp.delete()
+            throw ApiException(0, "SHA256 校验失败，文件可能已损坏")
+        }
+        if (dest.exists()) dest.delete()
+        if (!tmp.renameTo(dest)) {
+            tmp.copyTo(dest, overwrite = true)
+            tmp.delete()
+        }
+        return DownloadResult(bytes = hashed, sha256 = hash)
+    }
+
+    private fun downloadRange(
+        originalUrl: String,
+        probe: RangeProbe,
         headers: Map<String, String>,
         dest: File,
+        tmp: File,
         expectedSha256: String?,
         verify: Boolean,
         onProgress: (Long, Long) -> Unit
-    ): DownloadResult = withContext(Dispatchers.IO) {
+    ): DownloadResult {
+        val total = probe.total
+        val sameHost = try {
+            URI(probe.url).host == URI(originalUrl).host
+        } catch (_: Exception) {
+            false
+        }
+        val chunkHeaders = LinkedHashMap<String, String>()
+        if (sameHost) {
+            chunkHeaders.putAll(headers)
+        } else {
+            chunkHeaders["User-Agent"] = headers["User-Agent"] ?: "PackageHub-Android"
+        }
+        chunkHeaders["Accept-Encoding"] = "identity"
+
+        tmp.parentFile?.let { dir ->
+            if (!dir.exists() && !dir.mkdirs()) throw ApiException(0, "无法创建下载目录：${dir.absolutePath}")
+        }
+        if (tmp.exists()) tmp.delete()
+        RandomAccessFile(tmp, "rw").use { it.setLength(total) }
+
+        val chunkSize = (total + RANGE_CONNECTIONS - 1) / RANGE_CONNECTIONS
+        val pool = Executors.newFixedThreadPool(RANGE_CONNECTIONS)
+        val readTotal = AtomicLong(0)
+        val lastPublish = AtomicLong(0)
+        val publish: (Boolean) -> Unit = { force ->
+            val now = System.nanoTime()
+            val prev = lastPublish.get()
+            if (force || now - prev >= PROGRESS_INTERVAL_NS) {
+                if (lastPublish.compareAndSet(prev, now)) {
+                    onProgress(readTotal.get(), total)
+                }
+            }
+        }
+
+        try {
+            val futures = ArrayList<java.util.concurrent.Future<*>>(RANGE_CONNECTIONS)
+            for (i in 0 until RANGE_CONNECTIONS) {
+                val start = i.toLong() * chunkSize
+                if (start >= total) break
+                val end = minOf(total - 1, start + chunkSize - 1)
+                futures.add(pool.submit {
+                    var attempt = 0
+                    while (true) {
+                        var localRead = 0L
+                        var conn: HttpURLConnection? = null
+                        try {
+                            val reqHeaders = LinkedHashMap(chunkHeaders)
+                            reqHeaders["Range"] = "bytes=$start-$end"
+                            conn = openConnection(probe.url, "GET", reqHeaders, null)
+                            val code = conn.responseCode
+                            if (code != 206) throw RangeNotSupported("HTTP $code")
+                            RandomAccessFile(tmp, "rw").use { raf ->
+                                raf.seek(start)
+                                conn.inputStream.use { input ->
+                                    val buf = ByteArray(64 * 1024)
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n <= 0) break
+                                        raf.write(buf, 0, n)
+                                        localRead += n
+                                        readTotal.addAndGet(n.toLong())
+                                        publish(false)
+                                    }
+                                }
+                            }
+                            return@submit
+                        } catch (e: Exception) {
+                            if (localRead > 0) readTotal.addAndGet(-localRead)
+                            attempt += 1
+                            if (e is RangeNotSupported || attempt >= 2) throw e
+                            try {
+                                Thread.sleep(400L * attempt)
+                            } catch (ie: InterruptedException) {
+                                Thread.currentThread().interrupt()
+                                throw ie
+                            }
+                        } finally {
+                            conn?.disconnect()
+                        }
+                    }
+                })
+            }
+            for (f in futures) {
+                try {
+                    f.get()
+                } catch (e: ExecutionException) {
+                    throw e.cause ?: e
+                }
+            }
+            publish(true)
+        } finally {
+            pool.shutdownNow()
+            try { pool.awaitTermination(1, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
+        }
+
+        if (verify && tmp.length() != total) {
+            tmp.delete()
+            throw ApiException(0, "分段下载大小不一致：期望 $total，实际 ${tmp.length()}")
+        }
+        return verifyAndCommit(tmp, dest, expectedSha256, verify)
+    }
+
+    private fun downloadSingle(
+        url: String,
+        headers: Map<String, String>,
+        dest: File,
+        tmp: File,
+        expectedSha256: String?,
+        verify: Boolean,
+        onProgress: (Long, Long) -> Unit
+    ): DownloadResult {
         val conn = try {
             openConnection(url, "GET", headers, null)
         } catch (e: CancellationException) {
@@ -665,8 +860,8 @@ object Api {
                     throw ApiException(0, "无法创建下载目录：${dir.absolutePath}")
                 }
             }
-            val tmp = File(dest.absolutePath + ".part")
             if (tmp.exists()) tmp.delete()
+            var lastPublish = 0L
             conn.inputStream.use { input ->
                 FileOutputStream(tmp).use { out ->
                     val buf = ByteArray(64 * 1024)
@@ -676,10 +871,15 @@ object Api {
                         out.write(buf, 0, n)
                         digest.update(buf, 0, n)
                         read += n
-                        onProgress(read, total)
+                        val now = System.nanoTime()
+                        if (now - lastPublish >= PROGRESS_INTERVAL_NS) {
+                            lastPublish = now
+                            onProgress(read, total)
+                        }
                     }
                 }
             }
+            onProgress(read, total)
             val hash = digest.digest().joinToString("") { String.format("%02x", it) }
             if (verify && !expectedSha256.isNullOrBlank() && !expectedSha256.equals(hash, ignoreCase = true)) {
                 tmp.delete()
@@ -690,7 +890,7 @@ object Api {
                 tmp.copyTo(dest, overwrite = true)
                 tmp.delete()
             }
-            DownloadResult(bytes = read, sha256 = hash)
+            return DownloadResult(bytes = read, sha256 = hash)
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
@@ -700,5 +900,38 @@ object Api {
         } finally {
             conn.disconnect()
         }
+    }
+
+    suspend fun downloadToFile(
+        url: String,
+        headers: Map<String, String>,
+        dest: File,
+        expectedSha256: String?,
+        verify: Boolean,
+        onProgress: (Long, Long) -> Unit
+    ): DownloadResult = withContext(Dispatchers.IO) {
+        val requestHeaders = withIdentityEncoding(headers)
+        dest.parentFile?.let { dir ->
+            if (!dir.exists() && !dir.mkdirs()) {
+                throw ApiException(0, "无法创建下载目录：${dir.absolutePath}")
+            }
+        }
+        val tmp = File(dest.absolutePath + ".part")
+        if (tmp.exists()) tmp.delete()
+
+        val probe = probeRangeSupport(url, requestHeaders)
+        if (probe != null) {
+            try {
+                return@withContext downloadRange(
+                    url, probe, requestHeaders, dest, tmp, expectedSha256, verify, onProgress
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 分段不可用时退回原来的单连接下载
+                if (tmp.exists()) tmp.delete()
+            }
+        }
+        return@withContext downloadSingle(url, requestHeaders, dest, tmp, expectedSha256, verify, onProgress)
     }
 }

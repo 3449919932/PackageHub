@@ -1,6 +1,6 @@
 # PackageHub Android
 
-PackageHub 的 Android MVP 版本（当前 v1.0.6），使用 Kotlin + Jetpack Compose 编写，最低支持 Android 8.0（API 26）。
+PackageHub 的 Android MVP 版本（当前 v1.0.7），使用 Kotlin + Jetpack Compose 编写，最低支持 Android 8.0（API 26）。
 
 ## 当前功能
 
