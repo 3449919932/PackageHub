@@ -3475,15 +3475,16 @@ struct PublicAssetRowView: View {
     }
 
     private func installIPA(localURL: URL?) {
+        // 统一走本地文件的系统分享面板，避免 apple-magnifier:// 误跳放大镜或持久化助手。
+        if let localURL = localURL {
+            onShare(localURL)
+            return
+        }
         if !repo.isPrivate,
            let urlStr = asset.browserDownloadUrl,
            let remote = URL(string: urlStr),
            let tsURL = SchemeHandler.trollStoreInstallURL(for: remote) {
             SchemeHandler.open(tsURL)
-            return
-        }
-        if let localURL = localURL {
-            onShare(localURL)
         }
     }
 

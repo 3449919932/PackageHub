@@ -737,17 +737,18 @@ struct AssetRowView: View {
     }
 
     private func installIPA(localURL: URL?) {
-        // 公开仓：TrollStore 可以直接从 browser_download_url 下载安装
+        // apple-magnifier:// 会和系统放大镜 / TrollStore 持久化助手抢同一个 scheme，
+        // 容易误跳。统一用本地文件弹出系统分享面板，由用户选择 TrollStore 安装。
+        if let localURL = localURL {
+            onShare(localURL)
+            return
+        }
+        // 极端情况没有本地文件时才退回远程 URL Scheme
         if !repo.isPrivate,
            let urlStr = asset.browserDownloadUrl,
            let remote = URL(string: urlStr),
            let tsURL = SchemeHandler.trollStoreInstallURL(for: remote) {
             SchemeHandler.open(tsURL)
-            return
-        }
-        // 私有仓 / 无直链：把沙盒里的本地文件共享给 TrollStore
-        if let localURL = localURL {
-            onShare(localURL)
         }
     }
 

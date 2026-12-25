@@ -117,7 +117,6 @@ struct GlassBackdrop: View {
 struct GlassCardModifier: ViewModifier {
     var cornerRadius: CGFloat = 18
     var tint: Color = .white
-    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         content
@@ -125,12 +124,7 @@ struct GlassCardModifier: ViewModifier {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(GlassTheme.surfaceColor)
             )
-            .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? 0.0 : 0.04),
-                radius: 7,
-                x: 0,
-                y: 2
-            )
+            // Apple 支持风格的分组卡片保持扁平；去掉离屏阴影，避免设置页等长列表滚动掉帧。
     }
 }
 

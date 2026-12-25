@@ -287,13 +287,10 @@ struct MainTabView: View {
         }
         if event.kind == .ipa {
             guard settings.autoOpenIPA else { return }
-            if let remote = event.trollStoreURL, let tsURL = SchemeHandler.trollStoreInstallURL(for: remote) {
-                SchemeHandler.open(tsURL)
-                LogStore.shared.info("已尝试通过 apple-magnifier:// 唤起 TrollStore 安装 IPA")
-            } else {
-                // 私有仓没有可匿名下载的直链，回退到分享面板交给 TrollStore
-                shareItem = ShareSheetItem(url: event.localURL)
-            }
+            // 不再走 apple-magnifier://（可能被系统放大镜或 TrollStore 持久化助手接管），
+            // 直接分享本地 IPA，在分享面板里选 TrollStore 安装。
+            shareItem = ShareSheetItem(url: event.localURL)
+            LogStore.shared.info("下载完成，已弹出分享面板交给 TrollStore 安装: \(event.localURL.lastPathComponent)")
         } else if event.kind == .deb {
             if settings.autoShareDeb {
                 shareItem = ShareSheetItem(url: event.localURL)
