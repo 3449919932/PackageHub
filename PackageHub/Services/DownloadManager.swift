@@ -567,7 +567,7 @@ private final class RangeChunkDownloader: NSObject, URLSessionDownloadDelegate {
         self.completion = completion
     }
 
-    func start() {
+    func launch() {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 60 * 30
         config.timeoutIntervalForResource = 60 * 60 * 12
@@ -749,7 +749,7 @@ private final class RangeDownloadJob {
         lock.lock()
         chunks[index] = downloader
         lock.unlock()
-        downloader.start()
+        downloader.launch()
     }
 
     private func updateProgress(index: Int, written: Int64) {
