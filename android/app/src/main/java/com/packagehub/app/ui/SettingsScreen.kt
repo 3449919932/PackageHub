@@ -39,6 +39,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,29 @@ import com.packagehub.app.formatResetTime
 import com.packagehub.app.openUrl
 import kotlinx.coroutines.launch
 
+@Composable
+private fun DownloadManagerSettingRow(
+    vm: AppViewModel,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val downloadsState = vm.downloads.collectAsState()
+    val doneCount by remember {
+        derivedStateOf {
+            downloadsState.value.values.count { it.status == DownloadStatus.DONE }
+        }
+    }
+    val summary = remember(doneCount) {
+        val items = listDownloadedFiles(context)
+        items.size to items.sumOf { it.size }
+    }
+    SettingRow(
+        title = "下载管理",
+        subtitle = "已下载 ${summary.first} 个文件 · ${formatBytes(summary.second)}",
+        onClick = onClick
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -78,7 +102,6 @@ fun SettingsScreen(
     val autoVerify by vm.autoVerify.collectAsState()
     val appLockEnabled by vm.appLockEnabled.collectAsState()
     val clientId by vm.clientId.collectAsState()
-    val downloads by vm.downloads.collectAsState()
 
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
@@ -185,11 +208,6 @@ fun SettingsScreen(
         if (!token.isNullOrBlank() && updateMessage == null && updateError == null && !updateChecking) {
             checkForUpdate()
         }
-    }
-
-    val localDownloadSummary = remember(showDownloadsManager, downloads.values.count { it.status == DownloadStatus.DONE }) {
-        val items = listDownloadedFiles(context)
-        items.size to items.sumOf { it.size }
     }
 
     if (showDownloadsManager) {
@@ -331,9 +349,8 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
-                        SettingRow(
-                            title = "下载管理",
-                            subtitle = "已下载 ${localDownloadSummary.first} 个文件 · ${formatBytes(localDownloadSummary.second)}",
+                        DownloadManagerSettingRow(
+                            vm = vm,
                             onClick = { showDownloadsManager = true }
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
@@ -408,6 +425,8 @@ fun SettingsScreen(
 
             item { SectionLabel("软件更新") }
             item {
+                // 只在这个 item 内订阅下载进度，避免每 200ms 的进度刷新重绘整个设置页。
+                val downloads by vm.downloads.collectAsState()
                 val asset = newestAsset
                 val dl = asset?.let { downloads[vm.assetKey(it)] }
                 ElevatedCard(

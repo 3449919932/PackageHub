@@ -68,11 +68,8 @@ struct SettingsView: View {
     @EnvironmentObject var update: AppUpdateChecker
 
     @State private var activeDialog: SettingsDialog?
-    @State private var cacheBytes: Int64 = 0
     @State private var clientID: String = UserDefaults.standard.string(forKey: "oauth_client_id") ?? ""
     @State private var didRefreshProfile = false
-    @ObservedObject var dm = DownloadManager.shared
-
     @State private var lockWorking = false
     @State private var lockStatus: String?
     @State private var lockError: String?
@@ -89,14 +86,14 @@ struct SettingsView: View {
                 GlassBackdrop()
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
+                    LazyVStack(alignment: .leading, spacing: 22) {
                         appearanceSection
                         accountSection
                         securitySection
                         apiSection
                         downloadSection
                         updateSection
-                        storageSection
+                        SettingsStorageSection()
                         backupSection
                         developerSection
                         logSection
@@ -108,7 +105,6 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
-            .onAppear { cacheBytes = CacheStore.shared.downloadsSize }
             .task {
                 if !didRefreshProfile {
                     didRefreshProfile = true
@@ -142,13 +138,6 @@ struct SettingsView: View {
                 case .logout:
                     Button("退出登录", role: .destructive) { auth.logout() }
                     Button("取消", role: .cancel) {}
-                case .clearDownloads:
-                    Button("清除", role: .destructive) {
-                        CacheStore.shared.clearDownloads()
-                        DownloadManager.shared.resetAfterClearingDownloads()
-                        cacheBytes = 0
-                    }
-                    Button("取消", role: .cancel) {}
                 case .importBackup:
                     Button("覆盖当前配置", role: .destructive) { applyImportBackup() }
                     Button("取消", role: .cancel) { pendingImport = nil }
@@ -157,8 +146,6 @@ struct SettingsView: View {
                 switch dialog {
                 case .logout:
                     Text("会删除 Keychain 里的令牌并清空元数据缓存")
-                case .clearDownloads:
-                    Text("会删除所有已下载的 deb / ipa / zip 文件，不能恢复。")
                 case .importBackup:
                     Text("将用备份替换当前软件源列表、包别名和本地设置，不会退出 GitHub 登录。")
                 }
@@ -324,33 +311,6 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
-            }
-        }
-    }
-
-    private var storageSection: some View {
-        let storageEmpty = cacheBytes == 0 && dm.index.isEmpty
-        return settingsCard("本地存储") {
-            navRow(
-                icon: "arrow.down.circle",
-                title: "已下载文件",
-                trailing: dm.index.isEmpty ? "无" : "\(dm.index.count) 个 · \(Fmt.bytes(cacheBytes))"
-            ) {
-                DownloadedFilesView()
-            }
-            rowDivider()
-            actionRow(icon: "arrow.clockwise", title: "刷新占用") {
-                cacheBytes = CacheStore.shared.downloadsSize
-            }
-            rowDivider()
-            actionRow(
-                icon: "trash",
-                title: "清除已下载文件",
-                tint: storageEmpty ? .secondary : .red,
-                iconTint: storageEmpty ? .secondary : .red,
-                disabled: storageEmpty
-            ) {
-                activeDialog = .clearDownloads
             }
         }
     }
@@ -639,7 +599,6 @@ struct SettingsView: View {
     private var dialogTitle: String {
         switch activeDialog {
         case .logout: return "确定退出登录？"
-        case .clearDownloads: return "确定清除全部已下载文件？"
         case .importBackup: return "导入配置备份？"
         case .none: return ""
         }
@@ -722,7 +681,6 @@ struct SettingsView: View {
         } else {
             UserDefaults.standard.removeObject(forKey: "netdisk_repo")
         }
-        cacheBytes = CacheStore.shared.downloadsSize
         pendingImport = nil
         backupStatus = "已恢复 \(backup.sources.count) 个软件源、\(backup.aliases.count) 条包别名及本地设置"
         LogStore.shared.info("已导入配置备份: \(backup.sources.count) 个软件源")
@@ -829,10 +787,116 @@ struct SettingsView: View {
 
 private enum SettingsDialog: String, Identifiable {
     case logout
-    case clearDownloads
     case importBackup
 
     var id: String { rawValue }
+}
+
+private struct SettingsStorageSection: View {
+    @ObservedObject var dm = DownloadManager.shared
+    @State private var cacheBytes: Int64 = 0
+    @State private var showClearConfirm = false
+
+    var body: some View {
+        let storageEmpty = cacheBytes == 0 && dm.index.isEmpty
+        VStack(alignment: .leading, spacing: 9) {
+            Text("本地存储")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 4)
+            VStack(spacing: 0) {
+                NavigationLink(destination: DownloadedFilesView()) {
+                    HStack(spacing: 11) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(GlassTheme.accent)
+                            .frame(width: 22)
+                        Text("已下载文件")
+                            .font(.subheadline)
+                            .foregroundColor(.primary)
+                        Spacer()
+                        Text(dm.index.isEmpty ? "无" : "\(dm.index.count) 个 · \(Fmt.bytes(cacheBytes))")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(.secondary.opacity(0.6))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 13)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Rectangle()
+                    .fill(GlassTheme.hairline)
+                    .frame(height: 0.6)
+                    .padding(.horizontal, 14)
+
+                Button {
+                    cacheBytes = CacheStore.shared.downloadsSize
+                } label: {
+                    HStack(spacing: 11) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(GlassTheme.accent)
+                            .frame(width: 22)
+                        Text("刷新占用")
+                            .font(.subheadline)
+                            .foregroundColor(.primary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 13)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Rectangle()
+                    .fill(GlassTheme.hairline)
+                    .frame(height: 0.6)
+                    .padding(.horizontal, 14)
+
+                Button {
+                    showClearConfirm = true
+                } label: {
+                    HStack(spacing: 11) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(storageEmpty ? .secondary : .red)
+                            .frame(width: 22)
+                        Text("清除已下载文件")
+                            .font(.subheadline)
+                            .foregroundColor(storageEmpty ? .secondary : .red)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 13)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(storageEmpty)
+                .opacity(storageEmpty ? 0.45 : 1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassCard(cornerRadius: 20, tint: GlassTheme.accent)
+        }
+        .onAppear { cacheBytes = CacheStore.shared.downloadsSize }
+        .onChange(of: dm.index.count) { _ in
+            cacheBytes = CacheStore.shared.downloadsSize
+        }
+        .confirmationDialog("确定清除全部已下载文件？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+            Button("清除", role: .destructive) {
+                CacheStore.shared.clearDownloads()
+                DownloadManager.shared.resetAfterClearingDownloads()
+                cacheBytes = 0
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会删除所有已下载的 deb / ipa / zip 文件，不能恢复。")
+        }
+    }
 }
 
 struct LogView: View {
