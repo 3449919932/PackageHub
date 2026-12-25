@@ -569,6 +569,7 @@ struct SourceDetailView: View {
     @ObservedObject var dm = DownloadManager.shared
     @ObservedObject var aliasStore = PackageAliasStore.shared
     @ObservedObject var sourceStore = SourcesStore.shared
+    @ObservedObject var deletionStore = SourceDeletionStore.shared
 
     @State private var packages: [SourcePackage] = []
     @State private var fetchedAt: Date?
@@ -585,8 +586,10 @@ struct SourceDetailView: View {
     @State private var pendingUploads: [PendingSourceUpload] = []
     @State private var pendingSkipped: [String] = []
     @State private var showOverwriteConfirm = false
-    @State private var deleteTarget: SourcePackage?
     @State private var deleting = false
+    @State private var selectingGroups = false
+    @State private var selectedGroupNames: Set<String> = []
+    @State private var pendingDeleteTargets: [SourcePackage] = []
     @State private var manageMessage: String?
     @State private var manageError: String?
     @State private var buildRun: GitHubAPI.WorkflowRun?
@@ -620,6 +623,19 @@ struct SourceDetailView: View {
         let dict = Dictionary(grouping: filteredPackages, by: { $0.name })
         return dict.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
             .map { (name: $0, items: dict[$0] ?? []) }
+    }
+
+    private var selectedGroupPackages: [SourcePackage] {
+        guard !selectedGroupNames.isEmpty else { return [] }
+        return packages.filter { selectedGroupNames.contains($0.name) }
+    }
+
+    private var allVisibleGroupsSelected: Bool {
+        !groupedPackages.isEmpty && groupedPackages.allSatisfy { selectedGroupNames.contains($0.name) }
+    }
+
+    private var deletionHistoryCount: Int {
+        deletionStore.records(for: source.id).count
     }
 
     var body: some View {
@@ -711,6 +727,10 @@ struct SourceDetailView: View {
                     }
                     .disabled(uploading || deleting)
 
+                    NavigationLink(destination: SourceDeletionHistoryView(source: currentSource)) {
+                        Label("删除记录（\(deletionHistoryCount)）", systemImage: "clock.arrow.circlepath")
+                    }
+
                     if uploading || deleting {
                         HStack(spacing: 8) {
                             ProgressView()
@@ -757,20 +777,40 @@ struct SourceDetailView: View {
                     .padding(.vertical, 4)
                 }
             } else {
-                Section(header: Text("包列表（\(groupedPackages.count) 个包名 · \(filteredPackages.count) 个文件）")) {
+                Section(header: Text(selectingGroups
+                                     ? "勾选要删除的包名（已选 \(selectedGroupNames.count) / \(groupedPackages.count) 个包名）"
+                                     : "包列表（\(groupedPackages.count) 个包名 · \(filteredPackages.count) 个文件）")) {
                     ForEach(groupedPackages, id: \.name) { group in
-                        NavigationLink(destination: PackageGroupDetailView(
-                            source: source,
-                            packageName: group.name,
-                            packages: $packages,
-                            canManage: canManage,
-                            deleting: deleting,
-                            manageMessage: manageMessage ?? uploadStatus,
-                            manageError: manageError ?? uploadError,
-                            onDelete: { pkg in deletePackage(pkg) },
-                            onShare: { url in shareItem = ShareSheetItem(url: url) }
-                        )) {
-                            PackageGroupRow(source: source, name: group.name, items: group.items)
+                        if selectingGroups {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: selectedGroupNames.contains(group.name) ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundColor(selectedGroupNames.contains(group.name) ? .accentColor : .secondary)
+                                    .padding(.top, 2)
+                                PackageGroupRow(source: source, name: group.name, items: group.items)
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if selectedGroupNames.contains(group.name) {
+                                    selectedGroupNames.remove(group.name)
+                                } else {
+                                    selectedGroupNames.insert(group.name)
+                                }
+                            }
+                        } else {
+                            NavigationLink(destination: PackageGroupDetailView(
+                                source: source,
+                                packageName: group.name,
+                                packages: $packages,
+                                canManage: canManage,
+                                deleting: deleting,
+                                manageMessage: manageMessage ?? uploadStatus,
+                                manageError: manageError ?? uploadError,
+                                onDelete: { pkgs in performDelete(pkgs) },
+                                onShare: { url in shareItem = ShareSheetItem(url: url) }
+                            )) {
+                                PackageGroupRow(source: source, name: group.name, items: group.items)
+                            }
                         }
                     }
                 }
@@ -778,7 +818,7 @@ struct SourceDetailView: View {
 
             Section {
                 Text(canManage
-                     ? "提示：左滑某个包可以把它从源里删除；上传/删除后会自动等待 Actions 重建索引（通常 30–60 秒），完成后自动刷新，也可以随时下拉强制刷新。"
+                     ? "提示：点右上角「选择」可以在包名列表里多选删除，进入某个包名后也能多选版本删除；左滑仍可单个删除。删除成功后列表会立即移除，可在「删除记录」里核对提交结果；索引通常 30–60 秒重建完成。"
                      : "上传新 deb / 删除旧包需要用仓库 owner 账号登录；也可以在仓库的 GitHub Actions 里重建索引。")
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -789,13 +829,55 @@ struct SourceDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索包名 / 别名 / 版本 / 描述")
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if canManage && !packages.isEmpty && !deleting {
+                    Button(selectingGroups ? "完成" : "选择") {
+                        withAnimation {
+                            selectingGroups.toggle()
+                            if !selectingGroups { selectedGroupNames.removeAll() }
+                        }
+                    }
+                }
                 Button {
                     Task { await sync(force: true) }
                 } label: {
                     if loading { ProgressView() } else { Image(systemName: "arrow.clockwise") }
                 }
                 .disabled(loading)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if selectingGroups {
+                VStack(spacing: 0) {
+                    Divider()
+                    HStack(spacing: 12) {
+                        Button(allVisibleGroupsSelected ? "取消全选" : "全选") {
+                            if allVisibleGroupsSelected {
+                                for group in groupedPackages { selectedGroupNames.remove(group.name) }
+                            } else {
+                                for group in groupedPackages { selectedGroupNames.insert(group.name) }
+                            }
+                        }
+                        Spacer()
+                        Text("已选 \(selectedGroupPackages.count) 个文件")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button(role: .destructive) {
+                            let targets = selectedGroupPackages
+                            guard !targets.isEmpty else { return }
+                            pendingDeleteTargets = targets
+                        } label: {
+                            Label("删除所选", systemImage: "trash")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .disabled(selectedGroupPackages.isEmpty || deleting)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color(.systemGroupedBackground))
+                }
             }
         }
         .refreshable { await sync(force: true) }
@@ -824,24 +906,23 @@ struct SourceDetailView: View {
             Text("源里已有这些同名文件：\(pendingUploads.map { $0.name }.joined(separator: "、"))。覆盖后旧包会被替换。")
         }
         .confirmationDialog(
-            "从源中删除这个包？",
+            sourceDeletionConfirmTitle(pendingDeleteTargets),
             isPresented: Binding(
-                get: { deleteTarget != nil },
-                set: { if !$0 { deleteTarget = nil } }
+                get: { !pendingDeleteTargets.isEmpty },
+                set: { if !$0 { pendingDeleteTargets = [] } }
             ),
             titleVisibility: .visible
         ) {
             Button("删除", role: .destructive) {
-                if let pkg = deleteTarget {
-                    deleteTarget = nil
-                    deletePackage(pkg)
-                }
+                let targets = pendingDeleteTargets
+                pendingDeleteTargets = []
+                selectingGroups = false
+                selectedGroupNames.removeAll()
+                performDelete(targets)
             }
-            Button("取消", role: .cancel) { deleteTarget = nil }
+            Button("取消", role: .cancel) { pendingDeleteTargets = [] }
         } message: {
-            if let pkg = deleteTarget {
-                Text("会删除仓库里的 \(pkg.filename)，并触发 Actions 重建索引。会立即影响软件源，不能撤销。")
-            }
+            Text(sourceDeletionConfirmMessage(pendingDeleteTargets))
         }
     }
 
@@ -851,7 +932,7 @@ struct SourceDetailView: View {
         let cacheName = "source_\(source.id.uuidString).json"
 
         if !force, let cached = CacheStore.shared.load(CachedSourcePackages.self, from: cacheName) {
-            packages = cached.packages
+            packages = SourceDeletionStore.shared.filterPending(cached.packages, sourceID: source.id)
             fetchedAt = cached.fetchedAt
             errorMessage = nil
             if Date().timeIntervalSince(cached.fetchedAt) < 15 { return }
@@ -871,11 +952,12 @@ struct SourceDetailView: View {
                 token: auth.token,
                 repoRef: repoRef
             )
-            packages = list
+            let visible = SourceDeletionStore.shared.reconcileRemotePackages(list, sourceID: source.id)
+            packages = visible
             fetchedAt = Date()
             errorMessage = nil
-            CacheStore.shared.save(CachedSourcePackages(packages: list, fetchedAt: Date()), to: cacheName)
-            LogStore.shared.info("软件源索引同步成功: \(source.label)，共 \(list.count) 个包")
+            CacheStore.shared.save(CachedSourcePackages(packages: visible, fetchedAt: Date()), to: cacheName)
+            LogStore.shared.info("软件源索引同步成功: \(source.label)，共 \(list.count) 个包，本地显示 \(visible.count) 个")
         } catch {
             if packages.isEmpty {
                 errorMessage = error.localizedDescription
@@ -1011,18 +1093,30 @@ struct SourceDetailView: View {
                 uploadStatus = msg + "，正在等待 Actions 重建索引（通常 30–60 秒）…"
             }
             if !uploaded.isEmpty {
-                scheduleRebuildCheck(expectFileNames: uploaded, expectGoneName: nil)
+                for name in uploaded {
+                    SourceDeletionStore.shared.cancelPending(sourceID: source.id, filename: "debs/\(name)")
+                    SourceDeletionStore.shared.cancelPending(sourceID: source.id, filename: name)
+                }
+                scheduleRebuildCheck(expectFileNames: uploaded, expectGonePaths: [])
             }
         }
     }
 
     // MARK: - Delete
 
-    private func deletePackage(_ pkg: SourcePackage) {
+    /// 批量删除：先在仓库确认每个文件是否存在，存在的文件用 Git Data API 合并在一个 commit 删除，
+    /// 成功（或文件本来就不存在）后立即从本地列表移除并写入删除历史，同时把文件名加入 pending，
+    /// 防止 Actions 重建索引前的同步轮询把旧 Packages 里的条目又带回来。
+    private func performDelete(_ targets: [SourcePackage]) {
         guard let ref = repoRef, let token = auth.token else { return }
-        let path = pkg.filename
-        guard !path.isEmpty else {
-            manageError = "这个包没有 Filename 字段，无法定位仓库文件"
+        var seenPaths = Set<String>()
+        let uniqueTargets: [(pkg: SourcePackage, path: String)] = targets.compactMap { pkg in
+            let path = SourceDeletionStore.normalizedPath(pkg.filename)
+            guard !path.isEmpty, seenPaths.insert(path).inserted else { return nil }
+            return (pkg, path)
+        }
+        guard !uniqueTargets.isEmpty else {
+            manageError = "这些包没有 Filename 字段，无法定位仓库文件"
             return
         }
         deleting = true
@@ -1030,43 +1124,124 @@ struct SourceDetailView: View {
         manageMessage = nil
         uploadError = nil
         uploadStatus = nil
+
         Task {
-            do {
-                let api = GitHubAPI(token: token)
-                guard let info = try await api.fileInfo(owner: ref.owner, repo: ref.repo, path: path) else {
-                    await MainActor.run {
-                        deleting = false
-                        manageError = "仓库里找不到 \(path)，可能已经被删过"
+            let api = GitHubAPI(token: token)
+            var existing: [(pkg: SourcePackage, path: String)] = []
+            var missing: [(pkg: SourcePackage, path: String)] = []
+            var failed: [(pkg: SourcePackage, message: String)] = []
+
+            for item in uniqueTargets {
+                do {
+                    if try await api.fileInfo(owner: ref.owner, repo: ref.repo, path: item.path) != nil {
+                        existing.append(item)
+                    } else {
+                        missing.append(item)
                     }
-                    return
+                } catch {
+                    failed.append((item.pkg, error.localizedDescription))
                 }
-                try await api.deleteFile(
-                    owner: ref.owner,
-                    repo: ref.repo,
-                    path: path,
-                    message: "chore(src): delete \(path)",
-                    sha: info.sha
-                )
-                LogStore.shared.info("源删除成功: \(path)")
-                await MainActor.run {
-                    deleting = false
-                    withAnimation { packages.removeAll { $0.id == pkg.id } }
-                    manageMessage = "已删除 \(path)，正在等待 Actions 重建索引（通常 30–60 秒）…"
+            }
+
+            var commitSHA: String?
+            var deleteFailure: String?
+            if !existing.isEmpty {
+                do {
+                    let message = existing.count == 1
+                        ? "chore(src): delete \(existing[0].path)"
+                        : "chore(src): delete \(existing.count) packages"
+                    commitSHA = try await api.deleteFiles(
+                        owner: ref.owner,
+                        repo: ref.repo,
+                        paths: existing.map { $0.path },
+                        message: message
+                    )
+                } catch {
+                    deleteFailure = error.localizedDescription
                 }
-                scheduleRebuildCheck(expectFileNames: [], expectGoneName: (path as NSString).lastPathComponent)
-            } catch {
-                LogStore.shared.error("源删除失败: \(error.localizedDescription)")
-                await MainActor.run {
-                    deleting = false
-                    manageError = "删除失败: \(error.localizedDescription)"
+            }
+
+            let deletedExisting = deleteFailure == nil ? existing : []
+            let waitPaths = deletedExisting.map { $0.path }
+            let repoName = "\(ref.owner)/\(ref.repo)"
+
+            await MainActor.run {
+                deleting = false
+                let sourceLabel = currentSource.label
+                for item in deletedExisting {
+                    LogStore.shared.info("源删除成功: \(item.path)（commit \(commitSHA?.prefix(7) ?? "-")）")
+                    SourceDeletionStore.shared.addPending(sourceID: source.id, filename: item.path)
+                    SourceDeletionStore.shared.recordDeletion(
+                        sourceID: source.id,
+                        sourceLabel: sourceLabel,
+                        repoFullName: repoName,
+                        packageName: item.pkg.name,
+                        displayName: aliasStore.alias(for: source, packageName: item.pkg.name) ?? item.pkg.name,
+                        version: item.pkg.version,
+                        filename: item.path,
+                        commitSHA: commitSHA,
+                        alreadyMissing: false
+                    )
                 }
+                for item in missing {
+                    LogStore.shared.info("源删除确认: \(item.path) 在仓库中已不存在")
+                    SourceDeletionStore.shared.addPending(sourceID: source.id, filename: item.path)
+                    SourceDeletionStore.shared.recordDeletion(
+                        sourceID: source.id,
+                        sourceLabel: sourceLabel,
+                        repoFullName: repoName,
+                        packageName: item.pkg.name,
+                        displayName: aliasStore.alias(for: source, packageName: item.pkg.name) ?? item.pkg.name,
+                        version: item.pkg.version,
+                        filename: item.path,
+                        commitSHA: nil,
+                        alreadyMissing: true
+                    )
+                }
+
+                let removedIDs = Set((deletedExisting + missing).map { $0.pkg.id })
+                if !removedIDs.isEmpty {
+                    withAnimation {
+                        packages.removeAll { removedIDs.contains($0.id) }
+                    }
+                    CacheStore.shared.save(
+                        CachedSourcePackages(packages: packages, fetchedAt: fetchedAt ?? Date()),
+                        to: "source_\(source.id.uuidString).json"
+                    )
+                }
+
+                var messages: [String] = []
+                let removedCount = deletedExisting.count + missing.count
+                if removedCount > 0 {
+                    messages.append("已移除 \(removedCount) 个包（已记入「删除记录」）")
+                }
+                if !missing.isEmpty {
+                    messages.append("\(missing.count) 个文件在仓库里已不存在")
+                }
+                if let deleteFailure = deleteFailure {
+                    let names = existing.map { $0.path }.joined(separator: "、")
+                    manageError = "删除失败：\(names)（\(deleteFailure)）"
+                }
+                if !failed.isEmpty {
+                    let detail = failed.map { "\($0.pkg.filename): \($0.message)" }.joined(separator: "；")
+                    manageError = [manageError, "检查文件失败：\(detail)"].compactMap { $0 }.joined(separator: "\n")
+                }
+                if !messages.isEmpty {
+                    let extra = deleteFailure != nil ? "" : "，正在等待 Actions 重建索引（通常 30–60 秒）…"
+                    manageMessage = messages.joined(separator: "，") + extra
+                }
+                if deleteFailure != nil { deleting = false }
+            }
+
+            if !waitPaths.isEmpty {
+                scheduleRebuildCheck(expectFileNames: [], expectGonePaths: waitPaths)
             }
         }
     }
 
     /// 上传/删除后轮询仓库最新 Packages，等 Actions 重建完成自动刷新。
     /// 同时检查 Actions 运行状态，构建失败时直接显示失败并给日志入口，不再只提示等待。
-    private func scheduleRebuildCheck(expectFileNames: [String], expectGoneName: String?) {
+    private func scheduleRebuildCheck(expectFileNames: [String], expectGonePaths: [String]) {
         Task {
             var finished = false
             var failedBuild = false
@@ -1079,8 +1254,8 @@ struct SourceDetailView: View {
                     done = expectFileNames.allSatisfy { name in
                         packages.contains { ($0.filename as NSString).lastPathComponent == name }
                     }
-                } else if let gone = expectGoneName {
-                    done = !packages.contains { ($0.filename as NSString).lastPathComponent == gone }
+                } else if !expectGonePaths.isEmpty {
+                    done = !SourceDeletionStore.shared.hasPending(sourceID: source.id, paths: expectGonePaths)
                 }
                 if done {
                     finished = true
@@ -1232,6 +1407,7 @@ struct SourcePackageRow: View {
     let pkg: SourcePackage
     let source: RepoSource
     var onShare: (URL) -> Void
+    var hidesActions: Bool = false
 
     @ObservedObject var dm = DownloadManager.shared
 
@@ -1289,44 +1465,46 @@ struct SourcePackageRow: View {
                     .lineLimit(2)
             }
 
-            if let st = state, st.phase == .downloading {
-                ProgressView(value: st.progress)
-                Text("下载中 \(Int(st.progress * 100))%")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-            } else if let st = state, case .failed(let msg) = st.phase {
-                Label("失败: \(msg)", systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundColor(.red)
-                Button("重试") { _ = dm.startSourcePackage(pkg, source: source) }
-                    .font(.caption)
-            } else if let url = local {
-                HStack(spacing: 8) {
-                    Button {
-                        onShare(url)
-                    } label: {
-                        Label("分享到 Sileo", systemImage: "square.and.arrow.up")
+            if !hidesActions {
+                if let st = state, st.phase == .downloading {
+                    ProgressView(value: st.progress)
+                    Text("下载中 \(Int(st.progress * 100))%")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                } else if let st = state, case .failed(let msg) = st.phase {
+                    Label("失败: \(msg)", systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundColor(.red)
+                    Button("重试") { _ = dm.startSourcePackage(pkg, source: source) }
+                        .font(.caption)
+                } else if let url = local {
+                    HStack(spacing: 8) {
+                        Button {
+                            onShare(url)
+                        } label: {
+                            Label("分享到 Sileo", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button("校验") {
+                            dm.verify(key: key, expected: pkg.sha256?.lowercased())
+                        }
+                        .buttonStyle(.bordered)
+                        Spacer()
                     }
-                    .buttonStyle(.borderedProminent)
-                    Button("校验") {
-                        dm.verify(key: key, expected: pkg.sha256?.lowercased())
+                    .font(.caption)
+                } else {
+                    Button {
+                        _ = dm.startSourcePackage(pkg, source: source)
+                    } label: {
+                        Label("下载", systemImage: "arrow.down.circle")
                     }
                     .buttonStyle(.bordered)
-                    Spacer()
+                    .font(.caption)
                 }
-                .font(.caption)
-            } else {
-                Button {
-                    _ = dm.startSourcePackage(pkg, source: source)
-                } label: {
-                    Label("下载", systemImage: "arrow.down.circle")
-                }
-                .buttonStyle(.bordered)
-                .font(.caption)
-            }
 
-            if let vs = dm.verifyStates[key] {
-                VerifyBadge(state: vs)
+                if let vs = dm.verifyStates[key] {
+                    VerifyBadge(state: vs)
+                }
             }
         }
         .padding(.vertical, 2)
@@ -1403,6 +1581,20 @@ struct PackageGroupRow: View {
     }
 }
 
+private func sourceDeletionConfirmTitle(_ targets: [SourcePackage]) -> String {
+    targets.count > 1 ? "从源中删除这 \(targets.count) 个包？" : "从源中删除这个包？"
+}
+
+private func sourceDeletionConfirmMessage(_ targets: [SourcePackage]) -> String {
+    guard !targets.isEmpty else { return "" }
+    if targets.count == 1 {
+        return "会删除仓库里的 \(targets[0].filename)，并触发 Actions 重建索引。会立即影响软件源，不能撤销。"
+    }
+    let names = targets.prefix(4).map { $0.filename }.joined(separator: "、")
+    let suffix = targets.count > 4 ? " 等 \(targets.count) 个文件" : ""
+    return "会删除仓库里的 \(targets.count) 个文件：\(names)\(suffix)。会合并为一个提交并触发 Actions 重建索引，不能撤销。"
+}
+
 struct PackageGroupDetailView: View {
     let source: RepoSource
     let packageName: String
@@ -1411,18 +1603,30 @@ struct PackageGroupDetailView: View {
     let deleting: Bool
     let manageMessage: String?
     let manageError: String?
-    var onDelete: (SourcePackage) -> Void
+    var onDelete: ([SourcePackage]) -> Void
     var onShare: (URL) -> Void
 
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject var aliasStore = PackageAliasStore.shared
     @State private var showRename = false
     @State private var renameText = ""
-    @State private var deleteTarget: SourcePackage?
     @State private var copied = false
+    @State private var selecting = false
+    @State private var selectedIDs: Set<String> = []
+    @State private var deleteTargets: [SourcePackage] = []
+    @State private var sawItems = false
 
     private var items: [SourcePackage] {
         packages.filter { $0.name == packageName }
             .sorted { $0.version.localizedStandardCompare($1.version) == .orderedDescending }
+    }
+
+    private var selectedItems: [SourcePackage] {
+        items.filter { selectedIDs.contains($0.id) }
+    }
+
+    private var allSelected: Bool {
+        !items.isEmpty && selectedItems.count == items.count
     }
 
     private var alias: String? { aliasStore.alias(for: source, packageName: packageName) }
@@ -1504,7 +1708,9 @@ struct PackageGroupDetailView: View {
                 }
             }
 
-            Section(header: Text("版本（\(items.count) 个包）")) {
+            Section(header: Text(selecting
+                                 ? "勾选要删除的版本（已选 \(selectedItems.count) / \(items.count)）"
+                                 : "版本（\(items.count) 个包）")) {
                 if deleting {
                     HStack(spacing: 8) {
                         ProgressView()
@@ -1519,35 +1725,49 @@ struct PackageGroupDetailView: View {
                         .foregroundColor(.secondary)
                 }
                 ForEach(items) { pkg in
-                    SourcePackageRow(pkg: pkg, source: source, onShare: onShare)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            if canManage && !deleting {
-                                Button(role: .destructive) {
-                                    deleteTarget = pkg
-                                } label: {
-                                    Label("删除", systemImage: "trash")
+                    if selecting {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: selectedIDs.contains(pkg.id) ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundColor(selectedIDs.contains(pkg.id) ? .accentColor : .secondary)
+                                .padding(.top, 2)
+                            SourcePackageRow(pkg: pkg, source: source, onShare: onShare, hidesActions: true)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { toggleSelection(pkg) }
+                    } else {
+                        SourcePackageRow(pkg: pkg, source: source, onShare: onShare)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                if canManage && !deleting {
+                                    Button(role: .destructive) {
+                                        deleteTargets = [pkg]
+                                    } label: {
+                                        Label("删除", systemImage: "trash")
+                                    }
                                 }
                             }
-                        }
-                        .contextMenu {
-                            if canManage && !deleting {
-                                Button(role: .destructive) {
-                                    deleteTarget = pkg
+                            .contextMenu {
+                                if canManage && !deleting {
+                                    Button(role: .destructive) {
+                                        deleteTargets = [pkg]
+                                    } label: {
+                                        Label("从源中删除", systemImage: "trash")
+                                    }
+                                }
+                                Button {
+                                    UIPasteboard.general.string = pkg.name
                                 } label: {
-                                    Label("从源中删除", systemImage: "trash")
+                                    Label("复制包名", systemImage: "doc.on.doc")
                                 }
                             }
-                            Button {
-                                UIPasteboard.general.string = pkg.name
-                            } label: {
-                                Label("复制包名", systemImage: "doc.on.doc")
-                            }
-                        }
+                    }
                 }
             }
 
             Section {
-                Text("点右上角「改名」可以给这个包起一个好记的显示名称，只保存在本机，不会改动源里的真实包名。")
+                Text(canManage
+                     ? "点右上角「选择」可以多选版本后一次删除；左滑仍可单个删除。删除成功后列表会立即更新，可在软件源页的「删除记录」核对提交结果。"
+                     : "点右上角「改名」可以给这个包起一个好记的显示名称，只保存在本机，不会改动源里的真实包名。")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -1555,6 +1775,63 @@ struct PackageGroupDetailView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(displayName)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if canManage && !items.isEmpty && !deleting {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(selecting ? "完成" : "选择") {
+                        withAnimation {
+                            selecting.toggle()
+                            if !selecting { selectedIDs.removeAll() }
+                        }
+                    }
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if selecting {
+                VStack(spacing: 0) {
+                    Divider()
+                    HStack(spacing: 12) {
+                        Button(allSelected ? "取消全选" : "全选") {
+                            if allSelected {
+                                selectedIDs.removeAll()
+                            } else {
+                                selectedIDs = Set(items.map { $0.id })
+                            }
+                        }
+                        Spacer()
+                        Text("已选 \(selectedItems.count) 个")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button(role: .destructive) {
+                            let targets = selectedItems
+                            guard !targets.isEmpty else { return }
+                            deleteTargets = targets
+                        } label: {
+                            Label("删除所选", systemImage: "trash")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .disabled(selectedItems.isEmpty || deleting)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color(.systemGroupedBackground))
+                }
+            }
+        }
+        .onAppear {
+            if !items.isEmpty { sawItems = true }
+        }
+        .onChange(of: items.count) { newCount in
+            if newCount > 0 { sawItems = true }
+            if newCount == 0 && sawItems && !deleting {
+                selecting = false
+                selectedIDs.removeAll()
+                dismiss()
+            }
+        }
         .alert("修改显示名称", isPresented: $showRename) {
             TextField("显示名称，如 AirBridge 全家桶", text: $renameText)
             Button("保存") {
@@ -1570,25 +1847,128 @@ struct PackageGroupDetailView: View {
             Text("只改 App 里显示的名字；留空保存或点「恢复默认」会还原成真实包名。")
         }
         .confirmationDialog(
-            "从源中删除这个包？",
+            sourceDeletionConfirmTitle(deleteTargets),
             isPresented: Binding(
-                get: { deleteTarget != nil },
-                set: { if !$0 { deleteTarget = nil } }
+                get: { !deleteTargets.isEmpty },
+                set: { if !$0 { deleteTargets = [] } }
             ),
             titleVisibility: .visible
         ) {
             Button("删除", role: .destructive) {
-                if let pkg = deleteTarget {
-                    deleteTarget = nil
-                    onDelete(pkg)
+                let targets = deleteTargets
+                deleteTargets = []
+                selecting = false
+                selectedIDs.removeAll()
+                onDelete(targets)
+            }
+            Button("取消", role: .cancel) { deleteTargets = [] }
+        } message: {
+            Text(sourceDeletionConfirmMessage(deleteTargets))
+        }
+    }
+
+    private func toggleSelection(_ pkg: SourcePackage) {
+        if selectedIDs.contains(pkg.id) {
+            selectedIDs.remove(pkg.id)
+        } else {
+            selectedIDs.insert(pkg.id)
+        }
+    }
+}
+
+struct SourceDeletionHistoryView: View {
+    let source: RepoSource
+    @ObservedObject var store = SourceDeletionStore.shared
+    @State private var showClearConfirm = false
+
+    private var records: [SourceDeletionRecord] {
+        store.records(for: source.id)
+    }
+
+    var body: some View {
+        List {
+            if records.isEmpty {
+                Section {
+                    Text("还没有删除记录。删除包成功后，这里会记录对应的 GitHub 提交，方便核对文件是否真的删掉。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+            } else {
+                Section(header: Text("本软件源共 \(records.count) 条删除记录")) {
+                    ForEach(records) { record in
+                        historyRow(record)
+                    }
+                }
+                Section {
+                    Button(role: .destructive) {
+                        showClearConfirm = true
+                    } label: {
+                        Label("清空删除记录", systemImage: "trash")
+                    }
+                }
+                Section {
+                    Text("清空只删除这份本机记录，不会恢复已删除的包；正在等待索引重建的过滤状态不受影响。")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
             }
-            Button("取消", role: .cancel) { deleteTarget = nil }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("删除记录")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("清空全部删除记录？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+            Button("清空", role: .destructive) {
+                store.clearHistory()
+                LogStore.shared.info("清空软件源删除记录")
+            }
+            Button("取消", role: .cancel) {}
         } message: {
-            if let pkg = deleteTarget {
-                Text("会删除仓库里的 \(pkg.filename)，并触发 Actions 重建索引。会立即影响软件源，不能撤销。")
+            Text("只清空本机记录，不影响仓库文件。")
+        }
+    }
+
+    @ViewBuilder
+    private func historyRow(_ record: SourceDeletionRecord) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: record.alreadyMissing ? "questionmark.circle.fill" : "checkmark.circle.fill")
+                    .foregroundColor(record.alreadyMissing ? .orange : .green)
+                Text(record.displayName)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Spacer()
+                Text(Fmt.dateTime(record.deletedAt))
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+            if record.displayName != record.packageName {
+                Text(record.packageName)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+            Text("\(record.version) · \(record.filename)")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .lineLimit(2)
+            if let sha = record.commitSHA, !sha.isEmpty {
+                HStack(spacing: 8) {
+                    Label("已提交仓库 \(String(sha.prefix(7)))", systemImage: "checkmark.seal.fill")
+                        .font(.caption)
+                        .foregroundColor(.green)
+                    Spacer()
+                    if let url = URL(string: "https://github.com/\(record.repoFullName)/commit/\(sha)") {
+                        Button("查看提交") { SchemeHandler.openInSafari(url) }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.borderless)
+                    }
+                }
+            } else if record.alreadyMissing {
+                Label("仓库里已不存在该文件（可能之前已删过）", systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundColor(.orange)
             }
         }
+        .padding(.vertical, 2)
     }
 }
 

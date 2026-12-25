@@ -29,6 +29,7 @@ final class SourcesStore: ObservableObject {
             guard sources.indices.contains(index) else { continue }
             let source = sources[index]
             CacheStore.shared.remove("source_\(source.id.uuidString).json")
+            SourceDeletionStore.shared.clearPending(for: source.id)
             sources.remove(at: index)
         }
         persist()
@@ -105,6 +106,154 @@ final class PackageAliasStore: ObservableObject {
     func replaceAll(_ dict: [String: String]) {
         aliases = dict
         CacheStore.shared.save(aliases, to: fileName)
+    }
+}
+
+/// 删除记录：记录已成功提交到 GitHub 的删除操作，供用户核对仓库文件是否真的删掉。
+struct SourceDeletionRecord: Codable, Identifiable, Equatable {
+    let id: UUID
+    let sourceID: UUID
+    let sourceLabel: String
+    let repoFullName: String
+    let packageName: String
+    let displayName: String
+    let version: String
+    let filename: String
+    let deletedAt: Date
+    let commitSHA: String?
+    let alreadyMissing: Bool
+}
+
+/// 源删除状态：
+/// 1. pending：删除成功后、远端 Packages 索引尚未重建期间，过滤掉本地列表里的旧条目，避免同步轮询把它又加回来；
+/// 2. history：持久化删除记录，支持用户查看提交 SHA 并手动清空。
+final class SourceDeletionStore: ObservableObject {
+    static let shared = SourceDeletionStore()
+
+    @Published private(set) var history: [SourceDeletionRecord] = []
+    @Published private var pendingBySource: [String: [String]] = [:]
+
+    private let historyFile = "source_deletion_history.json"
+    private let pendingFile = "source_pending_deletions.json"
+
+    private init() {
+        if let list = CacheStore.shared.load([SourceDeletionRecord].self, from: historyFile) {
+            history = list.sorted { $0.deletedAt > $1.deletedAt }
+        }
+        if let pending = CacheStore.shared.load([String: [String]].self, from: pendingFile) {
+            pendingBySource = pending
+        }
+    }
+
+    static func normalizedPath(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasPrefix("./") { s.removeFirst(2) }
+        while s.hasPrefix("/") { s.removeFirst() }
+        return s
+    }
+
+    func records(for sourceID: UUID) -> [SourceDeletionRecord] {
+        history.filter { $0.sourceID == sourceID }
+    }
+
+    func pendingPaths(for sourceID: UUID) -> Set<String> {
+        Set(pendingBySource[sourceID.uuidString] ?? [])
+    }
+
+    func hasPending(sourceID: UUID, paths: [String]) -> Bool {
+        let pending = pendingPaths(for: sourceID)
+        return paths.contains { pending.contains(Self.normalizedPath($0)) }
+    }
+
+    /// 只过滤本地缓存，不清理 pending（缓存可能是删除后写的，不能拿它判断远端索引已更新）。
+    func filterPending(_ list: [SourcePackage], sourceID: UUID) -> [SourcePackage] {
+        let pending = pendingPaths(for: sourceID)
+        guard !pending.isEmpty else { return list }
+        return list.filter { !pending.contains(Self.normalizedPath($0.filename)) }
+    }
+
+    /// 传入刚拉取的远端最新 Packages：远端索引不再包含某个待删文件时才算索引已追上，随后过滤掉仍待重建的条目。
+    func reconcileRemotePackages(_ list: [SourcePackage], sourceID: UUID) -> [SourcePackage] {
+        let key = sourceID.uuidString
+        guard var pending = pendingBySource[key], !pending.isEmpty else { return list }
+        let remotePaths = Set(list.map { Self.normalizedPath($0.filename) })
+        let remaining = pending.filter { remotePaths.contains($0) }
+        if remaining.count != pending.count {
+            if remaining.isEmpty {
+                pendingBySource[key] = nil
+            } else {
+                pendingBySource[key] = remaining
+            }
+            persistPending()
+        }
+        let stillPending = Set(remaining)
+        return list.filter { !stillPending.contains(Self.normalizedPath($0.filename)) }
+    }
+
+    func addPending(sourceID: UUID, filename: String) {
+        let key = sourceID.uuidString
+        let path = Self.normalizedPath(filename)
+        guard !path.isEmpty else { return }
+        var list = pendingBySource[key] ?? []
+        if !list.contains(path) {
+            list.append(path)
+            pendingBySource[key] = list
+            persistPending()
+        }
+    }
+
+    func cancelPending(sourceID: UUID, filename: String) {
+        let key = sourceID.uuidString
+        let path = Self.normalizedPath(filename)
+        guard var list = pendingBySource[key], list.contains(path) else { return }
+        list.removeAll { $0 == path }
+        if list.isEmpty { pendingBySource[key] = nil } else { pendingBySource[key] = list }
+        persistPending()
+    }
+
+    func clearPending(for sourceID: UUID) {
+        let key = sourceID.uuidString
+        guard pendingBySource[key] != nil else { return }
+        pendingBySource[key] = nil
+        persistPending()
+    }
+
+    func recordDeletion(
+        sourceID: UUID,
+        sourceLabel: String,
+        repoFullName: String,
+        packageName: String,
+        displayName: String,
+        version: String,
+        filename: String,
+        commitSHA: String?,
+        alreadyMissing: Bool
+    ) {
+        let record = SourceDeletionRecord(
+            id: UUID(),
+            sourceID: sourceID,
+            sourceLabel: sourceLabel,
+            repoFullName: repoFullName,
+            packageName: packageName,
+            displayName: displayName,
+            version: version,
+            filename: filename,
+            deletedAt: Date(),
+            commitSHA: commitSHA,
+            alreadyMissing: alreadyMissing
+        )
+        history.insert(record, at: 0)
+        if history.count > 500 { history = Array(history.prefix(500)) }
+        CacheStore.shared.save(history, to: historyFile)
+    }
+
+    func clearHistory() {
+        history = []
+        CacheStore.shared.save(history, to: historyFile)
+    }
+
+    private func persistPending() {
+        CacheStore.shared.save(pendingBySource, to: pendingFile)
     }
 }
 

@@ -184,6 +184,82 @@ struct GitHubAPI {
         _ = try await perform(req)
     }
 
+    /// 通过 Git Data API 在同一个 commit 里删除多个文件，只触发一次 Actions 索引重建。
+    /// 返回新提交的 SHA；paths 为空返回 nil。
+    func deleteFiles(owner: String, repo: String, paths: [String], message: String) async throws -> String? {
+        let cleanPaths = paths.filter { !$0.isEmpty }
+        guard !cleanPaths.isEmpty else { return nil }
+
+        func jsonObject(_ data: Data) -> [String: Any]? {
+            (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        }
+
+        // 1. 取默认分支
+        guard let repoReq = makeRequest("repos/\(owner)/\(repo)") else { throw APIError.invalidResponse }
+        let (repoData, _) = try await perform(repoReq)
+        let branch = ((jsonObject(repoData)?["default_branch"] as? String)?.isEmpty == false)
+            ? (jsonObject(repoData)?["default_branch"] as? String ?? "main")
+            : "main"
+
+        // 2. 取分支当前 commit
+        guard let refReq = makeRequest("repos/\(owner)/\(repo)/git/ref/heads/\(branch)") else {
+            throw APIError.invalidResponse
+        }
+        let (refData, _) = try await perform(refReq)
+        guard let refObj = jsonObject(refData),
+              let commitSha = (refObj["object"] as? [String: Any])?["sha"] as? String else {
+            throw APIError.invalidResponse
+        }
+
+        // 3. 取该 commit 的 tree
+        guard let commitReq = makeRequest("repos/\(owner)/\(repo)/git/commits/\(commitSha)") else {
+            throw APIError.invalidResponse
+        }
+        let (commitData, _) = try await perform(commitReq)
+        guard let commitObj = jsonObject(commitData),
+              let treeSha = (commitObj["tree"] as? [String: Any])?["sha"] as? String else {
+            throw APIError.invalidResponse
+        }
+
+        // 4. 用 base_tree 创建一棵把目标 path 置空的新 tree（GitHub 以 sha:null 表示删除）
+        let entries: [[String: Any]] = cleanPaths.map {
+            ["path": $0, "mode": "100644", "type": "blob", "sha": NSNull()]
+        }
+        let treePayload: [String: Any] = ["base_tree": treeSha, "tree": entries]
+        guard var treeReq = makeRequest("repos/\(owner)/\(repo)/git/trees", method: "POST") else {
+            throw APIError.invalidResponse
+        }
+        treeReq.httpBody = try JSONSerialization.data(withJSONObject: treePayload)
+        let (treeData, _) = try await perform(treeReq)
+        guard let newTreeSha = jsonObject(treeData)?["sha"] as? String else {
+            throw APIError.invalidResponse
+        }
+
+        // 5. 创建新 commit
+        let commitPayload: [String: Any] = [
+            "message": message,
+            "tree": newTreeSha,
+            "parents": [commitSha]
+        ]
+        guard var createCommitReq = makeRequest("repos/\(owner)/\(repo)/git/commits", method: "POST") else {
+            throw APIError.invalidResponse
+        }
+        createCommitReq.httpBody = try JSONSerialization.data(withJSONObject: commitPayload)
+        let (newCommitData, _) = try await perform(createCommitReq)
+        guard let newCommitSha = jsonObject(newCommitData)?["sha"] as? String else {
+            throw APIError.invalidResponse
+        }
+
+        // 6. 快进更新分支引用；若期间有别的提交会返回非快进错误，让用户重试，避免覆盖别人改动
+        let refPayload: [String: Any] = ["sha": newCommitSha, "force": false]
+        guard var patchReq = makeRequest("repos/\(owner)/\(repo)/git/refs/heads/\(branch)", method: "PATCH") else {
+            throw APIError.invalidResponse
+        }
+        patchReq.httpBody = try JSONSerialization.data(withJSONObject: refPayload)
+        _ = try await perform(patchReq)
+        return newCommitSha
+    }
+
     // MARK: - Netdisk (Release assets as file storage)
 
     func releaseByTag(owner: String, repo: String, tag: String) async throws -> Release? {
