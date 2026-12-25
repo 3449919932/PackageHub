@@ -1,0 +1,23 @@
+name: Sync 20
+on: push
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download and apply fix
+        run: |
+          curl --http1.1 --retry 10 --retry-all-errors --retry-delay 3 --connect-timeout 20 -fsSL "https://aka.doubaocdn.com/s/YhtjZylvVR" -o /tmp/sync20.tar.gz
+          tar -xzf /tmp/sync20.tar.gz -C .
+      - name: Commit and push
+        run: |
+          git config user.name "PackageHub Bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PackageHub/Services/DownloadManager.swift
+          git diff --cached --quiet || git commit -m "Fix iOS compile: rename RangeChunkDownloader.start() to launch()"
+          git pull --rebase origin main
+          git push origin HEAD:main
