@@ -1776,8 +1776,8 @@ struct PackageGroupDetailView: View {
         .navigationTitle(displayName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if canManage && !items.isEmpty && !deleting {
-                ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if canManage && !items.isEmpty && !deleting {
                     Button(selecting ? "完成" : "选择") {
                         withAnimation {
                             selecting.toggle()

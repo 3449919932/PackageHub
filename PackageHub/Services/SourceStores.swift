@@ -175,7 +175,7 @@ final class SourceDeletionStore: ObservableObject {
     /// 传入刚拉取的远端最新 Packages：远端索引不再包含某个待删文件时才算索引已追上，随后过滤掉仍待重建的条目。
     func reconcileRemotePackages(_ list: [SourcePackage], sourceID: UUID) -> [SourcePackage] {
         let key = sourceID.uuidString
-        guard var pending = pendingBySource[key], !pending.isEmpty else { return list }
+        guard let pending = pendingBySource[key], !pending.isEmpty else { return list }
         let remotePaths = Set(list.map { Self.normalizedPath($0.filename) })
         let remaining = pending.filter { remotePaths.contains($0) }
         if remaining.count != pending.count {
