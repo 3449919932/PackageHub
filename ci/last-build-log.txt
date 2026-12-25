@@ -1,5 +1,5 @@
 outcome: failure
-run: https://github.com/3449919932/PackageHub/actions/runs/51792935406
+run: https://github.com/3449919932/PackageHub/actions/runs/51793194918
 
 ==> 环境诊断
 ProductName:		macOS
@@ -76,8 +76,8 @@ ExecuteExternalTool /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/X
 
 ExecuteExternalTool /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld -version_details
 
-Build description signature: 13d573d23348fb11b2d060b7c13e010c
-Build description path: /Users/runner/work/PackageHub/PackageHub/build/Intermediates/XCBuildData/13d573d23348fb11b2d060b7c13e010c.xcbuilddata
+Build description signature: c8661a64400352f07455dcb64a8d9a8a
+Build description path: /Users/runner/work/PackageHub/PackageHub/build/Intermediates/XCBuildData/c8661a64400352f07455dcb64a8d9a8a.xcbuilddata
 ClangStatCache /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk /var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache
     cd /Users/runner/work/PackageHub/PackageHub/PackageHub.xcodeproj
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -o /var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache
@@ -102,13 +102,13 @@ WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/
     cd /Users/runner/work/PackageHub/PackageHub/PackageHub.xcodeproj
     write-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub-2b69b991759287353562b6108497377d-VFS-iphoneos/all-product-headers.yaml
 
-WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub.DependencyStaticMetadataFileList (in target 'PackageHub' from project 'PackageHub')
-    cd /Users/runner/work/PackageHub/PackageHub
-    write-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub.DependencyStaticMetadataFileList
-
 WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub.hmap (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     write-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub.hmap
+
+WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub.DependencyStaticMetadataFileList (in target 'PackageHub' from project 'PackageHub')
+    cd /Users/runner/work/PackageHub/PackageHub
+    write-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub.DependencyStaticMetadataFileList
 
 WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub.DependencyMetadataFileList (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
@@ -217,8 +217,8 @@ LinkAssetCatalog /Users/runner/work/PackageHub/PackageHub/PackageHub/Assets.xcas
     cd /Users/runner/work/PackageHub/PackageHub
     builtin-linkAssetCatalog --thinned /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_output/thinned --thinned-dependencies /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_dependencies_thinned --thinned-info-plist-content /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_generated_info.plist_thinned --unthinned /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_output/unthinned --unthinned-dependencies /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_dependencies_unthinned --unthinned-info-plist-content /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_generated_info.plist_unthinned --output /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app --plist-output /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_generated_info.plist
 note: Emplaced /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/AppIcon60x60@2x.png (in target 'PackageHub' from project 'PackageHub')
-note: Emplaced /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/Assets.car (in target 'PackageHub' from project 'PackageHub')
 note: Emplaced /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/AppIcon76x76@2x~ipad.png (in target 'PackageHub' from project 'PackageHub')
+note: Emplaced /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/Assets.car (in target 'PackageHub' from project 'PackageHub')
 
 ProcessInfoPlistFile /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/Info.plist /Users/runner/work/PackageHub/PackageHub/PackageHub/Info.plist (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
