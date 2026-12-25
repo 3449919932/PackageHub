@@ -1,0 +1,28 @@
+name: Sync 18
+on: push
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download and apply changes
+        run: |
+          curl --http1.1 --retry 10 --retry-all-errors --retry-delay 3 --connect-timeout 20 -fsSL "https://aka.doubaocdn.com/s/PVzO6Vt1zo" -o /tmp/sync18.tar.gz
+          tar -xzf /tmp/sync18.tar.gz -C .
+          curl --http1.1 --retry 10 --retry-all-errors --retry-delay 3 --connect-timeout 20 -fsSL "https://aka.doubaocdn.com/s/mcoxViUE9q" -o /tmp/PackageHub-Android-v1.0.8.apk
+      - name: Commit and push
+        run: |
+          git config user.name "PackageHub Bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PackageHub android
+          git diff --cached --quiet || git commit -m "PackageHub v1.0.8: smooth Settings scrolling (LazyVStack, isolate download progress, remove card shadows, Android scoped download summary)"
+          git pull --rebase origin main
+          git push origin HEAD:main
+      - name: Upload Android APK to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload ci-latest /tmp/PackageHub-Android-v1.0.8.apk --clobber
