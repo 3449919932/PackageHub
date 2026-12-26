@@ -2899,7 +2899,7 @@ struct PublicExploreView: View {
                 }
             }
 
-            if searched && parsedLink == nil {
+            if searched && parsedLink == nil && !trimmedQuery.isEmpty {
                 Section(header: Text(totalCount > 0 ? "找到约 \(totalCount) 个仓库" : "搜索结果")) {
                     if results.isEmpty && !loading {
                         Text("没有找到匹配的开源项目，换个关键词试试")
