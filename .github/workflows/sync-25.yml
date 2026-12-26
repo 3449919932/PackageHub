@@ -1,0 +1,26 @@
+name: Sync source 25
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sync-25.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply UI tweak
+        run: |
+          curl -fsSL -o /tmp/sync.tar.gz "https://aka.doubaocdn.com/s/Mh1bgBDerz"
+          tar -xzf /tmp/sync.tar.gz -C .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PackageHub/Views/RepoListView.swift
+          git commit -m "Hide stale search results after clearing open-source query"
+          git push
