@@ -97,6 +97,63 @@ final class AppSettings: ObservableObject {
         get { (ud.object(forKey: "appLockEnabled") as? Bool) ?? false }
         set { objectWillChange.send(); ud.set(newValue, forKey: "appLockEnabled") }
     }
+
+    /// 公开仓库下载是否优先走 GitHub 加速前缀（失败会自动回退直连）。
+    var githubProxyEnabled: Bool {
+        get { (ud.object(forKey: GitHubDownloadProxyConfig.enabledKey) as? Bool) ?? true }
+        set { objectWillChange.send(); ud.set(newValue, forKey: GitHubDownloadProxyConfig.enabledKey) }
+    }
+
+    /// 用户可改写的加速前缀；实际使用时由 GitHubDownloadProxyConfig.normalizedPrefix 规范化。
+    var githubProxyPrefix: String {
+        get { ud.string(forKey: GitHubDownloadProxyConfig.prefixKey) ?? GitHubDownloadProxyConfig.defaultPrefix }
+        set {
+            objectWillChange.send()
+            ud.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: GitHubDownloadProxyConfig.prefixKey)
+        }
+    }
+}
+
+/// GitHub 下载加速前缀配置。只做 URL 前缀拼接，不解析第三方页面，也不把 GitHub Token 发给第三方。
+enum GitHubDownloadProxyConfig {
+    static let enabledKey = "githubProxyEnabled"
+    static let prefixKey = "githubProxyPrefix"
+    static let defaultPrefix = "https://gh-proxy.com/"
+    static let presetPrefixes = [
+        "https://gh-proxy.com/",
+        "https://gh-proxy.org/"
+    ]
+
+    static func normalizedPrefix(_ raw: String) -> String? {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, !value.contains(where: { $0.isWhitespace }) else { return nil }
+        if !value.lowercased().hasPrefix("http://") && !value.lowercased().hasPrefix("https://") {
+            value = "https://" + value
+        }
+        guard let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty else { return nil }
+        if !value.hasSuffix("/") { value += "/" }
+        return value
+    }
+
+    static func proxiedURLString(original: String, prefix: String) -> String? {
+        guard original.hasPrefix("https://github.com/") || original.hasPrefix("https://raw.githubusercontent.com/") else {
+            return nil
+        }
+        guard let normalized = normalizedPrefix(prefix) else { return nil }
+        return normalized + original
+    }
+
+    static var isEnabled: Bool {
+        (UserDefaults.standard.object(forKey: enabledKey) as? Bool) ?? true
+    }
+
+    static var currentPrefix: String {
+        let raw = UserDefaults.standard.string(forKey: prefixKey) ?? defaultPrefix
+        return normalizedPrefix(raw) ?? defaultPrefix
+    }
 }
 
 // MARK: - 配置备份

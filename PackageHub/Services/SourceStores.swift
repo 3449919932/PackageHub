@@ -257,6 +257,96 @@ final class SourceDeletionStore: ObservableObject {
     }
 }
 
+/// 推荐/搜索用的开源项目收藏记录。只保存 GitHub 仓库摘要，点开时再按需刷新详情。
+struct FavoriteRepoRecord: Codable, Identifiable, Equatable {
+    let repo: Repo
+    let savedAt: Date
+    var id: Int64 { repo.id }
+}
+
+/// 发现开源页的本地搜索历史（最近 10 条）与项目收藏。
+final class OpenSourceStore: ObservableObject {
+    static let shared = OpenSourceStore()
+
+    @Published private(set) var searchHistory: [String] = []
+    @Published private(set) var favorites: [FavoriteRepoRecord] = []
+
+    private let historyFile = "opensource_search_history.json"
+    private let favoritesFile = "opensource_favorites.json"
+    private let maxHistoryCount = 10
+
+    private init() {
+        if let list = CacheStore.shared.load([String].self, from: historyFile) {
+            searchHistory = Array(list.prefix(maxHistoryCount))
+        }
+        if let list = CacheStore.shared.load([FavoriteRepoRecord].self, from: favoritesFile) {
+            favorites = list
+        }
+    }
+
+    // MARK: - 搜索历史
+
+    func recordSearch(_ raw: String) {
+        let word = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty else { return }
+        searchHistory.removeAll { $0.caseInsensitiveCompare(word) == .orderedSame }
+        searchHistory.insert(word, at: 0)
+        if searchHistory.count > maxHistoryCount {
+            searchHistory = Array(searchHistory.prefix(maxHistoryCount))
+        }
+        CacheStore.shared.save(searchHistory, to: historyFile)
+    }
+
+    func removeSearch(_ word: String) {
+        searchHistory.removeAll { $0.caseInsensitiveCompare(word) == .orderedSame }
+        CacheStore.shared.save(searchHistory, to: historyFile)
+    }
+
+    func clearSearchHistory() {
+        searchHistory = []
+        CacheStore.shared.save(searchHistory, to: historyFile)
+    }
+
+    // MARK: - 收藏
+
+    func isFavorite(_ repo: Repo) -> Bool {
+        favorites.contains {
+            $0.repo.id == repo.id || $0.repo.fullName.caseInsensitiveCompare(repo.fullName) == .orderedSame
+        }
+    }
+
+    func isFavorite(owner: String, name: String) -> Bool {
+        let full = "\(owner)/\(name)"
+        return favorites.contains { $0.repo.fullName.caseInsensitiveCompare(full) == .orderedSame }
+    }
+
+    @discardableResult
+    func toggleFavorite(_ repo: Repo) -> Bool {
+        if let idx = favorites.firstIndex(where: {
+            $0.repo.id == repo.id || $0.repo.fullName.caseInsensitiveCompare(repo.fullName) == .orderedSame
+        }) {
+            favorites.remove(at: idx)
+            CacheStore.shared.save(favorites, to: favoritesFile)
+            return false
+        }
+        favorites.insert(FavoriteRepoRecord(repo: repo, savedAt: Date()), at: 0)
+        CacheStore.shared.save(favorites, to: favoritesFile)
+        return true
+    }
+
+    func removeFavorite(id: Int64) {
+        favorites.removeAll { $0.repo.id == id }
+        CacheStore.shared.save(favorites, to: favoritesFile)
+    }
+
+    func removeFavorites(at offsets: IndexSet) {
+        for index in offsets.sorted(by: >) where favorites.indices.contains(index) {
+            favorites.remove(at: index)
+        }
+        CacheStore.shared.save(favorites, to: favoritesFile)
+    }
+}
+
 /// 把 GitHub Pages / GitHub 仓库地址解析成 owner/repo。
 enum SourceRepoResolver {
     static func parse(_ baseUrl: String) -> (owner: String, repo: String)? {

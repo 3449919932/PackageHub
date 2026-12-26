@@ -69,6 +69,7 @@ struct SettingsView: View {
 
     @State private var activeDialog: SettingsDialog?
     @State private var clientID: String = UserDefaults.standard.string(forKey: "oauth_client_id") ?? ""
+    @State private var proxyPrefix: String = ""
     @State private var didRefreshProfile = false
     @State private var lockWorking = false
     @State private var lockStatus: String?
@@ -106,6 +107,7 @@ struct SettingsView: View {
             }
             .navigationTitle("设置")
             .task {
+                if proxyPrefix.isEmpty { proxyPrefix = settings.githubProxyPrefix }
                 if !didRefreshProfile {
                     didRefreshProfile = true
                     await auth.refreshProfile()
@@ -114,6 +116,9 @@ struct SettingsView: View {
             }
             .onChange(of: clientID) { newValue in
                 UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "oauth_client_id")
+            }
+            .onChange(of: proxyPrefix) { newValue in
+                settings.githubProxyPrefix = newValue
             }
             .sheet(item: $backupShareItem) { item in
                 ShareSheet(items: [item.url])
@@ -249,14 +254,80 @@ struct SettingsView: View {
     private var downloadSection: some View {
         settingsCard(
             "下载行为",
-            footer: "ipa 下载后弹出系统分享面板，选择 TrollStore 即可安装。不再依赖 apple-magnifier://，避免误跳到系统放大镜或被持久化助手接管。"
+            footer: "ipa 下载后弹出系统分享面板，选择 TrollStore 即可安装。不再依赖 apple-magnifier://，避免误跳到系统放大镜或被持久化助手接管。公开仓库的 Release 附件和源码 ZIP 会优先走 GitHub 加速前缀（只拼接原始链接，不会把 GitHub Token 发给第三方）；代理失败或文件大小不一致会自动回退官方直连。私有仓库始终直连官方 API。"
         ) {
             toggleRow(icon: "checkmark.seal", title: "下载后自动校验 SHA256", isOn: $settings.autoVerify)
             rowDivider()
             toggleRow(icon: "shippingbox", title: "ipa 下载后弹出 TrollStore 安装面板", isOn: $settings.autoOpenIPA)
             rowDivider()
             toggleRow(icon: "square.and.arrow.up", title: "deb 下载后分享 Sileo", isOn: $settings.autoShareDeb)
+            rowDivider()
+            toggleRow(icon: "bolt.horizontal.circle", title: "公开仓库下载走 GitHub 加速前缀", isOn: $settings.githubProxyEnabled)
+            if settings.githubProxyEnabled {
+                rowDivider()
+                proxyPrefixEditor
+            }
         }
+    }
+
+    private var proxyPrefixEditor: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("加速前缀")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(.secondary)
+            TextField("https://gh-proxy.com/", text: $proxyPrefix)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+                .keyboardType(.URL)
+                .font(.subheadline)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(.tertiarySystemFill))
+                )
+            HStack(spacing: 8) {
+                ForEach(GitHubDownloadProxyConfig.presetPrefixes, id: \.self) { prefix in
+                    let host = URL(string: prefix)?.host ?? prefix
+                    Button {
+                        proxyPrefix = prefix
+                        settings.githubProxyPrefix = prefix
+                    } label: {
+                        Text(host)
+                            .font(.caption2.weight(.semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(GlassTheme.accent.opacity(0.12)))
+                            .foregroundColor(GlassTheme.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button("恢复默认") {
+                    proxyPrefix = GitHubDownloadProxyConfig.defaultPrefix
+                    settings.githubProxyPrefix = GitHubDownloadProxyConfig.defaultPrefix
+                }
+                .font(.caption2.weight(.semibold))
+                .buttonStyle(.plain)
+                .foregroundColor(.secondary)
+            }
+            if let normalized = GitHubDownloadProxyConfig.normalizedPrefix(proxyPrefix) {
+                Label("当前生效：\(normalized)", systemImage: "checkmark.circle.fill")
+                    .font(.caption2)
+                    .foregroundColor(.green)
+                    .lineLimit(1)
+            } else {
+                Label("前缀格式无效，当前公开仓库也会直接走官方直连", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundColor(.orange)
+            }
+            Text("把 https:// 前缀拼在 https://github.com/... 原链接前面；可填写任意同类前缀代理。")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
     }
 
     private var updateSection: some View {

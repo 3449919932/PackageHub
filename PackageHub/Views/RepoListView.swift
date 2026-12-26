@@ -22,6 +22,7 @@ struct RepoListView: View {
     @EnvironmentObject var auth: AuthManager
     @EnvironmentObject var settings: AppSettings
     @EnvironmentObject var rateLimit: RateLimitCenter
+    @ObservedObject private var openSourceStore = OpenSourceStore.shared
 
     @State private var repos: [Repo] = []
     @State private var nextPage: Int? = 1
@@ -51,6 +52,17 @@ struct RepoListView: View {
                         }
 
                         heroCard
+
+                        NavigationLink(destination: FavoriteReposView()) {
+                            RepoGroupCard(
+                                title: "我的收藏",
+                                subtitle: "收藏的开源项目，点开查看详情",
+                                icon: "star.fill",
+                                count: openSourceStore.favorites.count,
+                                tint: .yellow
+                            )
+                        }
+                        .buttonStyle(NetdiskPressStyle())
 
                         if repos.isEmpty && (loading || !loaded) {
                             loadingCard
@@ -2767,6 +2779,7 @@ func parseGitHubRepoLink(_ raw: String) -> GitHubRepoRef? {
 
 struct PublicExploreView: View {
     @EnvironmentObject var auth: AuthManager
+    @ObservedObject private var openSourceStore = OpenSourceStore.shared
 
     @State private var query = ""
     @State private var results: [Repo] = []
@@ -2777,6 +2790,7 @@ struct PublicExploreView: View {
     @State private var nextPage: Int? = nil
     @State private var totalCount = 0
     @State private var readmeRepo: Repo?
+    @State private var showClearHistoryConfirm = false
 
     private let suggestionKeywords = ["TrollStore", "theos", "Sileo", "SwiftUI"]
 
@@ -2804,6 +2818,43 @@ struct PublicExploreView: View {
                                     .foregroundColor(.secondary)
                             }
                         }
+                    }
+                }
+            }
+
+            if trimmedQuery.isEmpty, !openSourceStore.searchHistory.isEmpty {
+                Section(header: Text("搜索历史（最近 \(openSourceStore.searchHistory.count) 条，最多保留 10 条）")) {
+                    ForEach(openSourceStore.searchHistory, id: \.self) { word in
+                        Button {
+                            query = word
+                            Task { await search(reset: true) }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .foregroundColor(.secondary)
+                                Text(word)
+                                    .lineLimit(1)
+                                Spacer()
+                                Image(systemName: "arrow.up.left")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                openSourceStore.removeSearch(word)
+                            } label: {
+                                Label("移除", systemImage: "xmark")
+                            }
+                        }
+                    }
+                    Button(role: .destructive) {
+                        showClearHistoryConfirm = true
+                    } label: {
+                        Label("清空搜索历史", systemImage: "trash")
+                            .font(.footnote.weight(.semibold))
                     }
                 }
             }
@@ -2860,8 +2911,9 @@ struct PublicExploreView: View {
                             NavigationLink(destination: PublicRepoDetailView(owner: repo.ownerName, repoName: repo.name)) {
                                 PublicRepoRow(repo: repo)
                             }
-                            HStack {
+                            HStack(spacing: 8) {
                                 Spacer(minLength: 0)
+                                favoriteButton(for: repo)
                                 Button {
                                     readmeRepo = repo
                                 } label: {
@@ -2900,13 +2952,43 @@ struct PublicExploreView: View {
             Task { await search(reset: true) }
         }
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if loading { ProgressView() }
+                NavigationLink(destination: FavoriteReposView()) {
+                    Image(systemName: "star")
+                }
+                .accessibilityLabel("我的收藏")
             }
         }
         .sheet(item: $readmeRepo) { repo in
             RepoReadmeSheet(owner: repo.ownerName, repoName: repo.name, description: repo.description)
         }
+        .confirmationDialog("清空全部搜索历史？", isPresented: $showClearHistoryConfirm, titleVisibility: .visible) {
+            Button("清空", role: .destructive) { openSourceStore.clearSearchHistory() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("只清空本机最近搜索记录，不影响收藏和下载文件。")
+        }
+    }
+
+    private func favoriteButton(for repo: Repo) -> some View {
+        let fav = openSourceStore.isFavorite(repo)
+        return Button {
+            toggleFavorite(repo)
+        } label: {
+            Label(fav ? "已收藏" : "收藏", systemImage: fav ? "star.fill" : "star")
+                .font(.caption2.weight(.semibold))
+                .foregroundColor(fav ? .orange : .secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill((fav ? Color.orange : Color.secondary).opacity(0.12)))
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func toggleFavorite(_ repo: Repo) {
+        let added = openSourceStore.toggleFavorite(repo)
+        LogStore.shared.info(added ? "收藏开源项目: \(repo.fullName)" : "取消收藏开源项目: \(repo.fullName)")
     }
 
     private func search(reset: Bool) async {
@@ -2916,6 +2998,7 @@ struct PublicExploreView: View {
         errorMessage = nil
         searched = true
         if reset {
+            openSourceStore.recordSearch(q)
             results = []
             totalCount = 0
             nextPage = nil
@@ -2951,6 +3034,60 @@ struct PublicExploreView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+struct FavoriteReposView: View {
+    @ObservedObject private var store = OpenSourceStore.shared
+
+    var body: some View {
+        List {
+            if store.favorites.isEmpty {
+                Section {
+                    VStack(spacing: 10) {
+                        Image(systemName: "star")
+                            .font(.system(size: 30, weight: .semibold))
+                            .foregroundColor(.secondary.opacity(0.7))
+                        Text("还没有收藏的开源项目")
+                            .font(.headline)
+                        Text("在「发现开源」搜索结果或项目详情里点收藏，就会出现在这里。")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 26)
+                }
+            } else {
+                Section(header: Text("已收藏 \(store.favorites.count) 个开源项目")) {
+                    ForEach(store.favorites) { record in
+                        NavigationLink(destination: PublicRepoDetailView(owner: record.repo.ownerName, repoName: record.repo.name)) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                PublicRepoRow(repo: record.repo)
+                                Text("收藏于 \(Fmt.dateTime(record.savedAt))")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                store.removeFavorite(id: record.id)
+                            } label: {
+                                Label("取消收藏", systemImage: "star.slash")
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Text("左滑可取消收藏；收藏只保存在本机，不会改动 GitHub 仓库。")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("我的收藏")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -3004,6 +3141,7 @@ struct PublicRepoDetailView: View {
     let repoName: String
 
     @EnvironmentObject var auth: AuthManager
+    @ObservedObject private var openSourceStore = OpenSourceStore.shared
 
     @State private var repo: Repo?
     @State private var releases: [Release] = []
@@ -3055,7 +3193,16 @@ struct PublicRepoDetailView: View {
         .navigationTitle(repo?.name ?? repoName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if let repo = repo {
+                    Button {
+                        toggleFavorite(repo)
+                    } label: {
+                        Image(systemName: openSourceStore.isFavorite(repo) ? "star.fill" : "star")
+                            .foregroundColor(openSourceStore.isFavorite(repo) ? .orange : .accentColor)
+                    }
+                    .accessibilityLabel(openSourceStore.isFavorite(repo) ? "取消收藏" : "收藏")
+                }
                 Button {
                     Task { await loadAll() }
                 } label: {
@@ -3098,6 +3245,21 @@ struct PublicRepoDetailView: View {
             if let d = repo.description, !d.isEmpty {
                 Text(d).font(.subheadline)
             }
+            Button {
+                toggleFavorite(repo)
+            } label: {
+                HStack {
+                    Label(
+                        openSourceStore.isFavorite(repo) ? "已收藏（点按取消）" : "收藏这个开源项目",
+                        systemImage: openSourceStore.isFavorite(repo) ? "star.fill" : "star"
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(openSourceStore.isFavorite(repo) ? .orange : .accentColor)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             Button {
                 showReadme = true
             } label: {
@@ -3235,7 +3397,19 @@ struct PublicRepoDetailView: View {
                     }
                 }
             }
+            if !repo.isPrivate, !releases.isEmpty {
+                Section {
+                    Label("公开仓库附件和源码 ZIP 下载会优先走 GitHub 加速前缀，失败自动回退直连；可在「设置 → 下载行为」关闭或更换前缀。", systemImage: "bolt.horizontal.circle")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            }
         }
+    }
+
+    private func toggleFavorite(_ repo: Repo) {
+        let added = openSourceStore.toggleFavorite(repo)
+        LogStore.shared.info(added ? "收藏开源项目: \(repo.fullName)" : "取消收藏开源项目: \(repo.fullName)")
     }
 
     private func releaseHeader(_ release: Release) -> some View {
@@ -3328,6 +3502,15 @@ struct PublicAssetRowView: View {
 
     private var key: String { "asset-\(asset.id)" }
 
+    private var proxyDownloadAvailable: Bool {
+        guard !repo.isPrivate,
+              let link = asset.browserDownloadUrl,
+              !link.isEmpty,
+              GitHubDownloadProxyConfig.isEnabled else { return false }
+        let rawPrefix = UserDefaults.standard.string(forKey: GitHubDownloadProxyConfig.prefixKey) ?? GitHubDownloadProxyConfig.defaultPrefix
+        return GitHubDownloadProxyConfig.proxiedURLString(original: link, prefix: rawPrefix) != nil
+    }
+
     var body: some View {
         let state = dm.states[key]
         let localURL = dm.localURL(for: key)
@@ -3344,6 +3527,9 @@ struct PublicAssetRowView: View {
                         .lineLimit(2)
                     HStack(spacing: 6) {
                         Badge(text: asset.packageType.label, color: typeColor)
+                        if proxyDownloadAvailable {
+                            Badge(text: "加速", color: .blue)
+                        }
                         Text(Fmt.bytes(asset.size))
                             .font(.caption)
                             .foregroundColor(.secondary)

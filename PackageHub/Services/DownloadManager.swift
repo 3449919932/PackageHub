@@ -66,6 +66,7 @@ final class DownloadManager: NSObject, ObservableObject {
     private var session: URLSession!
     private var pendingByTask: [String: PendingDownload] = [:]
     private var rangeJobs: [String: RangeDownloadJob] = [:]
+    private var fallbackRequests: [String: URLRequest] = [:]
     private var lastProgressPublish: [String: TimeInterval] = [:]
     private let lock = NSLock()
     private let indexFile: URL
@@ -218,6 +219,37 @@ final class DownloadManager: NSObject, ObservableObject {
 
     // MARK: - Start downloads
 
+    private func setFallbackRequest(_ request: URLRequest?, for key: String) {
+        lock.lock()
+        fallbackRequests[key] = request
+        lock.unlock()
+    }
+
+    private func takeFallbackRequest(for key: String) -> URLRequest? {
+        lock.lock()
+        let request = fallbackRequests.removeValue(forKey: key)
+        lock.unlock()
+        return request
+    }
+
+    private func clearFallbackRequest(for key: String) {
+        setFallbackRequest(nil, for: key)
+    }
+
+    /// 仅为公开仓库生成代理请求；绝不携带 GitHub Token。
+    private func makeProxyRequest(originalURLString: String) -> URLRequest? {
+        guard GitHubDownloadProxyConfig.isEnabled else { return nil }
+        let rawPrefix = UserDefaults.standard.string(forKey: GitHubDownloadProxyConfig.prefixKey)
+            ?? GitHubDownloadProxyConfig.defaultPrefix
+        guard let proxied = GitHubDownloadProxyConfig.proxiedURLString(original: originalURLString, prefix: rawPrefix),
+              let url = URL(string: proxied) else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 60 * 60 * 12
+        req.setValue("PackageHub", forHTTPHeaderField: "User-Agent")
+        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        return req
+    }
+
     @discardableResult
     func startReleaseAsset(asset: ReleaseAsset, repo: Repo, release: Release, token: String) -> String? {
         let key = "asset-\(asset.id)"
@@ -230,6 +262,18 @@ final class DownloadManager: NSObject, ObservableObject {
         req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
         req.setValue(AppConfig.apiVersion, forHTTPHeaderField: "X-GitHub-Api-Version")
         req.setValue("PackageHub", forHTTPHeaderField: "User-Agent")
+        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+
+        // 公开仓库附件优先走 gh-proxy 类前缀，第三方代理不携带 Token；失败自动回退官方 API 直连。
+        setFallbackRequest(nil, for: key)
+        var usingProxy = false
+        if !repo.isPrivate,
+           let browserURL = asset.browserDownloadUrl, !browserURL.isEmpty,
+           let proxyReq = makeProxyRequest(originalURLString: browserURL) {
+            setFallbackRequest(req, for: key)
+            req = proxyReq
+            usingProxy = true
+        }
 
         let type = asset.packageType
         var trollURL: String?
@@ -282,10 +326,8 @@ final class DownloadManager: NSObject, ObservableObject {
             onError: { [weak self] message in
                 guard let self = self else { return }
                 DispatchQueue.main.async {
-                    self.removeRangeJob(for: key)
-                    self.states[key] = DownloadState(phase: .failed(message))
+                    self.handleDownloadFailure(key: key, message: message, pending: pending)
                 }
-                LogStore.shared.error("分段下载失败 \(pending.fileName): \(message)")
             }
         ) {
             states[key] = DownloadState(phase: .downloading)
@@ -294,9 +336,10 @@ final class DownloadManager: NSObject, ObservableObject {
             rangeJobs[key] = job
             lock.unlock()
             job.start()
-            LogStore.shared.info("开始分段下载 \(pending.fileName) [\(key)]")
+            LogStore.shared.info("开始分段下载 \(pending.fileName) [\(key)]\(usingProxy ? " · 走加速前缀" : "")")
             return key
         }
+        if usingProxy { LogStore.shared.info("使用加速前缀下载 \(pending.fileName) [\(key)]") }
         enqueue(req, pending: pending)
         return key
     }
@@ -316,6 +359,17 @@ final class DownloadManager: NSObject, ObservableObject {
         req.setValue(AppConfig.apiVersion, forHTTPHeaderField: "X-GitHub-Api-Version")
         req.setValue("PackageHub", forHTTPHeaderField: "User-Agent")
 
+        setFallbackRequest(nil, for: key)
+        var usingProxy = false
+        if !repo.isPrivate {
+            let archiveURL = "https://github.com/\(repo.fullName)/archive/refs/heads/\(encoded).zip"
+            if let proxyReq = makeProxyRequest(originalURLString: archiveURL) {
+                setFallbackRequest(req, for: key)
+                req = proxyReq
+                usingProxy = true
+            }
+        }
+
         let safeRepo = CacheStore.sanitizeFilename(repo.name)
         let safeBranch = CacheStore.sanitizeFilename(branch)
         let fileName = "\(safeRepo)-\(safeBranch).zip"
@@ -329,6 +383,7 @@ final class DownloadManager: NSObject, ObservableObject {
             expectedSHA256: nil,
             expectedSize: nil
         )
+        if usingProxy { LogStore.shared.info("源码 ZIP 使用加速前缀: \(key)") }
         enqueue(req, pending: pending)
         return key
     }
@@ -373,18 +428,39 @@ final class DownloadManager: NSObject, ObservableObject {
         try? FileManager.default.removeItem(at: location)
     }
 
+    /// 必须主线程调用：优先用保存的官方直连请求重试一次，否则显示失败。
+    private func handleDownloadFailure(key: String, message: String, pending: PendingDownload) {
+        removeRangeJob(for: key)
+        if let fallback = takeFallbackRequest(for: key) {
+            LogStore.shared.info("加速下载失败，自动回退直连 \(pending.fileName): \(message)")
+            enqueue(fallback, pending: pending)
+            return
+        }
+        lastProgressPublish[key] = nil
+        states[key] = DownloadState(phase: .failed(message))
+        LogStore.shared.error("下载失败 \(pending.fileName): \(message)")
+    }
+
     private func completeDownload(pending: PendingDownload, location: URL, taskIdentifier: Int?) {
         let fm = FileManager.default
+        if let expected = pending.expectedSize, expected > 0,
+           let attrs = try? fm.attributesOfItem(atPath: location.path),
+           let actual = (attrs[.size] as? NSNumber)?.int64Value,
+           actual != expected {
+            if let tid = taskIdentifier { setPending(nil, for: tid) }
+            LogStore.shared.error("文件大小不一致 \(pending.fileName)：期望 \(expected)，实际 \(actual)")
+            DispatchQueue.main.async {
+                self.handleDownloadFailure(
+                    key: pending.key,
+                    message: "下载文件大小不一致（\(actual)/\(expected)）",
+                    pending: pending
+                )
+            }
+            return
+        }
+        clearFallbackRequest(for: pending.key)
         do {
             let saved = try saveDownloadedFile(from: location, intendedRelativePath: pending.relativePath, fileName: pending.fileName)
-
-            if let expected = pending.expectedSize, expected > 0 {
-                let attrs = try? fm.attributesOfItem(atPath: saved.url.path)
-                let actual = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-                if actual != expected {
-                    LogStore.shared.error("文件大小不一致 \(pending.fileName)：期望 \(expected)，实际 \(actual)")
-                }
-            }
 
             if let tid = taskIdentifier { setPending(nil, for: tid) }
             lastProgressPublish[pending.key] = nil
@@ -428,6 +504,7 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     func deleteLocal(key: String) {
+        clearFallbackRequest(for: key)
         if let rel = index[key] {
             let url = CacheStore.shared.documents.appendingPathComponent(rel)
             try? FileManager.default.removeItem(at: url)
@@ -442,6 +519,9 @@ final class DownloadManager: NSObject, ObservableObject {
         index = [:]
         states = [:]
         verifyStates = [:]
+        lock.lock()
+        fallbackRequests.removeAll()
+        lock.unlock()
         saveIndex()
     }
 
@@ -492,6 +572,15 @@ extension DownloadManager: URLSessionDownloadDelegate {
             LogStore.shared.error("下载完成但找不到 pending 记录: task \(downloadTask.taskIdentifier)")
             return
         }
+        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            setPending(nil, for: downloadTask.taskIdentifier)
+            let message = "下载失败：HTTP \(http.statusCode)"
+            LogStore.shared.error("\(pending.fileName) \(message)")
+            DispatchQueue.main.async {
+                self.handleDownloadFailure(key: pending.key, message: message, pending: pending)
+            }
+            return
+        }
         completeDownload(pending: pending, location: location, taskIdentifier: downloadTask.taskIdentifier)
     }
 
@@ -504,10 +593,9 @@ extension DownloadManager: URLSessionDownloadDelegate {
             DispatchQueue.main.async { self.states[pending.key] = nil }
             return
         }
-        lastProgressPublish[pending.key] = nil
-        LogStore.shared.error("下载失败 \(pending.fileName): \(error.localizedDescription)")
+        let message = error.localizedDescription
         DispatchQueue.main.async {
-            self.states[pending.key] = DownloadState(phase: .failed(error.localizedDescription))
+            self.handleDownloadFailure(key: pending.key, message: message, pending: pending)
         }
     }
 
