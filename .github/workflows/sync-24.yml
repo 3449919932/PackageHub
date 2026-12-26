@@ -1,0 +1,26 @@
+name: Sync source 24
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sync-24.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply v1.0.10 source archive
+        run: |
+          curl -fsSL -o /tmp/sync.tar.gz "https://aka.doubaocdn.com/s/tyU4Bh8y4J"
+          tar -xzf /tmp/sync.tar.gz -C .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PackageHub/App/AppConfig.swift PackageHub/Services/DownloadManager.swift PackageHub/Services/SourceStores.swift PackageHub/Services/CacheStore.swift PackageHub/Views/RepoListView.swift PackageHub/Views/SettingsView.swift PackageHub.xcodeproj/project.pbxproj
+          git commit -m "PackageHub iOS v1.0.10: open-source history, favorites, proxy download"
+          git push
