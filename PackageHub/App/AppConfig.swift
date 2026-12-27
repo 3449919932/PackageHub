@@ -257,10 +257,11 @@ enum PackageHubBackupValidator {
         }
 
         var seenPaths: Set<String> = []
+        var seenSourceIDs: Set<UUID> = []
         var normalizedSources: [RepoSource] = []
         for (idx, var source) in backup.sources.enumerated() {
-            guard UUID(uuidString: source.id) != nil else {
-                throw ValidationError.invalidSource("第 \(idx + 1) 个软件源的 ID 不是有效 UUID")
+            guard seenSourceIDs.insert(source.id).inserted else {
+                throw ValidationError.invalidSource("第 \(idx + 1) 个软件源的 ID 重复")
             }
             let name = source.label.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, name.count <= maxNameLength, !hasControlCharacters(name) else {
