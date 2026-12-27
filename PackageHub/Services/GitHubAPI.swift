@@ -62,6 +62,11 @@ struct GitHubAPI {
 
     private func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await URLSession.shared.data(for: request)
+        return try await validate(data, response: response)
+    }
+
+    /// 统一的响应状态校验，供普通 JSON 请求和流式 PUT 上传复用。
+    private func validate(_ data: Data, response: URLResponse) async throws -> (Data, HTTPURLResponse) {
         guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         await RateLimitCenter.shared.update(from: http)
 
@@ -121,13 +126,34 @@ struct GitHubAPI {
     }
 
     func releases(owner: String, repo: String, etag: String?) async throws -> ConditionalResult<[Release]> {
-        let query = [URLQueryItem(name: "per_page", value: "100")]
-        guard let req = makeRequest("repos/\(owner)/\(repo)/releases", query: query, etag: etag) else {
+        let perPage = 100
+        let firstQuery = [
+            URLQueryItem(name: "per_page", value: "\(perPage)"),
+            URLQueryItem(name: "page", value: "1")
+        ]
+        guard let req = makeRequest("repos/\(owner)/\(repo)/releases", query: firstQuery, etag: etag) else {
             throw APIError.invalidResponse
         }
         let (data, http) = try await perform(req)
         if http.statusCode == 304 { return .notModified }
-        let list = try decode([Release].self, from: data)
+        var list = try decode([Release].self, from: data)
+        var next = Self.nextPage(from: http.value(forHTTPHeaderField: "Link"))
+        var pagesFetched = 1
+        // 最多跟 20 页（2000 个 Release），防止异常 Link 导致无限请求。
+        while let page = next, pagesFetched < 20 {
+            let query = [
+                URLQueryItem(name: "per_page", value: "\(perPage)"),
+                URLQueryItem(name: "page", value: "\(page)")
+            ]
+            guard let pageReq = makeRequest("repos/\(owner)/\(repo)/releases", query: query) else {
+                throw APIError.invalidResponse
+            }
+            let (pageData, pageHTTP) = try await perform(pageReq)
+            if pageHTTP.statusCode == 304 { break }
+            list.append(contentsOf: try decode([Release].self, from: pageData))
+            next = Self.nextPage(from: pageHTTP.value(forHTTPHeaderField: "Link"))
+            pagesFetched += 1
+        }
         return .ok(list, etag: http.value(forHTTPHeaderField: "ETag"))
     }
 
@@ -164,13 +190,77 @@ struct GitHubAPI {
             throw APIError.invalidResponse
         }
         req.timeoutInterval = 300
-        var body: [String: Any] = [
-            "message": message,
-            "content": data.base64EncodedString()
-        ]
-        if let sha = sha, !sha.isEmpty { body["sha"] = sha }
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        // base64 与 JSON 序列化放到后台任务，避免在主线程同步编码大块数据造成卡顿。
+        let payload: Data = try await Task.detached(priority: .userInitiated) {
+            var body: [String: Any] = [
+                "message": message,
+                "content": data.base64EncodedString()
+            ]
+            if let sha = sha, !sha.isEmpty { body["sha"] = sha }
+            return try JSONSerialization.data(withJSONObject: body)
+        }.value
+        req.httpBody = payload
         _ = try await perform(req)
+    }
+
+    /// 从文件流式构造 base64 JSON 请求体并通过 upload(for:fromFile:) 发送，避免把大文件整体读入内存。
+    func putFileFromURL(owner: String, repo: String, path: String, fileURL: URL, message: String, sha: String?) async throws {
+        guard var req = makeRequest("repos/\(owner)/\(repo)/contents/\(path)", method: "PUT") else {
+            throw APIError.invalidResponse
+        }
+        req.timeoutInterval = 600
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let bodyURL = try await Task.detached(priority: .userInitiated) {
+            try Self.buildBase64JSONBody(fileURL: fileURL, message: message, sha: sha)
+        }.value
+        defer { try? FileManager.default.removeItem(at: bodyURL) }
+        let bodySize = (try? FileManager.default.attributesOfItem(atPath: bodyURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        req.setValue("\(bodySize)", forHTTPHeaderField: "Content-Length")
+        let (data, response) = try await URLSession.shared.upload(for: req, fromFile: bodyURL)
+        _ = try await validate(data, response: response)
+    }
+
+    /// 用临时文件分块拼出 `{"message":"...","content":"<base64>","sha":"..."}`，内存占用为常数级。
+    private static func buildBase64JSONBody(fileURL: URL, message: String, sha: String?) throws -> URL {
+        let fm = FileManager.default
+        let outURL = fm.temporaryDirectory.appendingPathComponent("PackageHub-put-\(UUID().uuidString).json")
+        guard fm.createFile(atPath: outURL.path, contents: nil) else { throw APIError.invalidResponse }
+        do {
+            let out = try FileHandle(forWritingTo: outURL)
+            defer { try? out.close() }
+            let metaData = try JSONSerialization.data(withJSONObject: ["message": message], options: [])
+            guard metaData.last == UInt8(ascii: "}") else { throw APIError.invalidResponse }
+            var prefix = Data(metaData.dropLast())
+            prefix.append(Data(",\"content\":\"".utf8))
+            try out.write(contentsOf: prefix)
+
+            let input = try FileHandle(forReadingFrom: fileURL)
+            defer { try? input.close() }
+            // 3 的倍数保证每个分块独立 base64 编码后拼接仍然是合法 base64。
+            let chunkSize = 3 * 256 * 1024
+            while true {
+                let chunk = try input.read(upToCount: chunkSize) ?? Data()
+                if chunk.isEmpty { break }
+                let encoded = chunk.base64EncodedString()
+                try out.write(contentsOf: Data(encoded.utf8))
+            }
+
+            var suffix = Data("\"".utf8)
+            if let sha = sha, !sha.isEmpty {
+                let shaData = try JSONSerialization.data(withJSONObject: ["sha": sha], options: [])
+                guard shaData.first == UInt8(ascii: "{"), shaData.last == UInt8(ascii: "}") else {
+                    throw APIError.invalidResponse
+                }
+                suffix.append(Data(",".utf8))
+                suffix.append(Data(shaData.dropFirst().dropLast()))
+            }
+            suffix.append(Data("}".utf8))
+            try out.write(contentsOf: suffix)
+            return outURL
+        } catch {
+            try? fm.removeItem(at: outURL)
+            throw error
+        }
     }
 
     /// 通过 Contents API 删除文件，需要该文件当前的 blob sha。
@@ -428,23 +518,59 @@ struct GitHubAPI {
         }
     }
 
-    /// 上传 Release 资产（任意类型，最大 2GB），走 uploads.github.com，从文件流式上传不占内存。
+    /// 读取 Release 的全部资产（分页，最多 50 页 / 5000 个），避免只拿第一页导致资产缺失或误判。
     func releaseAssets(owner: String, repo: String, releaseId: Int64) async throws -> [ReleaseAsset] {
-        guard let req = makeRequest(
-            "repos/\(owner)/\(repo)/releases/\(releaseId)/assets",
-            query: [URLQueryItem(name: "per_page", value: "100")]
-        ) else { throw APIError.invalidResponse }
-        let (data, _) = try await perform(req)
-        return try decode([ReleaseAsset].self, from: data)
+        var all: [ReleaseAsset] = []
+        var page = 1
+        while page <= 50 {
+            guard let req = makeRequest(
+                "repos/\(owner)/\(repo)/releases/\(releaseId)/assets",
+                query: [
+                    URLQueryItem(name: "per_page", value: "100"),
+                    URLQueryItem(name: "page", value: "\(page)")
+                ]
+            ) else { throw APIError.invalidResponse }
+            let (data, http) = try await perform(req)
+            let items = try decode([ReleaseAsset].self, from: data)
+            all.append(contentsOf: items)
+            guard let next = Self.nextPage(from: http.value(forHTTPHeaderField: "Link")), next > page else { break }
+            page = next
+        }
+        return all
     }
 
-    /// 上传成功后响应体为空时，重新查询该 Release 最新资产，避免把已成功的上传误报成失败。
+    /// 按本次请求的文件名精确回查资产；找不到就返回 nil，绝不拿“最新一个资产”冒充上传结果。
     private func uploadedAsset(owner: String, repo: String, releaseId: Int64, requestedName: String) async throws -> ReleaseAsset? {
         let list = try await releaseAssets(owner: owner, repo: repo, releaseId: releaseId)
-        if let matched = list.first(where: { $0.label == requestedName || $0.displayName == requestedName || $0.name == requestedName }) {
-            return matched
+        let wanted = requestedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return list.first(where: { $0.name == wanted || $0.label == wanted || $0.displayName == wanted })
+    }
+
+    private func uploadedAssetIfPresent(owner: String, repo: String, releaseId: Int64, requestedName: String) async -> ReleaseAsset? {
+        return (try? await uploadedAsset(owner: owner, repo: repo, releaseId: releaseId, requestedName: requestedName)) ?? nil
+    }
+
+    /// Release 资产 label 最多 120 字符；超长时保留扩展名截断，保证外部工具读取 label 仍能识别 ipa/deb/zip 等类型。
+    static func releaseAssetLabel(for fileName: String, maxLength: Int = 120) -> String {
+        let trimmed = fileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > maxLength else { return trimmed }
+        let ext = (trimmed as NSString).pathExtension
+        if ext.isEmpty { return String(trimmed.prefix(maxLength)) }
+        let suffix = "." + ext
+        guard suffix.count < maxLength else { return String(trimmed.suffix(maxLength)) }
+        let keep = maxLength - suffix.count
+        return String(trimmed.prefix(keep)) + suffix
+    }
+
+    /// 更新已有 Release 资产的名称/标签（用于网盘覆盖上传在删旧后把临时资产改成正式名）。
+    func updateReleaseAsset(owner: String, repo: String, assetId: Int64, name: String, label: String) async throws -> ReleaseAsset {
+        guard var req = makeRequest("repos/\(owner)/\(repo)/releases/assets/\(assetId)", method: "PATCH") else {
+            throw APIError.invalidResponse
         }
-        return list.max(by: { $0.id < $1.id })
+        let body: [String: Any] = ["name": name, "label": label]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, _) = try await perform(req)
+        return try decode(ReleaseAsset.self, from: data)
     }
 
     func uploadReleaseAsset(owner: String, repo: String, releaseId: Int64, fileName: String, fileURL: URL, fileSize: Int64) async throws -> ReleaseAsset {
@@ -453,7 +579,7 @@ struct GitHubAPI {
         }
         comps.queryItems = [
             URLQueryItem(name: "name", value: fileName),
-            URLQueryItem(name: "label", value: String(fileName.prefix(120)))
+            URLQueryItem(name: "label", value: Self.releaseAssetLabel(for: fileName))
         ]
         guard let url = comps.url else { throw APIError.invalidResponse }
         var req = URLRequest(url: url)
@@ -468,6 +594,11 @@ struct GitHubAPI {
 
         var lastError: Error?
         for attempt in 0..<3 {
+            // 重试前先按文件名回查：上次可能已上传成功但响应丢失，避免重复上传或误报失败。
+            if attempt > 0,
+               let existing = await uploadedAssetIfPresent(owner: owner, repo: repo, releaseId: releaseId, requestedName: fileName) {
+                return existing
+            }
             do {
                 let (data, http) = try await BackgroundReleaseUploader.shared.upload(req, fromFile: fileURL)
                 await RateLimitCenter.shared.update(from: http)
@@ -475,13 +606,8 @@ struct GitHubAPI {
                     if !data.isEmpty, let asset = try? decode(ReleaseAsset.self, from: data) {
                         return asset
                     }
-                    // 后台上传任务可能拿不到响应体；上传已经成功，用 API 回查最新资产结果。
-                    if let fetched = try? await uploadedAsset(
-                        owner: owner,
-                        repo: repo,
-                        releaseId: releaseId,
-                        requestedName: fileName
-                    ) {
+                    // 后台上传任务可能拿不到响应体；上传已经成功，按本次文件名回查结果。
+                    if let fetched = await uploadedAssetIfPresent(owner: owner, repo: repo, releaseId: releaseId, requestedName: fileName) {
                         return fetched
                     }
                     if data.isEmpty {
@@ -491,6 +617,12 @@ struct GitHubAPI {
                 }
                 if http.statusCode == 401 { throw APIError.unauthorized }
                 let err = APIError.http(status: http.statusCode, message: Self.message(from: data, fallback: "上传失败（HTTP \(http.statusCode)）"))
+                // 422 也可能是“重试时同名文件已存在”，先按文件名确认是否上次已成功。
+                if http.statusCode == 422 || (500...599).contains(http.statusCode) {
+                    if let existing = await uploadedAssetIfPresent(owner: owner, repo: repo, releaseId: releaseId, requestedName: fileName) {
+                        return existing
+                    }
+                }
                 if (500...599).contains(http.statusCode) && attempt < 2 {
                     lastError = err
                     try? await Task.sleep(nanoseconds: UInt64(attempt + 1) * 2_000_000_000)
@@ -498,6 +630,9 @@ struct GitHubAPI {
                 }
                 throw err
             } catch let error as URLError where attempt < 2 {
+                if let existing = await uploadedAssetIfPresent(owner: owner, repo: repo, releaseId: releaseId, requestedName: fileName) {
+                    return existing
+                }
                 lastError = error
                 try? await Task.sleep(nanoseconds: UInt64(attempt + 1) * 2_000_000_000)
             }
@@ -623,16 +758,40 @@ final class BackgroundReleaseUploader: NSObject, URLSessionDataDelegate, URLSess
     private let lock = NSLock()
     private var continuations: [Int: CheckedContinuation<(Data, HTTPURLResponse), Error>] = [:]
     private var buffers: [Int: Data] = [:]
+    private var backgroundCompletionHandler: (() -> Void)?
+    static let sessionIdentifier = "com.dafeiyu.packagehub.release-upload"
 
     private override init() {
         super.init()
-        let config = URLSessionConfiguration.background(withIdentifier: "com.dafeiyu.packagehub.release-upload")
+        let config = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         config.sessionSendsLaunchEvents = true
         config.isDiscretionary = false
         config.timeoutIntervalForRequest = 60 * 60 * 4
         config.timeoutIntervalForResource = 60 * 60 * 4
         config.waitsForConnectivity = true
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    }
+
+    /// AppDelegate 收到后台 URLSession 事件时调用；记录系统 completionHandler，等所有后台事件处理完后在主线程回调。
+    func handleBackgroundEvents(identifier: String, completionHandler: @escaping () -> Void) {
+        guard identifier == Self.sessionIdentifier else {
+            completionHandler()
+            return
+        }
+        lock.lock()
+        backgroundCompletionHandler = completionHandler
+        lock.unlock()
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        lock.lock()
+        let handler = backgroundCompletionHandler
+        backgroundCompletionHandler = nil
+        lock.unlock()
+        guard let handler = handler else { return }
+        DispatchQueue.main.async {
+            handler()
+        }
     }
 
     func upload(_ request: URLRequest, fromFile fileURL: URL) async throws -> (Data, HTTPURLResponse) {

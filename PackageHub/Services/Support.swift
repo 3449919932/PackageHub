@@ -73,8 +73,11 @@ final class LogStore: ObservableObject {
     @Published private(set) var lines: [String] = []
 
     private let fileURL: URL
+    private lazy var rotatedURL: URL = fileURL.appendingPathExtension("1")
     private let queue = DispatchQueue(label: "com.packagehub.log")
     private let maxLines = 1500
+    /// 磁盘日志上限约 1.5 MB，超过后轮转到 app.log.1（只保留一份旧日志），避免日志无限增长。
+    private let maxFileBytes = 1_500_000
 
     private init() {
         fileURL = CacheStore.shared.appSupport.appendingPathComponent("app.log")
@@ -103,18 +106,37 @@ final class LogStore: ObservableObject {
             f.dateFormat = "MM-dd HH:mm:ss"
             let line = "\(f.string(from: Date())) [\(level)] \(clean)"
             let data = Data((line + "\n").utf8)
+            let fm = FileManager.default
+            let currentSize = (try? fm.attributesOfItem(atPath: self.fileURL.path)[.size] as? NSNumber)?.intValue ?? 0
+            if currentSize > 0 && currentSize + data.count > self.maxFileBytes {
+                try? fm.removeItem(at: self.rotatedURL)
+                try? fm.moveItem(at: self.fileURL, to: self.rotatedURL)
+            }
             if let handle = try? FileHandle(forWritingTo: self.fileURL) {
                 handle.seekToEndOfFile()
                 handle.write(data)
                 try? handle.close()
             } else {
-                try? data.write(to: self.fileURL)
+                try? data.write(to: self.fileURL, options: .atomic)
             }
             DispatchQueue.main.async {
                 self.lines.append(line)
                 if self.lines.count > self.maxLines {
                     self.lines.removeFirst(self.lines.count - self.maxLines)
                 }
+            }
+        }
+    }
+
+    /// 用户主动清空日志：同时清空内存、当前 app.log 与轮转文件 app.log.1。
+    func clear() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            let fm = FileManager.default
+            try? Data().write(to: self.fileURL, options: .atomic)
+            try? fm.removeItem(at: self.rotatedURL)
+            DispatchQueue.main.async {
+                self.lines.removeAll()
             }
         }
     }
@@ -157,14 +179,6 @@ enum Fmt {
 // MARK: - URL Schemes / Share
 
 enum SchemeHandler {
-    private static let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-
-    /// TrollStore 接管的是系统放大镜的 apple-magnifier:// scheme，需要 TrollStore 设置里打开 URL Scheme Enabled。
-    static func trollStoreInstallURL(for ipaURL: URL) -> URL? {
-        guard let enc = ipaURL.absoluteString.addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
-        return URL(string: "apple-magnifier://install?url=\(enc)")
-    }
-
     static func open(_ url: URL) {
         Task { @MainActor in
             if UIApplication.shared.canOpenURL(url) {

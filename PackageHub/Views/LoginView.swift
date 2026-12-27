@@ -7,6 +7,7 @@ struct LoginView: View {
     @State private var linkCopied = false
     @State private var showHelp = false
     @State private var showClientIDEditor = false
+    @State private var showScopeConfirm = false
 
     var body: some View {
         ZStack {
@@ -32,7 +33,7 @@ struct LoginView: View {
                     deviceFlowCard(info)
                 } else {
                     Button {
-                        Task { await auth.startDeviceFlow() }
+                        showScopeConfirm = true
                     } label: {
                         Label("通过 GitHub 登录", systemImage: "person.crop.circle.badge.checkmark")
                             .frame(maxWidth: .infinity)
@@ -41,6 +42,12 @@ struct LoginView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(!AppConfig.isClientIDConfigured || auth.isLoggingIn)
                     .padding(.horizontal, 32)
+
+                    Text("将申请权限：\(AppConfig.oauthScopesDisplay)（可读写并删除你的 GitHub 仓库、修改 workflow）；登录前会再次确认。")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 28)
 
                     if !AppConfig.isClientIDConfigured || showClientIDEditor {
                         clientIDConfigCard
@@ -81,6 +88,14 @@ struct LoginView: View {
         }
         .sheet(isPresented: $showHelp) {
             UsageHelpView()
+        }
+        .alert("授权范围确认", isPresented: $showScopeConfirm) {
+            Button("继续登录") {
+                Task { await auth.startDeviceFlow() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("PackageHub 将向 GitHub 申请较宽的权限：\(AppConfig.oauthScopesDisplay)。\n• repo：读取/管理你的仓库与 Release 资产\n• workflow：上传/更新 GitHub Actions 工作流\n• delete_repo：删除整个仓库\n这些权限可删除你的仓库内容，请仅在信任本机环境时继续。")
         }
     }
 
@@ -217,16 +232,16 @@ struct UsageHelpView: View {
 
                     helpSection(title: "下载与安装", icon: "arrow.down.circle", lines: [
                         "「项目」页顶部可搜索、按 全部/私有/公开 筛选自己的仓库，点进仓库就能看到 Release 资产，点下载。",
-                        "ipa：下载后会自动唤起 TrollStore 安装（需在 TrollStore 设置里打开 URL Scheme Enabled）；未签名 IPA 需要 TrollStore 这类工具。",
+                        "ipa：下载完成并通过 SHA256 校验后自动弹出系统分享面板，选择 TrollStore 安装；校验不匹配、缺少摘要或失败时不会自动弹出。",
                         "deb：下载后可分享到 Sileo / Zebra，或点「分享到 Sileo」交给越狱源安装。",
                         "下载过的文件都在「设置 → 已下载文件」里，可搜索、左滑删除单个、底部一键删除全部。"
                     ])
 
                     helpSection(title: "GitHub 项目管理", icon: "wrench.and.screwdriver.fill", lines: [
                         "新建项目：在「项目」首页右上角点 +，填项目名称、描述和是否私有，创建后会自动初始化 README。",
-                        "项目详情页的「项目管理」区块可以：编辑项目描述、编辑 README、删除项目（删除有二次确认，需要 delete_repo 权限）。",
+                        "项目详情页的「项目管理」区块可以：编辑项目描述、编辑 README、删除项目（删除有确认弹窗 + 设备锁屏密码/Face ID 二次鉴权，需要 delete_repo 权限）。",
                         "新建 Release：填标签（tag）、标题、更新说明，可选择预发布；支持一次选择多个附件（ipa / deb / zip 等），逐个上传并显示进度。",
-                        "上传源码 zip（≤ 50 MB）：App 会把 zip 传到仓库的 source_upload/ 目录，并通过 GitHub Actions 自动解压、提交到默认分支；第一次会自动创建 .github/workflows/source-unzip.yml。压缩包里的 .github、.git、source_upload 会被忽略，只有一层顶层文件夹时会自动剥离。",
+                        "上传源码 zip（≤ 50 MB）：App 会先按文件属性校验大小，再边读边编码流式上传到仓库的 source_upload/ 目录，并通过 GitHub Actions 自动解压、提交到默认分支；第一次会自动创建 .github/workflows/source-unzip.yml。压缩包里的 .github、.git、source_upload 会被忽略，只有一层顶层文件夹时会自动剥离。",
                         "上传后 App 会等待 Actions 跑完（每 5 秒检查一次），完成或失败都会提示；上传源码 zip 需要 workflow 权限。",
                         "如果提示权限不足（403 / workflow / delete_repo），到「设置」退出登录后再重新登录授权即可。"
                     ])

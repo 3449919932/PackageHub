@@ -75,11 +75,28 @@ struct ReleaseAsset: Codable, Identifiable, Equatable, Hashable {
     let createdAt: Date
     let updatedAt: Date
 
+    /// 常见文件扩展名：用于判断 label 是否保留有效扩展名，避免外部工具写入的任意 label 覆盖真实文件名。
+    private static let recognizedExtensions: Set<String> = [
+        "ipa", "deb", "zip", "apk", "app", "dmg", "pkg",
+        "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "svg",
+        "pdf", "txt", "md", "rtf", "csv", "json", "xml", "plist",
+        "mp4", "mov", "m4v", "avi", "mkv", "mp3", "m4a", "wav", "flac",
+        "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+        "rar", "7z", "tar", "gz", "bz2", "xz", "lz4", "sh", "py", "js", "swift"
+    ]
+
     /// GitHub 会改写资产 name（中文/空格会被规范化），label 用来保存并展示原始文件名。
+    /// 但 label 是自由文本：外部工具可能写成 "v1.0" 或超长截断后丢掉扩展名。
+    /// 因此只有在 label 与 name 扩展名一致、或 label 自身带可识别的文件扩展名时，才使用 label；
+    /// 否则回退到 name，保证 packageType 能正确识别 ipa/deb 等类型，不会因错误识别而走错安装/打开流程。
     var displayName: String {
-        if let value = label?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
-            return value
-        }
+        let value = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !value.isEmpty else { return name }
+        let labelExt = (value as NSString).pathExtension.lowercased()
+        let nameExt = (name as NSString).pathExtension.lowercased()
+        if nameExt.isEmpty { return value }
+        if labelExt == nameExt { return value }
+        if !labelExt.isEmpty && Self.recognizedExtensions.contains(labelExt) { return value }
         return name
     }
 

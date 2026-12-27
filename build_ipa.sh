@@ -1,6 +1,7 @@
 #!/bin/bash
 # PackageHub -> unsigned IPA (for TrollStore)
 # 用法：  bash build_ipa.sh
+#         RUN_TESTS=1 bash build_ipa.sh   # 先跑 iOS Simulator 单元测试再打包
 # 要求：  macOS + 完整 Xcode（只有 Command Line Tools 不够，xcodebuild 和 iOS SDK 都在 Xcode.app 里）
 #         安装 Xcode 后如仍报错： sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
 set -euo pipefail
@@ -39,6 +40,26 @@ case "$VER" in
     exit 1
     ;;
 esac
+
+if [ "${RUN_TESTS:-0}" = "1" ]; then
+  echo "==> 运行单元测试（iOS Simulator）"
+  DEVICE_ID="$(xcrun simctl list devices available | grep -m1 -E 'iPhone (16|15|14|SE)' | sed -E 's/.*\(([0-9A-Fa-f-]{36})\).*/\1/' || true)"
+  if [ -z "$DEVICE_ID" ]; then
+    DEVICE_ID="$(xcrun simctl list devices available | grep -m1 -E 'iPad' | sed -E 's/.*\(([0-9A-Fa-f-]{36})\).*/\1/' || true)"
+  fi
+  TEST_DEST="platform=iOS Simulator,name=iPhone 16"
+  if [ -n "$DEVICE_ID" ]; then
+    TEST_DEST="platform=iOS Simulator,id=$DEVICE_ID"
+  fi
+  echo "测试设备：$TEST_DEST"
+  xcodebuild test \
+    -project "$PROJECT" \
+    -scheme PackageHub \
+    -destination "$TEST_DEST" \
+    -derivedDataPath "$BUILD_DIR/TestDerivedData" \
+    CODE_SIGNING_ALLOWED=NO \
+    CODE_SIGNING_REQUIRED=NO
+fi
 
 echo "==> 清理旧产物"
 rm -rf "$BUILD_DIR" "$OUT_DIR"

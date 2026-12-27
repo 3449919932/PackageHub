@@ -89,7 +89,7 @@ final class AuthManager: ObservableObject {
             let info = try await requestDeviceCode(clientID: clientID)
             deviceInfo = info
             LogStore.shared.info("Device Flow 已启动（Client ID: \(maskedClientID(clientID))），等待浏览器授权")
-            startPolling(deviceCode: info.deviceCode, interval: max(5, info.interval))
+            startPolling(deviceCode: info.deviceCode, interval: max(5, info.interval), clientID: clientID)
         } catch APIError.http(let status, _) where status == 404 && !storedID.isEmpty && storedID != AppConfig.defaultClientID {
             // 本机保存过自定义 Client ID，但该值已失效（被删除 / 未开启 Device Flow），自动回退到内置 OAuth App 重试
             LogStore.shared.error("设备码请求 404：本机 Client ID \(maskedClientID(clientID)) 无效，回退内置 Client ID 重试")
@@ -99,7 +99,7 @@ final class AuthManager: ObservableObject {
                 let info = try await requestDeviceCode(clientID: clientID)
                 deviceInfo = info
                 LogStore.shared.info("Device Flow 已启动（回退内置 Client ID: \(maskedClientID(clientID))），等待浏览器授权")
-                startPolling(deviceCode: info.deviceCode, interval: max(5, info.interval))
+                startPolling(deviceCode: info.deviceCode, interval: max(5, info.interval), clientID: clientID)
             } catch {
                 failDeviceFlow(error, clientID: clientID)
             }
@@ -116,7 +116,7 @@ final class AuthManager: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("PackageHub", forHTTPHeaderField: "User-Agent")
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        let body: [String: String] = ["client_id": clientID, "scope": "repo workflow delete_repo"]
+        let body: [String: String] = ["client_id": clientID, "scope": AppConfig.oauthScopes]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         let (data, response) = try await URLSession.shared.data(for: req)
@@ -141,7 +141,7 @@ final class AuthManager: ObservableObject {
         return "\(id.prefix(6))…\(id.suffix(4))"
     }
 
-    private func startPolling(deviceCode: String, interval: Int) {
+    private func startPolling(deviceCode: String, interval: Int, clientID: String) {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             var waitSeconds = max(5, interval)
@@ -149,7 +149,8 @@ final class AuthManager: ObservableObject {
                 try? await Task.sleep(nanoseconds: UInt64(waitSeconds) * 1_000_000_000)
                 if Task.isCancelled { return }
                 guard let self = self else { return }
-                let result = await self.pollOnce(deviceCode: deviceCode)
+                // 使用本次登录申请的同一个 Client ID 轮询，避免用户中途修改设置导致 token 绑定错 Client ID。
+                let result = await self.pollOnce(deviceCode: deviceCode, clientID: clientID)
                 if Task.isCancelled { return }
                 switch result {
                 case .success:
@@ -169,7 +170,7 @@ final class AuthManager: ObservableObject {
         }
     }
 
-    private func pollOnce(deviceCode: String) async -> PollResult {
+    private func pollOnce(deviceCode: String, clientID: String) async -> PollResult {
         guard let url = URL(string: "https://github.com/login/oauth/access_token") else {
             return .failure("无效的 URL")
         }
@@ -179,7 +180,7 @@ final class AuthManager: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let body: [String: String] = [
-            "client_id": AppConfig.gitHubClientID,
+            "client_id": clientID,
             "device_code": deviceCode,
             "grant_type": "urn:ietf:params:oauth:grant-type:device_code"
         ]

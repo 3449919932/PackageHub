@@ -55,13 +55,38 @@ struct DownloadCompletion: Identifiable {
     let expectedSHA256: String?
 }
 
+/// 并发下载完成事件的有界 FIFO 队列：避免多个文件同时完成时单个 completion 槽位被覆盖。
+struct DownloadCompletionQueue {
+    private(set) var items: [DownloadCompletion] = []
+    let limit: Int
+
+    init(limit: Int = 32) {
+        self.limit = max(1, limit)
+    }
+
+    var count: Int { items.count }
+    var isEmpty: Bool { items.isEmpty }
+    var first: DownloadCompletion? { items.first }
+
+    mutating func enqueue(_ event: DownloadCompletion) {
+        items.append(event)
+        if items.count > limit {
+            items.removeFirst(items.count - limit)
+        }
+    }
+
+    mutating func remove(id: UUID) {
+        items.removeAll { $0.id == id }
+    }
+}
+
 final class DownloadManager: NSObject, ObservableObject {
     static let shared = DownloadManager()
 
     @Published var states: [String: DownloadState] = [:]
     @Published var verifyStates: [String: VerifyState] = [:]
     @Published var index: [String: String] = [:]
-    @Published var completion: DownloadCompletion?
+    @Published var completionQueue = DownloadCompletionQueue()
 
     private var session: URLSession!
     private var pendingByTask: [String: PendingDownload] = [:]
@@ -174,17 +199,10 @@ final class DownloadManager: NSObject, ObservableObject {
             }
         }
 
-        // 最后兜底：读入内存直接写 Documents 根目录
-        do {
-            let data = try Data(contentsOf: location)
-            let dest = docs.appendingPathComponent(safeName)
-            try data.write(to: dest, options: .atomic)
-            LogStore.shared.error("已用内存兜底写入: \(safeName)")
-            return SavedFile(relativePath: safeName, url: dest)
-        } catch {
-            LogStore.shared.error("内存兜底写入失败: \(DownloadManager.describe(error))")
-            throw lastError ?? error
-        }
+        // 禁止用 Data(contentsOf:) 整文件读入内存兜底：大文件会造成内存峰值甚至被系统终止。
+        // 所有候选路径都失败时直接抛出最后一个错误，由上层显示保存失败并保留诊断信息。
+        LogStore.shared.error("所有候选路径均保存失败（不再使用内存兜底）: \(lastError.map { DownloadManager.describe($0) } ?? "unknown")")
+        throw lastError ?? NSError(domain: "PackageHub", code: -2, userInfo: [NSLocalizedDescriptionKey: "保存下载文件失败"])
     }
 
     // MARK: - Query
@@ -250,10 +268,43 @@ final class DownloadManager: NSObject, ObservableObject {
         return req
     }
 
+    // MARK: - Disk space precheck
+
+    static func requiredDiskBytes(for expectedBytes: Int64, factor: Int64 = 2) -> Int64? {
+        guard expectedBytes > 0 else { return nil }
+        let (product, overflow) = expectedBytes.multipliedReportingOverflow(by: max(1, factor))
+        guard !overflow else { return nil }
+        let margin: Int64 = 16 * 1024 * 1024
+        let (needed, addOverflow) = product.addingReportingOverflow(margin)
+        return addOverflow ? nil : needed
+    }
+
+    static func availableDiskBytes() -> Int64? {
+        let url = CacheStore.shared.appSupport
+        guard let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+              let capacity = values.volumeAvailableCapacityForImportantUsage else { return nil }
+        return capacity
+    }
+
+    /// 下载前预检可用磁盘空间。分段下载在合并阶段会同时存在分片和合并文件（峰值约 2 倍），
+    /// 空间不足时直接失败并给出所需空间，避免下载到最后才因磁盘不足失败。
+    static func hasEnoughDiskSpace(for expectedBytes: Int64, factor: Int64 = 2) -> Bool {
+        guard let needed = requiredDiskBytes(for: expectedBytes, factor: factor) else { return true }
+        guard let available = availableDiskBytes() else { return true }
+        return available >= needed
+    }
+
     @discardableResult
     func startReleaseAsset(asset: ReleaseAsset, repo: Repo, release: Release, token: String) -> String? {
         let key = "asset-\(asset.id)"
         if let st = states[key], st.phase == .downloading { return key }
+        if asset.size > 0, !Self.hasEnoughDiskSpace(for: asset.size, factor: 2) {
+            let needed = Self.requiredDiskBytes(for: asset.size, factor: 2) ?? 0
+            let message = "可用磁盘空间不足（至少需要 \(Fmt.bytes(needed))）"
+            states[key] = DownloadState(phase: .failed(message))
+            LogStore.shared.error("下载前磁盘空间预检失败 \(asset.displayName): \(message)")
+            return key
+        }
         guard let url = URL(string: "https://api.github.com/repos/\(repo.fullName)/releases/assets/\(asset.id)") else { return nil }
 
         var req = URLRequest(url: url)
@@ -390,11 +441,22 @@ final class DownloadManager: NSObject, ObservableObject {
 
     @discardableResult
     func startSourcePackage(_ pkg: SourcePackage, source: RepoSource) -> String? {
-        let base = SourceService.normalizedBase(source.baseUrl)
-        let encoded = pkg.filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pkg.filename
-        guard let url = URL(string: base + "/" + encoded) else { return nil }
         let key = "source-\(source.id.uuidString)-\(pkg.filename)"
         if let st = states[key], st.phase == .downloading { return key }
+        guard let base = SourceService.validatedSecureBase(source.baseUrl) else {
+            states[key] = DownloadState(phase: .failed(SourceError.insecure.localizedDescription))
+            LogStore.shared.error("拒绝从不安全软件源下载: \(source.baseUrl)")
+            return key
+        }
+        let rawFilename = pkg.filename.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pathParts = rawFilename.split(separator: "/", omittingEmptySubsequences: true)
+        guard !rawFilename.isEmpty, !rawFilename.hasPrefix("/"), !rawFilename.contains("\\"),
+              !pathParts.contains(where: { $0 == ".." || $0 == "." }) else {
+            states[key] = DownloadState(phase: .failed("包文件路径无效"))
+            return key
+        }
+        let encoded = rawFilename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rawFilename
+        guard let url = URL(string: base + "/" + encoded) else { return nil }
 
         var req = URLRequest(url: url)
         req.timeoutInterval = 60 * 60 * 12
@@ -474,13 +536,13 @@ final class DownloadManager: NSObject, ObservableObject {
                     receivedBytes: pending.expectedSize ?? 0,
                     totalBytes: pending.expectedSize ?? 0
                 )
-                self.completion = DownloadCompletion(
+                self.completionQueue.enqueue(DownloadCompletion(
                     key: pending.key,
                     localURL: saved.url,
                     kind: pending.kind,
                     trollStoreURL: pending.trollStoreURL.flatMap { URL(string: $0) },
                     expectedSHA256: pending.expectedSHA256
-                )
+                ))
             }
             LogStore.shared.info("下载完成: \(pending.fileName) -> \(saved.relativePath)")
         } catch {
@@ -527,23 +589,44 @@ final class DownloadManager: NSObject, ObservableObject {
 
     // MARK: - Verify
 
-    func verify(key: String, expected: String?) {
-        guard let url = localURL(for: key) else { return }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            do {
-                let actual = try HashChecker.sha256Hex(of: url)
-                let result: VerifyState
-                if let exp = expected?.lowercased(), !exp.isEmpty {
-                    result = (exp == actual) ? .verified(actual) : .mismatch(expected: exp, actual: actual)
-                } else {
-                    result = .hashed(actual)
-                }
-                DispatchQueue.main.async { self?.verifyStates[key] = result }
-                LogStore.shared.info("SHA256 校验完成: \(key)")
-            } catch {
-                DispatchQueue.main.async { self?.verifyStates[key] = .failed(error.localizedDescription) }
-            }
+    /// 可等待的 SHA256 校验：哈希在线程池分块计算，返回前把结果写回 verifyStates。
+    @MainActor
+    func verifyResult(key: String, expected: String?) async -> VerifyState {
+        guard let url = localURL(for: key) else {
+            let result = VerifyState.failed("本地文件不存在")
+            verifyStates[key] = result
+            return result
         }
+        let normalizedExpected = expected?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let result: VerifyState
+        do {
+            let actual = try await Task.detached(priority: .userInitiated) {
+                try HashChecker.sha256Hex(of: url)
+            }.value
+            if let exp = normalizedExpected, !exp.isEmpty {
+                result = (exp == actual) ? .verified(actual) : .mismatch(expected: exp, actual: actual)
+            } else {
+                result = .hashed(actual)
+            }
+        } catch {
+            result = .failed(error.localizedDescription)
+        }
+        verifyStates[key] = result
+        LogStore.shared.info("SHA256 校验完成: \(key)")
+        return result
+    }
+
+    /// 触发后台校验（不等待结果），供「校验」按钮等纯展示入口使用。
+    @MainActor
+    func verify(key: String, expected: String?) {
+        Task { [weak self] in
+            _ = await self?.verifyResult(key: key, expected: expected)
+        }
+    }
+
+    @MainActor
+    func consumeCompletion(id: UUID) {
+        completionQueue.remove(id: id)
     }
 }
 
@@ -611,17 +694,30 @@ extension DownloadManager: URLSessionDownloadDelegate {
 }
 // MARK: - 多连接 Range 下载（缓解直连 GitHub CDN 单连接限速）
 
+private struct RangeChunkResult {
+    let url: URL
+    /// 跨分段比较的响应校验器：优先 ETag，其次 Last-Modified（带前缀避免同值混淆）。
+    let validator: String
+}
+
 private final class RangeChunkDownloader: NSObject, URLSessionDownloadDelegate {
     enum ChunkError: LocalizedError {
         case unsupportedRange
         case badStatus(Int)
+        case badContentRange(expected: String, actual: String)
+        case missingValidator
         case wrongLength(expected: Int64, actual: Int64)
 
         var errorDescription: String? {
             switch self {
             case .unsupportedRange: return "服务器不支持分段下载"
             case .badStatus(let code): return "分段下载返回 HTTP \(code)"
-            case .wrongLength(let expected, let actual): return "分段大小不一致（\(actual)/\(expected)）"
+            case .badContentRange(let expected, let actual):
+                return "分段 Content-Range 不一致（期望 \(expected)，实际 \(actual)）"
+            case .missingValidator:
+                return "分段响应缺少 ETag / Last-Modified，无法确认各分段来自同一版本"
+            case .wrongLength(let expected, let actual):
+                return "分段大小不一致（\(actual)/\(expected)）"
             }
         }
     }
@@ -629,6 +725,7 @@ private final class RangeChunkDownloader: NSObject, URLSessionDownloadDelegate {
     let index: Int
     let start: Int64
     let end: Int64
+    let total: Int64
     var expectedLength: Int64 { end - start + 1 }
 
     private var request: URLRequest
@@ -636,19 +733,21 @@ private final class RangeChunkDownloader: NSObject, URLSessionDownloadDelegate {
     private var session: URLSession?
     private var task: URLSessionDownloadTask?
     private let onProgress: (Int64, Int64) -> Void
-    private let completion: (Result<URL, Error>) -> Void
+    private let completion: (Result<RangeChunkResult, Error>) -> Void
     private var finished = false
 
     init(index: Int,
          start: Int64,
          end: Int64,
+         total: Int64,
          request: URLRequest,
          destination: URL,
          onProgress: @escaping (Int64, Int64) -> Void,
-         completion: @escaping (Result<URL, Error>) -> Void) {
+         completion: @escaping (Result<RangeChunkResult, Error>) -> Void) {
         self.index = index
         self.start = start
         self.end = end
+        self.total = total
         self.request = request
         self.destination = destination
         self.onProgress = onProgress
@@ -690,6 +789,28 @@ private final class RangeChunkDownloader: NSObject, URLSessionDownloadDelegate {
         completion(.failure(error))
     }
 
+    private func responseError(_ http: HTTPURLResponse) -> Error? {
+        if http.statusCode == 200 { return ChunkError.unsupportedRange }
+        if http.statusCode != 206 { return ChunkError.badStatus(http.statusCode) }
+        let expected = "bytes \(start)-\(end)/\(total)"
+        let actual = (http.value(forHTTPHeaderField: "Content-Range") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if actual.lowercased() != expected.lowercased() {
+            return ChunkError.badContentRange(expected: expected, actual: actual.isEmpty ? "缺失" : actual)
+        }
+        return nil
+    }
+
+    private func validator(_ http: HTTPURLResponse) -> String? {
+        if let etag = http.value(forHTTPHeaderField: "ETag")?.trimmingCharacters(in: .whitespacesAndNewlines), !etag.isEmpty {
+            return "etag:" + etag
+        }
+        if let lm = http.value(forHTTPHeaderField: "Last-Modified")?.trimmingCharacters(in: .whitespacesAndNewlines), !lm.isEmpty {
+            return "lm:" + lm
+        }
+        return nil
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         var req = request
         if let host = req.url?.host, host != "api.github.com" {
@@ -704,12 +825,12 @@ private final class RangeChunkDownloader: NSObject, URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard !finished else { return }
         if let http = downloadTask.response as? HTTPURLResponse {
-            if http.statusCode == 200 {
-                fail(ChunkError.unsupportedRange)
+            if let err = responseError(http) {
+                fail(err)
                 return
             }
-            if http.statusCode != 206 {
-                fail(ChunkError.badStatus(http.statusCode))
+            if validator(http) == nil {
+                fail(ChunkError.missingValidator)
                 return
             }
         }
@@ -718,9 +839,16 @@ private final class RangeChunkDownloader: NSObject, URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         guard !finished else { return }
-        guard let http = downloadTask.response as? HTTPURLResponse, http.statusCode == 206 else {
-            let code = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? -1
-            fail(code == 200 ? ChunkError.unsupportedRange : ChunkError.badStatus(code))
+        guard let http = downloadTask.response as? HTTPURLResponse else {
+            fail(ChunkError.badStatus(-1))
+            return
+        }
+        if let err = responseError(http) {
+            fail(err)
+            return
+        }
+        guard let validator = validator(http) else {
+            fail(ChunkError.missingValidator)
             return
         }
         let fm = FileManager.default
@@ -735,7 +863,7 @@ private final class RangeChunkDownloader: NSObject, URLSessionDownloadDelegate {
             }
             finished = true
             session.finishTasksAndInvalidate()
-            completion(.success(destination))
+            completion(.success(RangeChunkResult(url: destination, validator: validator)))
         } catch {
             fail(error)
         }
@@ -774,6 +902,7 @@ private final class RangeDownloadJob {
     private var completed = 0
     private var finished = false
     private var lastPublish: TimeInterval = 0
+    private var expectedValidator: String?
 
     init?(key: String,
           request: URLRequest,
@@ -825,6 +954,7 @@ private final class RangeDownloadJob {
             index: index,
             start: start,
             end: end,
+            total: total,
             request: request,
             destination: url,
             onProgress: { [weak self] written, _ in
@@ -854,11 +984,23 @@ private final class RangeDownloadJob {
         }
     }
 
-    private func chunkFinished(index: Int, result: Result<URL, Error>) {
+    private func chunkFinished(index: Int, result: Result<RangeChunkResult, Error>) {
         switch result {
-        case .success:
+        case .success(let chunk):
             lock.lock()
             guard !finished else { lock.unlock(); return }
+            if let existing = expectedValidator, existing != chunk.validator {
+                // 下载期间远端文件可能被替换：不同分段的 ETag/Last-Modified 不一致，整份文件不可信，回退单连接重下。
+                finished = true
+                let active = Array(chunks.values)
+                chunks.removeAll()
+                lock.unlock()
+                active.forEach { $0.cancel() }
+                cleanup()
+                onFallback("分段响应校验器不一致（ETag/Last-Modified 在下载期间发生变化），已回退单连接下载")
+                return
+            }
+            if expectedValidator == nil { expectedValidator = chunk.validator }
             completed += 1
             let allDone = completed >= ranges.count
             if allDone { finished = true }
@@ -871,7 +1013,7 @@ private final class RangeDownloadJob {
             var permanent = false
             if let ce = error as? RangeChunkDownloader.ChunkError {
                 switch ce {
-                case .unsupportedRange, .badStatus:
+                case .unsupportedRange, .badStatus, .badContentRange, .missingValidator:
                     permanent = true
                 case .wrongLength:
                     permanent = false

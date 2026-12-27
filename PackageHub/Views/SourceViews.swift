@@ -430,7 +430,7 @@ struct AddSourceSheet: View {
                             }
                             Text("添加软件源")
                                 .font(.title3.weight(.bold))
-                            Text("填写标签和包含 Packages 的源地址")
+                            Text("填写标签和包含 Packages 的 HTTPS 源地址")
                                 .font(.footnote)
                                 .foregroundColor(.secondary)
                         }
@@ -490,7 +490,7 @@ struct AddSourceSheet: View {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "info.circle.fill")
                                 .foregroundColor(.blue)
-                            Text("源需包含 Packages 或 Packages.gz，且包的 Filename 能通过「源地址 + / + Filename」直接访问。")
+                            Text("仅支持 HTTPS 软件源（不接受 http、账号信息、query 或 fragment）。源需包含 Packages 或 Packages.gz，且包的 Filename 能通过「源地址 + / + Filename」直接访问。")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -542,14 +542,14 @@ struct AddSourceSheet: View {
 
     private func save() {
         let trimmed = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(),
-              ["http", "https"].contains(scheme),
-              url.host != nil else {
-            error = "请输入合法的 http/https 地址"
+        guard let secure = SourceService.validatedSecureBase(trimmed) else {
+            error = "请输入合法的 HTTPS 源地址（仅支持 https://，不接受 http、账号信息、query 或 fragment）"
             return
         }
-        SourcesStore.shared.add(label: label, baseUrl: trimmed)
+        guard SourcesStore.shared.add(label: label, baseUrl: secure) != nil else {
+            error = "无法添加这个软件源：地址无效或已经存在"
+            return
+        }
         dismiss()
     }
 }
@@ -559,7 +559,8 @@ struct AddSourceSheet: View {
 private struct PendingSourceUpload: Identifiable {
     let id = UUID()
     let name: String
-    let data: Data
+    let url: URL
+    let size: Int64
     let existingSHA: String?
 }
 
@@ -636,6 +637,10 @@ struct SourceDetailView: View {
 
     private var deletionHistoryCount: Int {
         deletionStore.records(for: source.id).count
+    }
+
+    private var pendingDeletionPaths: [String] {
+        deletionStore.pendingPaths(for: source.id).sorted()
     }
 
     var body: some View {
@@ -727,8 +732,24 @@ struct SourceDetailView: View {
                     }
                     .disabled(uploading || deleting)
 
-                    NavigationLink(destination: SourceDeletionHistoryView(source: currentSource)) {
-                        Label("删除记录（\(deletionHistoryCount)）", systemImage: "clock.arrow.circlepath")
+                    NavigationLink(destination: SourceDeletionHistoryView(
+                        source: currentSource,
+                        onPendingChanged: {
+                            Task { await sync(force: true, silent: true) }
+                        }
+                    )) {
+                        Label(
+                            pendingDeletionPaths.isEmpty
+                                ? "删除记录（\(deletionHistoryCount)）"
+                                : "删除记录（\(deletionHistoryCount)）· 待确认 \(pendingDeletionPaths.count)",
+                            systemImage: "clock.arrow.circlepath"
+                        )
+                    }
+
+                    if !pendingDeletionPaths.isEmpty {
+                        Label("\(pendingDeletionPaths.count) 个文件等待索引重建确认，可进入「删除记录」核对或取消等待", systemImage: "hourglass")
+                            .font(.caption)
+                            .foregroundColor(.orange)
                     }
 
                     if uploading || deleting {
@@ -897,6 +918,9 @@ struct SourceDetailView: View {
                 performUploadBatch(batch, skipped: skipped)
             }
             Button("取消", role: .cancel) {
+                for item in pendingUploads {
+                    FileImportService.removeTemporaryFiles([item.url])
+                }
                 pendingUploads = []
                 pendingSkipped = []
                 uploading = false
@@ -993,7 +1017,7 @@ struct SourceDetailView: View {
                 return
             }
             let items = prepared.files.map {
-                PendingSourceUpload(name: $0.name, data: $0.data, existingSHA: nil)
+                PendingSourceUpload(name: $0.name, url: $0.url, size: $0.size, existingSHA: nil)
             }
             let skipped = prepared.skipped
             await MainActor.run {
@@ -1006,7 +1030,7 @@ struct SourceDetailView: View {
                 var duplicates: [String] = []
                 for item in items {
                     let info = try await api.fileInfo(owner: ref.owner, repo: ref.repo, path: "debs/\(item.name)")
-                    checked.append(PendingSourceUpload(name: item.name, data: item.data, existingSHA: info?.sha))
+                    checked.append(PendingSourceUpload(name: item.name, url: item.url, size: item.size, existingSHA: info?.sha))
                     if info != nil { duplicates.append(item.name) }
                 }
                 await MainActor.run {
@@ -1021,6 +1045,9 @@ struct SourceDetailView: View {
                     }
                 }
             } catch {
+                for item in items {
+                    FileImportService.removeTemporaryFiles([item.url])
+                }
                 await MainActor.run {
                     uploading = false
                     uploadStatus = nil
@@ -1044,6 +1071,7 @@ struct SourceDetailView: View {
             var uploaded: [String] = []
             var failureText: String?
             for (idx, item) in items.enumerated() {
+                defer { FileImportService.removeTemporaryFiles([item.url]) }
                 await MainActor.run {
                     uploadStatus = items.count > 1
                         ? "正在上传 \(idx + 1)/\(items.count)：\(item.name)"
@@ -1054,16 +1082,17 @@ struct SourceDetailView: View {
                     if sha == nil {
                         sha = try? await api.fileInfo(owner: ref.owner, repo: ref.repo, path: "debs/\(item.name)")?.sha
                     }
-                    try await api.putFile(
+                    // 流式从临时文件上传，不在内存里拼 base64 / JSON。
+                    try await api.putFileFromURL(
                         owner: ref.owner,
                         repo: ref.repo,
                         path: "debs/\(item.name)",
-                        data: item.data,
+                        fileURL: item.url,
                         message: "feat(src): upload \(item.name)",
                         sha: sha
                     )
                     uploaded.append(item.name)
-                    LogStore.shared.info("源上传成功: \(item.name)（\(item.data.count) bytes）→ \(ref.owner)/\(ref.repo)")
+                    LogStore.shared.info("源上传成功: \(item.name)（\(item.size) bytes）→ \(ref.owner)/\(ref.repo)")
                 } catch {
                     failureText = "\(item.name): \(error.localizedDescription)"
                     LogStore.shared.error("源上传失败: \(failureText ?? "")")
@@ -1110,13 +1139,18 @@ struct SourceDetailView: View {
     private func performDelete(_ targets: [SourcePackage]) {
         guard let ref = repoRef, let token = auth.token else { return }
         var seenPaths = Set<String>()
+        var rejectedFilenames: [String] = []
         let uniqueTargets: [(pkg: SourcePackage, path: String)] = targets.compactMap { pkg in
             let path = SourceDeletionStore.normalizedPath(pkg.filename)
-            guard !path.isEmpty, seenPaths.insert(path).inserted else { return nil }
+            guard !path.isEmpty else {
+                rejectedFilenames.append(pkg.filename.isEmpty ? "（缺少 Filename）" : pkg.filename)
+                return nil
+            }
+            guard seenPaths.insert(path).inserted else { return nil }
             return (pkg, path)
         }
         guard !uniqueTargets.isEmpty else {
-            manageError = "这些包没有 Filename 字段，无法定位仓库文件"
+            manageError = "没有可删除的合法 debs/ 路径，已跳过：" + Array(Set(rejectedFilenames)).sorted().joined(separator: "、")
             return
         }
         deleting = true
@@ -1162,7 +1196,8 @@ struct SourceDetailView: View {
             }
 
             let deletedExisting = deleteFailure == nil ? existing : []
-            let waitPaths = deletedExisting.map { $0.path }
+            // 远端已不存在的条目也要进入 pending 并参与轮询：旧 Packages 索引可能仍列着它，等 Actions 重建后才清掉。
+            let waitPaths = deletedExisting.map { $0.path } + missing.map { $0.path }
             let repoName = "\(ref.owner)/\(ref.repo)"
 
             await MainActor.run {
@@ -1225,6 +1260,10 @@ struct SourceDetailView: View {
                 if !failed.isEmpty {
                     let detail = failed.map { "\($0.pkg.filename): \($0.message)" }.joined(separator: "；")
                     manageError = [manageError, "检查文件失败：\(detail)"].compactMap { $0 }.joined(separator: "\n")
+                }
+                if !rejectedFilenames.isEmpty {
+                    let detail = Array(Set(rejectedFilenames)).sorted().joined(separator: "、")
+                    manageError = [manageError, "已跳过不在 debs/ 白名单内的 Filename：\(detail)"].compactMap { $0 }.joined(separator: "\n")
                 }
                 if !messages.isEmpty {
                     let extra = deleteFailure != nil ? "" : "，正在等待 Actions 重建索引（通常 30–60 秒）…"
@@ -1410,6 +1449,8 @@ struct SourcePackageRow: View {
     var hidesActions: Bool = false
 
     @ObservedObject var dm = DownloadManager.shared
+    @State private var pendingShareURL: URL?
+    @State private var shareGateMessage: String?
 
     private var key: String { "source-\(source.id.uuidString)-\(pkg.filename)" }
 
@@ -1480,7 +1521,7 @@ struct SourcePackageRow: View {
                 } else if let url = local {
                     HStack(spacing: 8) {
                         Button {
-                            onShare(url)
+                            requestShare(url)
                         } label: {
                             Label("分享到 Sileo", systemImage: "square.and.arrow.up")
                         }
@@ -1508,6 +1549,45 @@ struct SourcePackageRow: View {
             }
         }
         .padding(.vertical, 2)
+        .alert("文件校验提示", isPresented: Binding(
+            get: { shareGateMessage != nil },
+            set: { if !$0 { shareGateMessage = nil; pendingShareURL = nil } }
+        )) {
+            if let url = pendingShareURL {
+                Button("仍然分享", role: .destructive) {
+                    shareGateMessage = nil
+                    pendingShareURL = nil
+                    onShare(url)
+                }
+            }
+            Button("取消", role: .cancel) {
+                shareGateMessage = nil
+                pendingShareURL = nil
+            }
+        } message: {
+            Text(shareGateMessage ?? "")
+        }
+    }
+
+    /// 分享到 Sileo 前先按源索引里的 sha256 校验；缺失或不匹配时必须用户明确确认后才继续。
+    private func requestShare(_ url: URL) {
+        let expected = pkg.sha256?.lowercased()
+        Task { @MainActor in
+            let state = await dm.verifyResult(key: key, expected: expected)
+            switch state {
+            case .verified:
+                onShare(url)
+            case .mismatch(let exp, let actual):
+                pendingShareURL = url
+                shareGateMessage = "SHA256 校验不匹配（期望 \(Fmt.shortHash(exp))，实际 \(Fmt.shortHash(actual))）。仍要分享到 Sileo 吗？"
+            case .hashed:
+                pendingShareURL = url
+                shareGateMessage = "源索引没有提供期望 SHA256，无法确认文件完整性。仍要分享到 Sileo 吗？"
+            case .failed(let message):
+                pendingShareURL = url
+                shareGateMessage = "SHA256 校验失败：\(message)。仍要分享到 Sileo 吗？"
+            }
+        }
     }
 }
 
@@ -1878,15 +1958,37 @@ struct PackageGroupDetailView: View {
 
 struct SourceDeletionHistoryView: View {
     let source: RepoSource
+    var onPendingChanged: (() -> Void)? = nil
     @ObservedObject var store = SourceDeletionStore.shared
     @State private var showClearConfirm = false
+    @State private var showCancelAllConfirm = false
 
     private var records: [SourceDeletionRecord] {
         store.records(for: source.id)
     }
 
+    private var pendingPaths: [String] {
+        store.pendingPaths(for: source.id).sorted()
+    }
+
     var body: some View {
         List {
+            if !pendingPaths.isEmpty {
+                Section(
+                    header: Text("等待索引确认（\(pendingPaths.count)）"),
+                    footer: Text("这些文件已从仓库删除（或确认不存在），但远端 Packages 索引尚未更新。取消等待只会停止本地过滤，不会恢复仓库文件；若远端索引仍含该包，下次同步会重新显示。")
+                ) {
+                    ForEach(pendingPaths, id: \.self) { path in
+                        pendingRow(path)
+                    }
+                    Button(role: .destructive) {
+                        showCancelAllConfirm = true
+                    } label: {
+                        Label("取消全部等待", systemImage: "xmark.circle")
+                    }
+                }
+            }
+
             if records.isEmpty {
                 Section {
                     Text("还没有删除记录。删除包成功后，这里会记录对应的 GitHub 提交，方便核对文件是否真的删掉。")
@@ -1903,11 +2005,11 @@ struct SourceDeletionHistoryView: View {
                     Button(role: .destructive) {
                         showClearConfirm = true
                     } label: {
-                        Label("清空删除记录", systemImage: "trash")
+                        Label("清空本源删除记录", systemImage: "trash")
                     }
                 }
                 Section {
-                    Text("清空只删除这份本机记录，不会恢复已删除的包；正在等待索引重建的过滤状态不受影响。")
+                    Text("清空只删除本软件源的记录，不会恢复已删除的包；正在等待索引重建的过滤状态不受影响。")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -1916,23 +2018,61 @@ struct SourceDeletionHistoryView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("删除记录")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("清空全部删除记录？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+        .confirmationDialog("清空本软件源的全部删除记录？", isPresented: $showClearConfirm, titleVisibility: .visible) {
             Button("清空", role: .destructive) {
-                store.clearHistory()
-                LogStore.shared.info("清空软件源删除记录")
+                store.clearHistory(for: source.id)
+                LogStore.shared.info("清空软件源删除记录: \(source.label)")
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("只清空本机记录，不影响仓库文件。")
+            Text("只清空本软件源的记录，不影响仓库文件和待确认过滤状态。")
+        }
+        .confirmationDialog("取消全部等待确认？", isPresented: $showCancelAllConfirm, titleVisibility: .visible) {
+            Button("取消全部等待", role: .destructive) {
+                for path in pendingPaths {
+                    store.cancelPending(sourceID: source.id, filename: path)
+                }
+                onPendingChanged?()
+            }
+            Button("返回", role: .cancel) {}
+        } message: {
+            Text("只停止本地过滤，不会恢复仓库文件。")
         }
     }
 
     @ViewBuilder
+    private func pendingRow(_ path: String) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "hourglass")
+                .foregroundColor(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text((path as NSString).lastPathComponent)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                Text(path)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button("取消等待") {
+                store.cancelPending(sourceID: source.id, filename: path)
+                onPendingChanged?()
+            }
+            .font(.caption.weight(.semibold))
+            .buttonStyle(.borderless)
+            .foregroundColor(.orange)
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
     private func historyRow(_ record: SourceDeletionRecord) -> some View {
+        let cancelled = record.cancelledAt != nil
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Image(systemName: record.alreadyMissing ? "questionmark.circle.fill" : "checkmark.circle.fill")
-                    .foregroundColor(record.alreadyMissing ? .orange : .green)
+                Image(systemName: cancelled ? "clock.badge.xmark" : (record.alreadyMissing ? "questionmark.circle.fill" : "checkmark.circle.fill"))
+                    .foregroundColor(cancelled ? .orange : (record.alreadyMissing ? .orange : .green))
                 Text(record.displayName)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
@@ -1966,6 +2106,12 @@ struct SourceDeletionHistoryView: View {
                 Label("仓库里已不存在该文件（可能之前已删过）", systemImage: "info.circle")
                     .font(.caption)
                     .foregroundColor(.orange)
+            }
+            if let cancelledAt = record.cancelledAt {
+                Label("已于 \(Fmt.dateTime(cancelledAt)) 取消等待索引确认，删除是否生效以远端索引为准", systemImage: "clock.badge.xmark")
+                    .font(.caption)
+                    .foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, 2)

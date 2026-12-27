@@ -14,14 +14,19 @@ final class SourcesStore: ObservableObject {
         }
     }
 
-    func add(label: String, baseUrl: String) {
-        let url = SourceService.normalizedBase(baseUrl)
+    @discardableResult
+    func add(label: String, baseUrl: String) -> RepoSource? {
+        guard let url = SourceService.validatedSecureBase(baseUrl) else {
+            LogStore.shared.error("拒绝添加不安全的软件源地址（仅支持 HTTPS）")
+            return nil
+        }
         let cleanLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallback = URL(string: url)?.host ?? url
         let source = RepoSource(label: cleanLabel.isEmpty ? fallback : cleanLabel, baseUrl: url)
         sources.append(source)
         persist()
         LogStore.shared.info("添加软件源: \(source.label) → \(source.baseUrl)")
+        return source
     }
 
     func remove(at offsets: IndexSet) {
@@ -30,6 +35,7 @@ final class SourcesStore: ObservableObject {
             let source = sources[index]
             CacheStore.shared.remove("source_\(source.id.uuidString).json")
             SourceDeletionStore.shared.clearPending(for: source.id)
+            SourceDeletionStore.shared.clearHistory(for: source.id)
             sources.remove(at: index)
         }
         persist()
@@ -62,7 +68,8 @@ final class SourcesStore: ObservableObject {
     }
 
     func replaceAll(_ list: [RepoSource]) {
-        sources = list
+        // 防御性校验：即使调用方绕过备份校验器，也不允许把明文 HTTP 源写入本机。
+        sources = list.filter { SourceService.validatedSecureBase($0.baseUrl) != nil }
         persist()
     }
 
@@ -122,6 +129,8 @@ struct SourceDeletionRecord: Codable, Identifiable, Equatable {
     let deletedAt: Date
     let commitSHA: String?
     let alreadyMissing: Bool
+    /// 用户在索引重建完成前取消等待时记录；同时 history 行不再伪装成已确认的删除。
+    var cancelledAt: Date?
 }
 
 /// 源删除状态：
@@ -145,10 +154,20 @@ final class SourceDeletionStore: ObservableObject {
         }
     }
 
+    /// 只允许仓库内 `debs/<单个文件名>` 的删除目标。
+    /// 拒绝目录穿越（..）、反斜杠、百分号编码、控制字符、隐藏文件（.github 等）和多级子目录，
+    /// 校验失败返回空字符串，调用方必须跳过而不是继续请求远端删除。
     static func normalizedPath(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         while s.hasPrefix("./") { s.removeFirst(2) }
         while s.hasPrefix("/") { s.removeFirst() }
+        guard !s.isEmpty, s.count <= 240 else { return "" }
+        if s.contains("\\") || s.contains("%") { return "" }
+        if s.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }) { return "" }
+        let comps = s.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard comps.count == 2, comps[0] == "debs" else { return "" }
+        let name = comps[1]
+        guard !name.isEmpty, name != ".", name != "..", !name.hasPrefix("."), !name.hasPrefix("-") else { return "" }
         return s
     }
 
@@ -205,10 +224,21 @@ final class SourceDeletionStore: ObservableObject {
     func cancelPending(sourceID: UUID, filename: String) {
         let key = sourceID.uuidString
         let path = Self.normalizedPath(filename)
-        guard var list = pendingBySource[key], list.contains(path) else { return }
+        guard !path.isEmpty, var list = pendingBySource[key], list.contains(path) else { return }
         list.removeAll { $0 == path }
         if list.isEmpty { pendingBySource[key] = nil } else { pendingBySource[key] = list }
         persistPending()
+        markCancelled(sourceID: sourceID, path: path)
+    }
+
+    /// 取消等待后同步在历史记录里标记，避免“已经取消”仍显示成一条正常删除记录。
+    private func markCancelled(sourceID: UUID, path: String) {
+        if let idx = history.firstIndex(where: {
+            $0.sourceID == sourceID && Self.normalizedPath($0.filename) == path && $0.cancelledAt == nil
+        }) {
+            history[idx].cancelledAt = Date()
+            CacheStore.shared.save(history, to: historyFile)
+        }
     }
 
     func clearPending(for sourceID: UUID) {
@@ -229,6 +259,7 @@ final class SourceDeletionStore: ObservableObject {
         commitSHA: String?,
         alreadyMissing: Bool
     ) {
+        let safePath = Self.normalizedPath(filename)
         let record = SourceDeletionRecord(
             id: UUID(),
             sourceID: sourceID,
@@ -237,10 +268,11 @@ final class SourceDeletionStore: ObservableObject {
             packageName: packageName,
             displayName: displayName,
             version: version,
-            filename: filename,
+            filename: safePath.isEmpty ? filename : safePath,
             deletedAt: Date(),
             commitSHA: commitSHA,
-            alreadyMissing: alreadyMissing
+            alreadyMissing: alreadyMissing,
+            cancelledAt: nil
         )
         history.insert(record, at: 0)
         if history.count > 500 { history = Array(history.prefix(500)) }
@@ -250,6 +282,14 @@ final class SourceDeletionStore: ObservableObject {
     func clearHistory() {
         history = []
         CacheStore.shared.save(history, to: historyFile)
+    }
+
+    func clearHistory(for sourceID: UUID) {
+        let before = history.count
+        history.removeAll { $0.sourceID == sourceID }
+        if history.count != before {
+            CacheStore.shared.save(history, to: historyFile)
+        }
     }
 
     private func persistPending() {

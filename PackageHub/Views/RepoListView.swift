@@ -919,7 +919,7 @@ struct NetdiskView: View {
                 }
             } message: {
                 if let a = confirmOverwriteAsset {
-                    Text("网盘里已有 \(a.name)（\(Fmt.bytes(a.size))），覆盖会先删除旧文件再上传新文件；跳过则继续上传队列里的下一个。")
+                    Text("网盘里已有 \(a.displayName)（\(Fmt.bytes(a.size))）。覆盖会先把新文件以临时名上传，成功后再替换旧文件；任一步失败会保留旧文件或临时文件，不会两份都丢。跳过则继续上传队列里的下一个。")
                 }
             }
             .confirmationDialog(
@@ -1549,25 +1549,111 @@ struct NetdiskView: View {
         }
     }
 
+    /// 安全覆盖上传：临时名上传新文件 → 删除旧资产 → PATCH 改名回正式名。
+    /// - 临时上传失败：旧文件原封不动；
+    /// - 删除旧资产失败：回滚删除临时资产，旧文件保留；
+    /// - 改名失败：旧文件已删，但保留临时资产（内容完整），刷新列表并明确提示，绝不出现两份都删掉。
     private func overwriteAndUpload(existing: ReleaseAsset, url: URL) {
         guard let token = auth.token, let repo = selectedRepo else { return }
+        let originalName = existing.name
+        let ext = (originalName as NSString).pathExtension
+        let tempName = ext.isEmpty
+            ? "packagehub-replace-\(UUID().uuidString.prefix(8))"
+            : "packagehub-replace-\(UUID().uuidString.prefix(8)).\(ext)"
+        let labelCandidate = (existing.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+        let finalLabel = GitHubAPI.releaseAssetLabel(for: labelCandidate.isEmpty ? url.lastPathComponent : labelCandidate)
         uploading = true
         uploadingName = url.lastPathComponent
         uploadError = nil
         statusMessage = nil
+
         Task {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                cleanupPickedTmp(url)
+            }
             do {
-                try await GitHubAPI(token: token).deleteAsset(owner: repo.ownerName, repo: repo.name, assetId: existing.id)
-                await MainActor.run {
-                    assets.removeAll { $0.id == existing.id }
-                    performUpload(url)
+                let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+                let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+                let maxBytes: Int64 = 2 * 1024 * 1024 * 1024
+                guard size > 0 else {
+                    throw NSError(domain: "PackageHub.Netdisk", code: 1, userInfo: [NSLocalizedDescriptionKey: "文件是空的或读不到内容"])
+                }
+                guard size <= maxBytes else {
+                    throw NSError(domain: "PackageHub.Netdisk", code: 2, userInfo: [NSLocalizedDescriptionKey: "文件超过 GitHub Release 单文件 2 GB 上限"])
+                }
+                let api = GitHubAPI(token: token)
+                var release = currentRelease
+                if release == nil {
+                    release = try await api.releaseByTag(owner: repo.ownerName, repo: repo.name, tag: netdiskTag)
+                }
+                guard let release = release else { throw APIError.invalidResponse }
+
+                // 1) 新内容先以临时名上传到同一个 Release；此步失败旧文件不受影响。
+                let tempAsset = try await api.uploadReleaseAsset(
+                    owner: repo.ownerName,
+                    repo: repo.name,
+                    releaseId: release.id,
+                    fileName: tempName,
+                    fileURL: url,
+                    fileSize: size
+                )
+
+                // 2) 临时文件上传成功后再删旧资产；删除失败则回滚临时资产并保留旧文件。
+                do {
+                    try await api.deleteAsset(owner: repo.ownerName, repo: repo.name, assetId: existing.id)
+                } catch {
+                    do {
+                        try await api.deleteAsset(owner: repo.ownerName, repo: repo.name, assetId: tempAsset.id)
+                        await loadAssets(silent: true)
+                        throw NSError(domain: "PackageHub.Netdisk", code: 3, userInfo: [NSLocalizedDescriptionKey: "替换已取消：旧文件保留，临时文件已清理（\(error.localizedDescription)）"])
+                    } catch let rollbackError as NSError where rollbackError.domain == "PackageHub.Netdisk" {
+                        throw rollbackError
+                    } catch {
+                        await loadAssets(silent: true)
+                        throw NSError(domain: "PackageHub.Netdisk", code: 4, userInfo: [NSLocalizedDescriptionKey: "删除旧文件失败，旧文件仍在；临时文件 \(tempName) 清理失败，请刷新后手动确认（\(error.localizedDescription)）"])
+                    }
+                }
+
+                // 3) 删除成功后把临时资产改回正式名称；失败则保留临时资产并刷新提示。
+                do {
+                    let renamed = try await api.updateReleaseAsset(
+                        owner: repo.ownerName,
+                        repo: repo.name,
+                        assetId: tempAsset.id,
+                        name: originalName,
+                        label: finalLabel
+                    )
+                    LogStore.shared.info("网盘安全覆盖成功: \(existing.displayName) → \(renamed.displayName)（\(Fmt.bytes(renamed.size))）")
+                    await MainActor.run {
+                        uploading = false
+                        uploadingName = nil
+                        uploadBatchDone += 1
+                        statusMessage = "已覆盖上传 \(renamed.displayName)（\(Fmt.bytes(renamed.size))）"
+                        currentRelease = release
+                        assets.removeAll { $0.id == existing.id || $0.id == tempAsset.id || $0.id == renamed.id }
+                        assets.insert(renamed, at: 0)
+                        processNextUpload()
+                    }
+                    await loadAssets(silent: true)
+                } catch {
+                    LogStore.shared.error("网盘覆盖改名失败，临时资产已保留: \(tempName)（\(error.localizedDescription)）")
+                    await loadAssets(silent: true)
+                    await MainActor.run {
+                        uploading = false
+                        uploadingName = nil
+                        uploadError = "旧文件已删除、新文件已上传为临时文件 \(tempName)，但改名回 \(originalName) 失败：\(error.localizedDescription)。文件内容完整，已刷新列表，请稍后重试或手动改名。"
+                        processNextUpload()
+                    }
                 }
             } catch {
+                LogStore.shared.error("网盘覆盖上传失败: \(error.localizedDescription)")
+                await loadAssets(silent: true)
                 await MainActor.run {
                     uploading = false
                     uploadingName = nil
-                    uploadError = "覆盖失败: \(error.localizedDescription)"
-                    cleanupPickedTmp(url)
+                    uploadError = "覆盖上传失败（旧文件未动）: \(error.localizedDescription)"
                     processNextUpload()
                 }
             }
@@ -2184,6 +2270,7 @@ struct NetdiskCategoryView: View {
     @State private var selectedIDs: Set<Int64> = []
     @State private var showBatchDeleteConfirm = false
     @State private var batchDeleting = false
+    @State private var batchDownloading = false
     @State private var batchProgress: String?
 
     @State private var pendingPreviewKey: String?
@@ -2467,10 +2554,10 @@ struct NetdiskCategoryView: View {
                 Button {
                     batchDownload()
                 } label: {
-                    Label("下载", systemImage: "arrow.down.circle")
+                    Label(batchDownloading ? "下载中…" : "下载", systemImage: "arrow.down.circle")
                 }
                 .buttonStyle(.bordered)
-                .disabled(selectedIDs.isEmpty)
+                .disabled(selectedIDs.isEmpty || batchDownloading)
 
                 Button(role: .destructive) {
                     showBatchDeleteConfirm = true
@@ -2530,29 +2617,88 @@ struct NetdiskCategoryView: View {
         }
     }
 
+    /// 批量下载改为串行队列：一次只启动一个文件，完成（成功/失败）后再启动下一个，
+    /// 避免同时开多个多连接分段任务占满内存、磁盘和网络；开始前先按 2 倍峰值做一次总空间预检。
     private func batchDownload() {
+        guard !batchDownloading else { return }
         guard let token = auth.token else {
             deleteError = "请先登录"
             return
         }
         let chosen = categoryAssets.filter { selectedIDs.contains($0.id) }
         guard !chosen.isEmpty else { return }
-        var started = 0
-        var skipped = 0
-        for asset in chosen {
-            let key = "asset-\(asset.id)"
-            if dm.localURL(for: key) != nil {
-                skipped += 1
-                continue
-            }
-            if dm.startReleaseAsset(asset: asset, repo: repo, release: release, token: token) != nil {
-                started += 1
-            }
+        let pending = chosen.filter { dm.localURL(for: "asset-\($0.id)") == nil }
+        let skipped = chosen.count - pending.count
+        guard !pending.isEmpty else {
+            deleteError = nil
+            bannerMessage = "所选 \(chosen.count) 个文件都已在本地，无需重复下载"
+            isSelecting = false
+            selectedIDs.removeAll()
+            return
         }
+
+        let requiredBytes: Int64 = pending.reduce(Int64(0)) { total, asset in
+            guard let need = DownloadManager.requiredDiskBytes(for: asset.size, factor: 2) else { return total }
+            let (sum, overflow) = total.addingReportingOverflow(need)
+            return overflow ? Int64.max : sum
+        }
+        if let available = DownloadManager.availableDiskBytes(), available < requiredBytes {
+            deleteError = "可用磁盘空间不足：批量下载至少需要 \(Fmt.bytes(requiredBytes))，当前可用 \(Fmt.bytes(available))。请先清理空间或减少选择。"
+            return
+        }
+
         deleteError = nil
-        bannerMessage = "已开始下载 \(started) 个文件" + (skipped > 0 ? "（\(skipped) 个已在本地）" : "")
         isSelecting = false
         selectedIDs.removeAll()
+        batchDownloading = true
+        bannerMessage = "准备串行下载 \(pending.count) 个文件（逐个下载，避免占满网络和内存）…"
+
+        Task { @MainActor in
+            var completed = 0
+            var failed = 0
+            var lastError: String?
+            for (idx, asset) in pending.enumerated() {
+                let key = "asset-\(asset.id)"
+                if dm.localURL(for: key) != nil {
+                    completed += 1
+                    continue
+                }
+                bannerMessage = "正在下载 \(idx + 1)/\(pending.count)：\(asset.displayName)"
+                guard let startedKey = dm.startReleaseAsset(asset: asset, repo: repo, release: release, token: token) else {
+                    failed += 1
+                    lastError = "\(asset.displayName): 无法创建下载任务"
+                    continue
+                }
+                var settledChecks = 0
+                while true {
+                    if let st = dm.states[startedKey], case .failed(let msg) = st.phase {
+                        failed += 1
+                        lastError = "\(asset.displayName): \(msg)"
+                        break
+                    }
+                    if dm.localURL(for: startedKey) != nil {
+                        completed += 1
+                        break
+                    }
+                    if let st = dm.states[startedKey], st.phase == .completed {
+                        settledChecks += 1
+                        if settledChecks >= 20 {
+                            failed += 1
+                            lastError = "\(asset.displayName): 下载状态已完成但未生成本地文件"
+                            break
+                        }
+                    }
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
+            }
+            batchDownloading = false
+            if failed == 0 {
+                bannerMessage = "批量下载完成：\(completed) 个文件" + (skipped > 0 ? "（\(skipped) 个已在本地）" : "")
+            } else {
+                bannerMessage = "批量下载结束：成功 \(completed) 个，失败 \(failed) 个" + (skipped > 0 ? "（\(skipped) 个已在本地）" : "")
+                deleteError = "部分批量下载失败：\(lastError ?? "未知错误")"
+            }
+        }
     }
 
     private func batchDelete() {
@@ -3499,6 +3645,8 @@ struct PublicAssetRowView: View {
     @EnvironmentObject var auth: AuthManager
     @ObservedObject var dm = DownloadManager.shared
     @State private var copiedLink = false
+    @State private var pendingShareURL: URL?
+    @State private var shareGateMessage: String?
 
     private var key: String { "asset-\(asset.id)" }
 
@@ -3560,7 +3708,7 @@ struct PublicAssetRowView: View {
                     }
                     if downloaded {
                         Button {
-                            if let url = localURL { onShare(url) }
+                            if let url = localURL { requestShare(url) }
                         } label: {
                             Label("分享文件", systemImage: "square.and.arrow.up")
                         }
@@ -3611,7 +3759,7 @@ struct PublicAssetRowView: View {
                         .buttonStyle(.borderedProminent)
                     } else {
                         Button {
-                            if let url = localURL { onShare(url) }
+                            if let url = localURL { requestShare(url) }
                         } label: {
                             Label(asset.packageType == .deb ? "分享到 Sileo" : "分享文件", systemImage: "square.and.arrow.up")
                         }
@@ -3642,6 +3790,45 @@ struct PublicAssetRowView: View {
             }
         }
         .padding(.vertical, 2)
+        .alert("文件校验提示", isPresented: Binding(
+            get: { shareGateMessage != nil },
+            set: { if !$0 { shareGateMessage = nil; pendingShareURL = nil } }
+        )) {
+            if let url = pendingShareURL {
+                Button("仍然分享", role: .destructive) {
+                    shareGateMessage = nil
+                    pendingShareURL = nil
+                    onShare(url)
+                }
+            }
+            Button("取消", role: .cancel) {
+                shareGateMessage = nil
+                pendingShareURL = nil
+            }
+        } message: {
+            Text(shareGateMessage ?? "")
+        }
+    }
+
+    /// 手动分享/安装同样要经过校验：通过直接继续；不匹配、缺少摘要或失败必须用户明确确认。
+    private func requestShare(_ url: URL) {
+        let expected = asset.expectedSHA256
+        Task { @MainActor in
+            let state = await dm.verifyResult(key: key, expected: expected)
+            switch state {
+            case .verified:
+                onShare(url)
+            case .mismatch(let exp, let actual):
+                pendingShareURL = url
+                shareGateMessage = "SHA256 校验不匹配（期望 \(Fmt.shortHash(exp))，实际 \(Fmt.shortHash(actual))）。仍要分享/安装吗？"
+            case .hashed:
+                pendingShareURL = url
+                shareGateMessage = "来源没有提供期望 SHA256，无法确认文件完整性。仍要分享/安装吗？"
+            case .failed(let message):
+                pendingShareURL = url
+                shareGateMessage = "SHA256 校验失败：\(message)。仍要分享/安装吗？"
+            }
+        }
     }
 
     private var typeIcon: String {
@@ -3661,17 +3848,10 @@ struct PublicAssetRowView: View {
     }
 
     private func installIPA(localURL: URL?) {
-        // 统一走本地文件的系统分享面板，避免 apple-magnifier:// 误跳放大镜或持久化助手。
-        if let localURL = localURL {
-            onShare(localURL)
-            return
-        }
-        if !repo.isPrivate,
-           let urlStr = asset.browserDownloadUrl,
-           let remote = URL(string: urlStr),
-           let tsURL = SchemeHandler.trollStoreInstallURL(for: remote) {
-            SchemeHandler.open(tsURL)
-        }
+        // 统一走本地文件的系统分享面板，避免 apple-magnifier:// 误跳放大镜或持久化助手；
+        // 不再回退远程 scheme，所有分享/安装都先经过本地文件 SHA256 校验门禁。
+        guard let localURL = localURL else { return }
+        requestShare(localURL)
     }
 
     private func startDownload() {

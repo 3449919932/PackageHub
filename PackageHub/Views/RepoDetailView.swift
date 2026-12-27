@@ -55,6 +55,8 @@ struct RepoDetailView: View {
     @State private var visibilityPrivate: Bool?
     @State private var visibilityTarget: Bool?
     @State private var changingVisibility = false
+    @State private var pendingSourceZipShareURL: URL?
+    @State private var sourceZipShareWarning: String?
 
     private var currentIsPrivate: Bool {
         visibilityPrivate ?? repo.isPrivate
@@ -158,11 +160,13 @@ struct RepoDetailView: View {
                 titleVisibility: .visible
             ) {
                 Button("删除 \(repo.name)", role: .destructive) {
-                    Task { await deleteRepository() }
+                    authenticateForDangerousAction(reason: "验证身份以永久删除 GitHub 仓库 \(repo.fullName)") {
+                        await deleteRepository()
+                    }
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("会永久删除 GitHub 上的 \(repo.fullName) 整个仓库（含源码、Release 和全部文件），不能恢复。")
+                Text("会永久删除 GitHub 上的 \(repo.fullName) 整个仓库（含源码、Release 和全部文件），不能恢复。确认后会再次要求 Face ID / 触控 ID / 锁屏密码验证。")
             }
             .confirmationDialog(
                 visibilityTarget == true ? "设为私有项目？" : "设为公开项目？",
@@ -174,15 +178,36 @@ struct RepoDetailView: View {
             ) {
                 if let target = visibilityTarget {
                     Button(target ? "设为私有" : "设为公开") {
+                        let targetValue = target
                         visibilityTarget = nil
-                        Task { await changeVisibility(to: target) }
+                        authenticateForDangerousAction(reason: targetValue ? "验证身份以将仓库设为私有" : "验证身份以将仓库设为公开") {
+                            await changeVisibility(to: targetValue)
+                        }
                     }
                 }
                 Button("取消", role: .cancel) { visibilityTarget = nil }
             } message: {
                 Text(visibilityTarget == true
-                     ? "设为私有后，只有你自己（以及被邀请的协作者）能看到这个仓库。"
-                     : "设为公开后，仓库代码、Release 和网盘文件将对所有人可见，请确认没有敏感内容。")
+                     ? "设为私有后，只有你自己（以及被邀请的协作者）能看到这个仓库。确认后会要求本地身份验证。"
+                     : "设为公开后，仓库代码、Release 和网盘文件将对所有人可见，请确认没有敏感内容。确认后会要求本地身份验证。")
+            }
+            .alert("分享校验提示", isPresented: Binding(
+                get: { sourceZipShareWarning != nil },
+                set: { if !$0 { sourceZipShareWarning = nil; pendingSourceZipShareURL = nil } }
+            )) {
+                if let url = pendingSourceZipShareURL {
+                    Button("仍然分享", role: .destructive) {
+                        sourceZipShareWarning = nil
+                        pendingSourceZipShareURL = nil
+                        activeSheet = .share(url)
+                    }
+                }
+                Button("取消", role: .cancel) {
+                    sourceZipShareWarning = nil
+                    pendingSourceZipShareURL = nil
+                }
+            } message: {
+                Text(sourceZipShareWarning ?? "")
             }
     }
 
@@ -241,9 +266,12 @@ struct RepoDetailView: View {
                     .foregroundColor(.green)
                     .font(.subheadline)
                 Spacer()
-                Button("分享") { activeSheet = .share(url) }
-                    .font(.footnote.weight(.semibold))
-                    .buttonStyle(.borderless)
+                Button("分享") {
+                    pendingSourceZipShareURL = url
+                    sourceZipShareWarning = "源码 ZIP 没有可用的期望 SHA256，无法校验完整性。仍要分享吗？"
+                }
+                .font(.footnote.weight(.semibold))
+                .buttonStyle(.borderless)
             }
         } else if let st = sourceZipState, st.phase == .downloading {
             VStack(alignment: .leading, spacing: 6) {
@@ -476,6 +504,22 @@ struct RepoDetailView: View {
         }
     }
 
+    /// 高风险操作（删除仓库、修改可见性）在系统确认弹窗之外，再要求一次本地设备鉴权（Face ID / 触控 ID / 锁屏密码）。
+    private func authenticateForDangerousAction(reason: String, action: @escaping () async -> Void) {
+        guard AppLockAuth.canAuthenticate() else {
+            manageError = "此操作需要先验证设备锁屏密码 / Face ID，但当前设备未设置锁屏密码，已取消操作。"
+            return
+        }
+        Task { @MainActor in
+            let (success, message) = await AppLockAuth.authenticateAsync(reason: reason)
+            if success {
+                await action()
+            } else if let message = message {
+                manageError = message
+            }
+        }
+    }
+
     private func deleteAsset(_ asset: ReleaseAsset) async {
         guard let token = auth.token else { return }
         do {
@@ -577,6 +621,8 @@ struct AssetRowView: View {
     @EnvironmentObject var auth: AuthManager
     @ObservedObject var dm = DownloadManager.shared
     @State private var copiedLink = false
+    @State private var pendingShareURL: URL?
+    @State private var shareGateMessage: String?
 
     private var key: String { "asset-\(asset.id)" }
 
@@ -622,7 +668,7 @@ struct AssetRowView: View {
                     }
                     if downloaded {
                         Button {
-                            if let url = localURL { onShare(url) }
+                            if let url = localURL { requestShare(url) }
                         } label: {
                             Label("分享文件", systemImage: "square.and.arrow.up")
                         }
@@ -687,7 +733,7 @@ struct AssetRowView: View {
                         .buttonStyle(.borderedProminent)
                     } else {
                         Button {
-                            if let url = localURL { onShare(url) }
+                            if let url = localURL { requestShare(url) }
                         } label: {
                             Label(asset.packageType == .deb ? "分享到 Sileo" : "分享文件", systemImage: "square.and.arrow.up")
                         }
@@ -718,6 +764,45 @@ struct AssetRowView: View {
             }
         }
         .padding(.vertical, 2)
+        .alert("文件校验提示", isPresented: Binding(
+            get: { shareGateMessage != nil },
+            set: { if !$0 { shareGateMessage = nil; pendingShareURL = nil } }
+        )) {
+            if let url = pendingShareURL {
+                Button("仍然分享", role: .destructive) {
+                    shareGateMessage = nil
+                    pendingShareURL = nil
+                    onShare(url)
+                }
+            }
+            Button("取消", role: .cancel) {
+                shareGateMessage = nil
+                pendingShareURL = nil
+            }
+        } message: {
+            Text(shareGateMessage ?? "")
+        }
+    }
+
+    /// 手动分享/安装同样要经过校验：通过直接继续；不匹配、缺少摘要或失败必须用户明确确认。
+    private func requestShare(_ url: URL) {
+        let expected = asset.expectedSHA256
+        Task { @MainActor in
+            let state = await dm.verifyResult(key: key, expected: expected)
+            switch state {
+            case .verified:
+                onShare(url)
+            case .mismatch(let exp, let actual):
+                pendingShareURL = url
+                shareGateMessage = "SHA256 校验不匹配（期望 \(Fmt.shortHash(exp))，实际 \(Fmt.shortHash(actual))）。仍要分享/安装吗？"
+            case .hashed:
+                pendingShareURL = url
+                shareGateMessage = "来源没有提供期望 SHA256，无法确认文件完整性。仍要分享/安装吗？"
+            case .failed(let message):
+                pendingShareURL = url
+                shareGateMessage = "SHA256 校验失败：\(message)。仍要分享/安装吗？"
+            }
+        }
     }
 
     private var typeIcon: String {
@@ -737,19 +822,10 @@ struct AssetRowView: View {
     }
 
     private func installIPA(localURL: URL?) {
-        // apple-magnifier:// 会和系统放大镜 / TrollStore 持久化助手抢同一个 scheme，
-        // 容易误跳。统一用本地文件弹出系统分享面板，由用户选择 TrollStore 安装。
-        if let localURL = localURL {
-            onShare(localURL)
-            return
-        }
-        // 极端情况没有本地文件时才退回远程 URL Scheme
-        if !repo.isPrivate,
-           let urlStr = asset.browserDownloadUrl,
-           let remote = URL(string: urlStr),
-           let tsURL = SchemeHandler.trollStoreInstallURL(for: remote) {
-            SchemeHandler.open(tsURL)
-        }
+        // 统一走本地文件的系统分享面板，由用户选择 TrollStore 安装；
+        // 不再回退 apple-magnifier:// 远程 scheme（避免误跳放大镜/持久化助手，也绕过本地文件校验）。
+        guard let localURL = localURL else { return }
+        requestShare(localURL)
     }
 
     private func startDownload() {
@@ -913,12 +989,12 @@ struct SourceZipUploadSheet: View {
         errorText = nil
         statusText = nil
         Task {
-            let copied = await FileImportService.copyToTemporary(from: [url])
+            let copied = await FileImportService.copyToTemporary(from: [url], maxBytes: 50 * 1024 * 1024)
             await MainActor.run {
                 importing = false
                 guard let local = copied.urls.first else {
                     let failed = copied.failedNames.joined(separator: "、")
-                    errorText = failed.isEmpty ? "读取所选文件失败" : "读取文件失败：\(failed)"
+                    errorText = failed.isEmpty ? "读取所选文件失败" : "读取文件失败或超过 50 MB：\(failed)"
                     return
                 }
                 pickedURL = local
@@ -947,14 +1023,15 @@ struct SourceZipUploadSheet: View {
         }
 
         do {
-            let data = try Data(contentsOf: url)
-            guard !data.isEmpty else {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            let fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            guard fileSize > 0 else {
                 errorText = "zip 文件是空的或读不到内容"
                 working = false
                 return
             }
-            guard data.count <= 50 * 1024 * 1024 else {
-                errorText = "文件有 \(Fmt.bytes(Int64(data.count)))，超过 50 MB 不支持在 App 内上传"
+            guard fileSize <= 50 * 1024 * 1024 else {
+                errorText = "文件有 \(Fmt.bytes(fileSize))，超过 50 MB 不支持在 App 内上传"
                 working = false
                 return
             }
@@ -976,12 +1053,12 @@ struct SourceZipUploadSheet: View {
             let uploadPath = "source_upload/\(safeName)"
             let existing = try await api.fileInfo(owner: repo.ownerName, repo: repo.name, path: uploadPath)
 
-            statusText = "正在上传 \(name)（\(Fmt.bytes(Int64(data.count)))）…"
-            try await api.putFile(
+            statusText = "正在流式上传 \(name)（\(Fmt.bytes(fileSize))）…"
+            try await api.putFileFromURL(
                 owner: repo.ownerName,
                 repo: repo.name,
                 path: uploadPath,
-                data: data,
+                fileURL: url,
                 message: "chore: upload source \(name)",
                 sha: existing?.sha
             )

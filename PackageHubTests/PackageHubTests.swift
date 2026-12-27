@@ -1,0 +1,337 @@
+import XCTest
+@testable import PackageHub
+
+final class SourceParserTests: XCTestCase {
+    func testParsesMultipleBlocksAndContinuationLines() {
+        let text = """
+        Package: com.example.a
+        Version: 1.0
+        Architecture: iphoneos-arm64
+        Filename: debs/a.deb
+        SHA256: aa
+        Description: first line
+         second line
+
+        Package: com.example.b
+        Version: 2.0
+        Filename: debs/b.deb
+        """
+        let packages = SourceParser.parse(text)
+        XCTAssertEqual(packages.count, 2)
+        XCTAssertEqual(packages[0].name, "com.example.a")
+        XCTAssertEqual(packages[0].version, "1.0")
+        XCTAssertEqual(packages[0].architecture, "iphoneos-arm64")
+        XCTAssertEqual(packages[0].filename, "debs/a.deb")
+        XCTAssertEqual(packages[0].sha256 ?? "", "aa")
+        XCTAssertEqual(packages[0].description ?? "", "first line\nsecond line")
+        XCTAssertEqual(packages[1].name, "com.example.b")
+        XCTAssertEqual(packages[1].architecture, "iphoneos-arm64")
+    }
+
+    func testHonorsMaxPackagesLimit() {
+        let text = """
+        Package: com.example.a
+        Version: 1.0
+
+        Package: com.example.b
+        Version: 2.0
+
+        Package: com.example.c
+        Version: 3.0
+        """
+        XCTAssertEqual(SourceParser.parse(text, maxPackages: 1).count, 1)
+        XCTAssertEqual(SourceParser.parse(text, maxPackages: 2).map(\.name), ["com.example.a", "com.example.b"])
+    }
+}
+
+final class GunzipTests: XCTestCase {
+    func testGzipRoundTrip() {
+        let original = Data(String(repeating: "Package: com.example.a\nVersion: 1.0\n\n", count: 200).utf8)
+        let compressed = SourceRepoContent.gzip(original)
+        XCTAssertNotNil(compressed)
+        XCTAssertEqual(gunzip(compressed!), original)
+    }
+
+    func testRejectsOutputBeyondLimit() {
+        let original = Data(String(repeating: "A", count: 4096).utf8)
+        let compressed = SourceRepoContent.gzip(original)
+        XCTAssertNotNil(compressed)
+        XCTAssertNil(gunzip(compressed!, maxOutputBytes: 1024))
+    }
+
+    func testRejectsInvalidInput() {
+        XCTAssertNil(gunzip(Data()))
+        XCTAssertNil(gunzip(Data([0x01, 0x02, 0x03, 0x04])))
+        XCTAssertNil(gunzip(Data(repeating: 0x41, count: 128)))
+    }
+}
+
+final class SourceDeletionPathTests: XCTestCase {
+    func testAllowsSingleFileUnderDebs() {
+        XCTAssertEqual(SourceDeletionStore.normalizedPath("debs/foo.deb"), "debs/foo.deb")
+        XCTAssertEqual(SourceDeletionStore.normalizedPath("./debs/bar.ipa"), "debs/bar.ipa")
+        XCTAssertEqual(SourceDeletionStore.normalizedPath("  debs/com.example_1.0_iphoneos-arm64.deb  "), "debs/com.example_1.0_iphoneos-arm64.deb")
+    }
+
+    func testRejectsTraversalHiddenAndNestedPaths() {
+        let rejected = [
+            "",
+            "foo.deb",
+            "debs/",
+            "debs/../secret",
+            "../debs/foo.deb",
+            "debs/sub/foo.deb",
+            ".github/workflows/x.yml",
+            "debs/.hidden",
+            "debs/-flag.deb",
+            "debs\\foo.deb",
+            "debs/%2e%2e/foo.deb",
+            "debs/foo\nbar.deb"
+        ]
+        for raw in rejected {
+            XCTAssertEqual(SourceDeletionStore.normalizedPath(raw), "", "应拒绝非法路径：\(raw)")
+        }
+    }
+}
+
+final class BackupValidationTests: XCTestCase {
+    private func settings(
+        appearance: String = "dark",
+        proxyEnabled: Bool? = true,
+        proxyPrefix: String? = "https://gh-proxy.com",
+        appLock: Bool? = true
+    ) -> PackageHubBackupSettings {
+        PackageHubBackupSettings(
+            appearanceMode: appearance,
+            showRateLimit: true,
+            cacheTTLMinutes: 30,
+            autoVerify: true,
+            autoOpenIPA: true,
+            autoShareDeb: true,
+            loggingEnabled: true,
+            netdiskRepo: "Files",
+            githubProxyEnabled: proxyEnabled,
+            githubProxyPrefix: proxyPrefix,
+            appLockEnabled: appLock
+        )
+    }
+
+    func testValidBackupV2RoundTrip() throws {
+        let backup = PackageHubConfigBackup(
+            schemaVersion: 2,
+            exportedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            sources: [],
+            aliases: ["k": "v"],
+            settings: settings()
+        )
+        let validated = try PackageHubBackupValidator.validate(backup)
+        XCTAssertEqual(validated.schemaVersion, 2)
+        XCTAssertEqual(validated.settings.githubProxyPrefix, "https://gh-proxy.com/")
+        XCTAssertEqual(validated.settings.githubProxyEnabled, true)
+        XCTAssertEqual(validated.settings.appLockEnabled, true)
+        XCTAssertEqual(validated.aliases["k"], "v")
+        XCTAssertEqual(validated.settings.netdiskRepo, "Files")
+    }
+
+    func testV1BackupDecodesWithoutNewFieldsAndUpgrades() throws {
+        let json = """
+        {"schemaVersion":1,"exportedAt":"2024-01-01T00:00:00Z","sources":[],"aliases":{},"settings":{"appearanceMode":"dark","showRateLimit":true,"cacheTTLMinutes":30,"autoVerify":true,"autoOpenIPA":true,"autoShareDeb":true,"loggingEnabled":true,"netdiskRepo":null}}
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let backup = try decoder.decode(PackageHubConfigBackup.self, from: Data(json.utf8))
+        XCTAssertNil(backup.settings.githubProxyEnabled)
+        XCTAssertNil(backup.settings.githubProxyPrefix)
+        XCTAssertNil(backup.settings.appLockEnabled)
+        let validated = try PackageHubBackupValidator.validate(backup)
+        XCTAssertEqual(validated.schemaVersion, 2)
+        XCTAssertEqual(validated.sources.count, 0)
+    }
+
+    func testRejectsInsecureSourceURL() {
+        let source = RepoSource(label: "bad", baseUrl: "http://example.com/repo")
+        let backup = PackageHubConfigBackup(
+            schemaVersion: 2,
+            exportedAt: Date(),
+            sources: [source],
+            aliases: [:],
+            settings: settings(proxyEnabled: false, proxyPrefix: nil, appLock: false)
+        )
+        XCTAssertThrowsError(try PackageHubBackupValidator.validate(backup))
+    }
+
+    func testRejectsInvalidProxyPrefixAndSchema() {
+        let badProxy = PackageHubConfigBackup(
+            schemaVersion: 2,
+            exportedAt: Date(),
+            sources: [],
+            aliases: [:],
+            settings: settings(proxyEnabled: true, proxyPrefix: "http://gh-proxy.com")
+        )
+        XCTAssertThrowsError(try PackageHubBackupValidator.validate(badProxy))
+
+        let badSchema = PackageHubConfigBackup(
+            schemaVersion: 99,
+            exportedAt: Date(),
+            sources: [],
+            aliases: [:],
+            settings: settings(proxyEnabled: false, proxyPrefix: nil)
+        )
+        XCTAssertThrowsError(try PackageHubBackupValidator.validate(badSchema))
+    }
+
+    func testRejectsTooManyAliasesAndInvalidAppearance() {
+        var aliases: [String: String] = [:]
+        for i in 0..<(PackageHubBackupValidator.maxAliases + 1) {
+            aliases["key\(i)"] = "value\(i)"
+        }
+        let tooMany = PackageHubConfigBackup(
+            schemaVersion: 2,
+            exportedAt: Date(),
+            sources: [],
+            aliases: aliases,
+            settings: settings(proxyEnabled: false, proxyPrefix: nil)
+        )
+        XCTAssertThrowsError(try PackageHubBackupValidator.validate(tooMany))
+
+        let badAppearance = PackageHubConfigBackup(
+            schemaVersion: 2,
+            exportedAt: Date(),
+            sources: [],
+            aliases: [:],
+            settings: settings(appearance: "neon", proxyEnabled: false, proxyPrefix: nil)
+        )
+        XCTAssertThrowsError(try PackageHubBackupValidator.validate(badAppearance))
+    }
+}
+
+final class DownloadQueueTests: XCTestCase {
+    private func event(_ key: String) -> DownloadCompletion {
+        DownloadCompletion(
+            key: key,
+            localURL: URL(fileURLWithPath: "/tmp/\(key)"),
+            kind: .deb,
+            trollStoreURL: nil,
+            expectedSHA256: nil
+        )
+    }
+
+    func testQueueIsFIFOAndDropsOverflow() {
+        var queue = DownloadCompletionQueue(limit: 5)
+        for i in 0..<7 {
+            queue.enqueue(event("k\(i)"))
+        }
+        XCTAssertEqual(queue.count, 5)
+        XCTAssertEqual(queue.items.map(\.key), ["k2", "k3", "k4", "k5", "k6"])
+        let firstID = queue.first!.id
+        queue.remove(id: firstID)
+        XCTAssertEqual(queue.items.map(\.key), ["k3", "k4", "k5", "k6"])
+    }
+
+    func testQueueRemovesConsumedEvent() {
+        var queue = DownloadCompletionQueue()
+        let a = event("a")
+        let b = event("b")
+        queue.enqueue(a)
+        queue.enqueue(b)
+        queue.remove(id: a.id)
+        XCTAssertEqual(queue.count, 1)
+        XCTAssertEqual(queue.first?.key, "b")
+    }
+
+    func testDiskEstimateAndOverflowGuard() {
+        let margin: Int64 = 16 * 1024 * 1024
+        XCTAssertEqual(DownloadManager.requiredDiskBytes(for: 100, factor: 2) ?? -1, 100 * 2 + margin)
+        XCTAssertNil(DownloadManager.requiredDiskBytes(for: 0))
+        XCTAssertNil(DownloadManager.requiredDiskBytes(for: -1))
+        XCTAssertNil(DownloadManager.requiredDiskBytes(for: Int64.max, factor: 2))
+    }
+}
+
+final class ReleaseAssetDisplayNameTests: XCTestCase {
+    private func asset(name: String, label: String?, digest: String? = nil) -> ReleaseAsset {
+        ReleaseAsset(
+            id: 1,
+            name: name,
+            label: label,
+            size: 1024,
+            contentType: nil,
+            digest: digest,
+            downloadCount: nil,
+            browserDownloadUrl: nil,
+            createdAt: Date(timeIntervalSince1970: 0),
+            updatedAt: Date(timeIntervalSince1970: 0)
+        )
+    }
+
+    func testKeepsOriginalLabelWhenExtensionMatchesOrIsRecognized() {
+        XCTAssertEqual(asset(name: "14.EFI.zip", label: "14 系统博通EFI.zip").displayName, "14 系统博通EFI.zip")
+        XCTAssertEqual(asset(name: "app.bin", label: "工具.ipa").displayName, "工具.ipa")
+        XCTAssertEqual(asset(name: "app.ipa", label: "relabel.deb").displayName, "relabel.deb")
+    }
+
+    func testFallsBackToNameWhenLabelLosesExtensionOrIsGarbage() {
+        XCTAssertEqual(asset(name: "app.ipa", label: "v1.0").displayName, "app.ipa")
+        XCTAssertEqual(asset(name: "app.ipa", label: "   ").displayName, "app.ipa")
+        XCTAssertEqual(asset(name: "app.ipa", label: nil).displayName, "app.ipa")
+        XCTAssertEqual(asset(name: "", label: "v1.0").displayName, "v1.0")
+    }
+
+    func testExpectedSHA256Parsing() {
+        XCTAssertEqual(asset(name: "a.ipa", label: nil, digest: "sha256:ABCDEF").expectedSHA256, "abcdef")
+        XCTAssertNil(asset(name: "a.ipa", label: nil, digest: "md5:123").expectedSHA256)
+        XCTAssertNil(asset(name: "a.ipa", label: nil, digest: nil).expectedSHA256)
+    }
+
+    func testReleaseAssetLabelTruncationPreservesExtension() {
+        let longName = String(repeating: "a", count: 200) + ".ipa"
+        let label = GitHubAPI.releaseAssetLabel(for: longName)
+        XCTAssertTrue(label.hasSuffix(".ipa"))
+        XCTAssertLessThanOrEqual(label.count, 120)
+        XCTAssertEqual(GitHubAPI.releaseAssetLabel(for: "short.deb"), "short.deb")
+    }
+}
+
+final class ProxyAndSourceValidationTests: XCTestCase {
+    func testProxyPrefixNormalizationAndHTTPSOnly() {
+        XCTAssertEqual(GitHubDownloadProxyConfig.normalizedPrefix("https://gh-proxy.com"), "https://gh-proxy.com/")
+        XCTAssertEqual(GitHubDownloadProxyConfig.normalizedPrefix("  gh-proxy.org  "), "https://gh-proxy.org/")
+        XCTAssertNil(GitHubDownloadProxyConfig.normalizedPrefix("http://gh-proxy.com/"))
+        XCTAssertNil(GitHubDownloadProxyConfig.normalizedPrefix("ftp://gh-proxy.com/"))
+        XCTAssertNil(GitHubDownloadProxyConfig.normalizedPrefix("https://user:pass@gh-proxy.com/"))
+        XCTAssertNil(GitHubDownloadProxyConfig.normalizedPrefix("https://gh-proxy.com/?url=x"))
+        XCTAssertNil(GitHubDownloadProxyConfig.normalizedPrefix("https://gh-proxy.com/#frag"))
+        XCTAssertNil(GitHubDownloadProxyConfig.normalizedPrefix("   "))
+        XCTAssertNil(GitHubDownloadProxyConfig.normalizedPrefix("https://gh-proxy.com/bad path"))
+    }
+
+    func testProxyOnlyWrapsGitHubHosts() {
+        XCTAssertEqual(
+            GitHubDownloadProxyConfig.proxiedURLString(original: "https://github.com/a/b/releases/download/v1/a.ipa", prefix: "https://gh-proxy.com"),
+            "https://gh-proxy.com/https://github.com/a/b/releases/download/v1/a.ipa"
+        )
+        XCTAssertEqual(
+            GitHubDownloadProxyConfig.proxiedURLString(original: "https://raw.githubusercontent.com/a/b/main/x.zip", prefix: "https://gh-proxy.com/"),
+            "https://gh-proxy.com/https://raw.githubusercontent.com/a/b/main/x.zip"
+        )
+        XCTAssertNil(GitHubDownloadProxyConfig.proxiedURLString(original: "http://github.com/a/b", prefix: "https://gh-proxy.com/"))
+        XCTAssertNil(GitHubDownloadProxyConfig.proxiedURLString(original: "https://api.github.com/a/b", prefix: "https://gh-proxy.com/"))
+        XCTAssertNil(GitHubDownloadProxyConfig.proxiedURLString(original: "https://github.com/a/b", prefix: "http://gh-proxy.com/"))
+    }
+
+    func testSourceBaseURLRequiresHTTPS() {
+        XCTAssertEqual(SourceService.validatedSecureBase("https://example.com/repo/"), "https://example.com/repo")
+        XCTAssertNil(SourceService.validatedSecureBase("http://example.com/repo"))
+        XCTAssertNil(SourceService.validatedSecureBase("https://user:pass@example.com/repo"))
+        XCTAssertNil(SourceService.validatedSecureBase("https://example.com/repo?x=1"))
+        XCTAssertNil(SourceService.validatedSecureBase("https://example.com/repo#top"))
+        XCTAssertNil(SourceService.validatedSecureBase("file:///etc/passwd"))
+        XCTAssertNil(SourceService.validatedSecureBase(""))
+    }
+
+    func testOAuthScopeDeclared() {
+        XCTAssertTrue(AppConfig.oauthScopes.contains("repo"))
+        XCTAssertTrue(AppConfig.oauthScopes.contains("workflow"))
+        XCTAssertTrue(AppConfig.oauthScopes.contains("delete_repo"))
+    }
+}

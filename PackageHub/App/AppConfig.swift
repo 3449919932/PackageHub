@@ -9,6 +9,11 @@ enum AppConfig {
     static let apiBase = URL(string: "https://api.github.com")!
     static let apiVersion = "2022-11-28"
 
+    /// GitHub OAuth Device Flow 申请的权限范围。范围较宽（可管理仓库、workflow 和删除仓库），
+    /// 登录前必须在登录页向用户明示，高风险操作前还会做一次本地设备鉴权。
+    static let oauthScopes = "repo workflow delete_repo"
+    static let oauthScopesDisplay = "repo / workflow / delete_repo"
+
     static var gitHubClientID: String {
         let v = (UserDefaults.standard.string(forKey: "oauth_client_id") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return v.isEmpty ? defaultClientID : v
@@ -98,9 +103,9 @@ final class AppSettings: ObservableObject {
         set { objectWillChange.send(); ud.set(newValue, forKey: "appLockEnabled") }
     }
 
-    /// 公开仓库下载是否优先走 GitHub 加速前缀（失败会自动回退直连）。
+    /// 公开仓库下载是否优先走 GitHub 加速前缀（失败会自动回退直连）。默认关闭，由用户主动开启。
     var githubProxyEnabled: Bool {
-        get { (ud.object(forKey: GitHubDownloadProxyConfig.enabledKey) as? Bool) ?? true }
+        get { (ud.object(forKey: GitHubDownloadProxyConfig.enabledKey) as? Bool) ?? false }
         set { objectWillChange.send(); ud.set(newValue, forKey: GitHubDownloadProxyConfig.enabledKey) }
     }
 
@@ -127,13 +132,18 @@ enum GitHubDownloadProxyConfig {
     static func normalizedPrefix(_ raw: String) -> String? {
         var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, !value.contains(where: { $0.isWhitespace }) else { return nil }
-        if !value.lowercased().hasPrefix("http://") && !value.lowercased().hasPrefix("https://") {
+        let lower = value.lowercased()
+        // 只允许 HTTPS：明文 HTTP 会暴露下载内容并允许中间人篡改，不能作为加速前缀。
+        if lower.hasPrefix("http://") { return nil }
+        if !lower.hasPrefix("https://") {
             value = "https://" + value
         }
-        guard let url = URL(string: value),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = url.host, !host.isEmpty else { return nil }
+        guard !value.contains("?"), !value.contains("#"),
+              let comps = URLComponents(string: value),
+              let scheme = comps.scheme?.lowercased(), scheme == "https",
+              let host = comps.host, !host.isEmpty,
+              comps.user == nil, comps.password == nil,
+              comps.query == nil, comps.fragment == nil else { return nil }
         if !value.hasSuffix("/") { value += "/" }
         return value
     }
@@ -147,7 +157,7 @@ enum GitHubDownloadProxyConfig {
     }
 
     static var isEnabled: Bool {
-        (UserDefaults.standard.object(forKey: enabledKey) as? Bool) ?? true
+        (UserDefaults.standard.object(forKey: enabledKey) as? Bool) ?? false
     }
 
     static var currentPrefix: String {
@@ -167,6 +177,10 @@ struct PackageHubBackupSettings: Codable {
     var autoShareDeb: Bool
     var loggingEnabled: Bool
     var netdiskRepo: String?
+    // 以下为 schemaVersion 2 新增；可选类型保证旧版 v1 备份仍能解码（缺失字段为 nil）。
+    var githubProxyEnabled: Bool?
+    var githubProxyPrefix: String?
+    var appLockEnabled: Bool?
 }
 
 struct PackageHubConfigBackup: Codable {
@@ -175,6 +189,134 @@ struct PackageHubConfigBackup: Codable {
     var sources: [RepoSource]
     var aliases: [String: String]
     var settings: PackageHubBackupSettings
+}
+
+/// 配置备份的集中校验器：导出走 schemaVersion 2，导入同时接受 v1/v2，
+/// 对数量、长度、URL（仅 HTTPS）和代理前缀做严格校验，越界值拒绝而不是静默接受。
+enum PackageHubBackupValidator {
+    static let currentSchemaVersion = 2
+    static let maxBackupBytes = 5 * 1024 * 1024
+    static let maxSources = 100
+    static let maxAliases = 5_000
+    static let maxIconBytes = 512 * 1024
+    static let maxNameLength = 120
+    static let maxAliasKeyLength = 300
+    static let maxAliasValueLength = 200
+    static let maxCacheTTLMinutes = 7 * 24 * 60
+
+    enum ValidationError: LocalizedError {
+        case fileTooLarge
+        case unsupportedSchema(Int)
+        case tooManySources(Int)
+        case tooManyAliases(Int)
+        case invalidSource(String)
+        case invalidAlias(String)
+        case invalidSettings(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .fileTooLarge:
+                return "备份文件过大（超过 5 MB）"
+            case .unsupportedSchema(let v):
+                return "不支持的备份版本：\(v)（当前支持 1–\(currentSchemaVersion)）"
+            case .tooManySources(let n):
+                return "备份包含过多软件源（\(n) 个，最多 \(maxSources) 个）"
+            case .tooManyAliases(let n):
+                return "备份包含过多别名（\(n) 条，最多 \(maxAliases) 条）"
+            case .invalidSource(let reason):
+                return "备份中的软件源无效：" + reason
+            case .invalidAlias(let reason):
+                return "备份中的别名数据无效：" + reason
+            case .invalidSettings(let reason):
+                return "备份中的设置项无效：" + reason
+            }
+        }
+    }
+
+    private static func hasControlCharacters(_ s: String) -> Bool {
+        s.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f }
+    }
+
+    private static func isValidNetdiskRepo(_ value: String) -> Bool {
+        let parts = value.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return false }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+        return parts.allSatisfy { !$0.isEmpty && $0.count <= 100 && $0.unicodeScalars.allSatisfy { allowed.contains($0) } }
+    }
+
+    /// 校验并返回可安全写入本机的规范化备份；任何不合法项都抛错，调用方不得部分导入。
+    static func validate(_ backup: PackageHubConfigBackup) throws -> PackageHubConfigBackup {
+        guard backup.schemaVersion >= 1 && backup.schemaVersion <= currentSchemaVersion else {
+            throw ValidationError.unsupportedSchema(backup.schemaVersion)
+        }
+        guard backup.sources.count <= maxSources else {
+            throw ValidationError.tooManySources(backup.sources.count)
+        }
+        guard backup.aliases.count <= maxAliases else {
+            throw ValidationError.tooManyAliases(backup.aliases.count)
+        }
+
+        var seenPaths: Set<String> = []
+        var normalizedSources: [RepoSource] = []
+        for (idx, var source) in backup.sources.enumerated() {
+            guard UUID(uuidString: source.id) != nil else {
+                throw ValidationError.invalidSource("第 \(idx + 1) 个软件源的 ID 不是有效 UUID")
+            }
+            let name = source.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, name.count <= maxNameLength, !hasControlCharacters(name) else {
+                throw ValidationError.invalidSource("第 \(idx + 1) 个软件源名称无效")
+            }
+            let base = source.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let secure = SourceService.validatedSecureBase(base) else {
+                throw ValidationError.invalidSource("第 \(idx + 1) 个软件源地址不是有效的 HTTPS 地址")
+            }
+            guard seenPaths.insert(secure.lowercased()).inserted else {
+                throw ValidationError.invalidSource("包含重复的软件源地址：\(secure)")
+            }
+            if let icon = source.iconData, icon.count > maxIconBytes {
+                throw ValidationError.invalidSource("第 \(idx + 1) 个软件源的图标数据过大")
+            }
+            source.label = name
+            source.baseUrl = secure
+            normalizedSources.append(source)
+        }
+
+        for (key, value) in backup.aliases {
+            guard !key.isEmpty, key.count <= maxAliasKeyLength, !hasControlCharacters(key),
+                  !value.isEmpty, value.count <= maxAliasValueLength, !hasControlCharacters(value) else {
+                throw ValidationError.invalidAlias("包含超长或含控制字符的别名键值")
+            }
+        }
+
+        let raw = backup.settings
+        guard ["dark", "light", "system"].contains(raw.appearanceMode) else {
+            throw ValidationError.invalidSettings("外观模式不受支持")
+        }
+        guard raw.cacheTTLMinutes >= 1, raw.cacheTTLMinutes <= maxCacheTTLMinutes else {
+            throw ValidationError.invalidSettings("缓存时间超出 1–\(maxCacheTTLMinutes) 分钟范围")
+        }
+        if let repo = raw.netdiskRepo, !repo.isEmpty, !isValidNetdiskRepo(repo) {
+            throw ValidationError.invalidSettings("默认网盘仓库名格式无效")
+        }
+        var settings = raw
+        if let prefix = raw.githubProxyPrefix, !prefix.isEmpty {
+            guard let normalized = GitHubDownloadProxyConfig.normalizedPrefix(prefix) else {
+                throw ValidationError.invalidSettings("下载加速前缀无效（仅支持 HTTPS，且不能包含查询参数或账号信息）")
+            }
+            settings.githubProxyPrefix = normalized
+        } else if raw.githubProxyEnabled == true {
+            throw ValidationError.invalidSettings("开启了下载加速但未提供有效的 HTTPS 前缀")
+        }
+        if let mode = raw.netdiskRepo, mode.isEmpty { settings.netdiskRepo = nil }
+
+        return PackageHubConfigBackup(
+            schemaVersion: currentSchemaVersion,
+            exportedAt: backup.exportedAt,
+            sources: normalizedSources,
+            aliases: backup.aliases,
+            settings: settings
+        )
+    }
 }
 
 struct RateLimitInfo: Equatable {

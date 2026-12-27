@@ -144,7 +144,7 @@ struct SettingsView: View {
                     Button("退出登录", role: .destructive) { auth.logout() }
                     Button("取消", role: .cancel) {}
                 case .importBackup:
-                    Button("覆盖当前配置", role: .destructive) { applyImportBackup() }
+                    Button("覆盖当前配置", role: .destructive) { confirmImportBackup() }
                     Button("取消", role: .cancel) { pendingImport = nil }
                 }
             } message: { dialog in
@@ -152,7 +152,7 @@ struct SettingsView: View {
                 case .logout:
                     Text("会删除 Keychain 里的令牌并清空元数据缓存")
                 case .importBackup:
-                    Text("将用备份替换当前软件源列表、包别名和本地设置，不会退出 GitHub 登录。")
+                    Text(importSummary(pendingImport))
                 }
             }
         }
@@ -177,7 +177,7 @@ struct SettingsView: View {
     private var accountSection: some View {
         settingsCard(
             "GitHub 账号",
-            footer: "项目管理里的源码 zip 上传（Actions 自动解压）需要 workflow 权限，删除项目需要 delete_repo 权限。旧登录如果提示权限不足，退出登录后重新登录即可授予新权限。"
+            footer: "登录申请的 OAuth 范围为 repo / workflow / delete_repo：源码 zip 自动解压需要 workflow，删除项目需要 delete_repo。旧登录如果提示权限不足，退出登录后重新登录即可授予新权限。"
         ) {
             profileRow
             rowDivider()
@@ -254,7 +254,7 @@ struct SettingsView: View {
     private var downloadSection: some View {
         settingsCard(
             "下载行为",
-            footer: "ipa 下载后弹出系统分享面板，选择 TrollStore 即可安装。不再依赖 apple-magnifier://，避免误跳到系统放大镜或被持久化助手接管。公开仓库的 Release 附件和源码 ZIP 会优先走 GitHub 加速前缀（只拼接原始链接，不会把 GitHub Token 发给第三方）；代理失败或文件大小不一致会自动回退官方直连。私有仓库始终直连官方 API。"
+            footer: "ipa 下载后弹出系统分享面板，选择 TrollStore 安装，不再依赖 apple-magnifier://。自动安装/自动分享前强制校验 SHA256（即使关闭下方预校验开关也不会绕过）；校验不匹配、缺少期望摘要或失败时只提示并阻断自动流程。加速前缀默认关闭：开启后仅公开仓库的 Release 附件和源码 ZIP 优先走 HTTPS 加速前缀（只拼接原始链接，不会把 GitHub Token 发给第三方）；失败会自动回退官方直连，私有仓库始终直连官方 API。"
         ) {
             toggleRow(icon: "checkmark.seal", title: "下载后自动校验 SHA256", isOn: $settings.autoVerify)
             rowDivider()
@@ -317,11 +317,11 @@ struct SettingsView: View {
                     .foregroundColor(.green)
                     .lineLimit(1)
             } else {
-                Label("前缀格式无效，当前公开仓库也会直接走官方直连", systemImage: "exclamationmark.triangle.fill")
+                Label("前缀格式无效（仅支持 HTTPS，不能含账号信息或查询参数）；公开仓库将直接走官方直连", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption2)
                     .foregroundColor(.orange)
             }
-            Text("把 https:// 前缀拼在 https://github.com/... 原链接前面；可填写任意同类前缀代理。")
+            Text("把 HTTPS 前缀拼在 https://github.com/... 原链接前面；仅允许 https://，且不允许带账号信息、query 或 fragment。")
                 .font(.caption2)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -389,7 +389,7 @@ struct SettingsView: View {
     private var backupSection: some View {
         settingsCard(
             "备份与恢复",
-            footer: "备份文件是 JSON，包含软件源列表（含图标）、包别名以及外观/缓存/下载/日志设置，不包含 GitHub 登录令牌。当前仓库只有 Android 的 APK，没有 Android 工程源码可备份；之后找到 Android 工程建议推送到私有仓库。"
+            footer: "备份文件是 JSON（schemaVersion 2），包含软件源列表（仅 HTTPS、最多 100 个）、包别名（最多 5000 条）以及外观/缓存/下载/日志/加速前缀/应用锁设置，不包含 GitHub 登录令牌。导入同时兼容 v1/v2：先校验文件大小（≤5 MB）和全部字段，再弹出确认覆盖；修改应用锁设置前还会要求本地身份验证。"
         ) {
             actionRow(icon: "square.and.arrow.up", title: "导出配置备份", trailingText: "JSON") {
                 exportConfig()
@@ -462,7 +462,7 @@ struct SettingsView: View {
     private var logSection: some View {
         settingsCard(
             "日志",
-            footer: "关闭后不再写入新日志（已有日志仍可查看 / 导出），可随时重新开启。"
+            footer: "关闭后不再写入新日志（已有日志仍可查看 / 导出）。日志文件超过约 1.5 MB 会自动轮转为 app.log.1（仅保留一份旧日志），日志页右上角可导出或清空。"
         ) {
             toggleRow(icon: "doc.text", title: "记录运行日志", isOn: $settings.loggingEnabled)
             rowDivider()
@@ -675,6 +675,20 @@ struct SettingsView: View {
         }
     }
 
+    private func importSummary(_ backup: PackageHubConfigBackup?) -> String {
+        guard let b = backup else {
+            return "将用备份替换当前软件源列表、包别名和本地设置，不会退出 GitHub 登录。"
+        }
+        let proxyDesc: String
+        if b.settings.githubProxyEnabled == true {
+            proxyDesc = "开启（\(b.settings.githubProxyPrefix ?? "默认")）"
+        } else {
+            proxyDesc = "关闭"
+        }
+        let lockDesc = b.settings.appLockEnabled == true ? "开启" : "关闭"
+        return "备份包含 \(b.sources.count) 个软件源、\(b.aliases.count) 条包别名；加速前缀：\(proxyDesc)，应用锁：\(lockDesc)。将覆盖当前软件源列表、包别名和本地设置（schema v\(b.schemaVersion)），不会退出 GitHub 登录。"
+    }
+
     private func exportConfig() {
         backupError = nil
         backupStatus = nil
@@ -684,7 +698,7 @@ struct SettingsView: View {
         let fileName = "PackageHub-配置备份-\(fmt.string(from: Date())).json"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
         let payload = PackageHubConfigBackup(
-            schemaVersion: 1,
+            schemaVersion: PackageHubBackupValidator.currentSchemaVersion,
             exportedAt: Date(),
             sources: SourcesStore.shared.sources,
             aliases: PackageAliasStore.shared.aliases,
@@ -696,7 +710,10 @@ struct SettingsView: View {
                 autoOpenIPA: settings.autoOpenIPA,
                 autoShareDeb: settings.autoShareDeb,
                 loggingEnabled: settings.loggingEnabled,
-                netdiskRepo: UserDefaults.standard.string(forKey: "netdisk_repo")
+                netdiskRepo: UserDefaults.standard.string(forKey: "netdisk_repo"),
+                githubProxyEnabled: settings.githubProxyEnabled,
+                githubProxyPrefix: settings.githubProxyPrefix,
+                appLockEnabled: settings.appLockEnabled
             )
         )
         do {
@@ -706,7 +723,7 @@ struct SettingsView: View {
             let data = try encoder.encode(payload)
             try data.write(to: url, options: .atomic)
             backupShareItem = ShareSheetItem(url: url)
-            backupStatus = "已生成备份：\(payload.sources.count) 个软件源、\(payload.aliases.count) 条包别名"
+            backupStatus = "已生成备份：\(payload.sources.count) 个软件源、\(payload.aliases.count) 条包别名（schema v\(payload.schemaVersion)）"
             LogStore.shared.info("已导出配置备份: \(fileName)")
         } catch {
             backupError = "生成备份失败：\(error.localizedDescription)"
@@ -721,23 +738,61 @@ struct SettingsView: View {
             guard let url = urls.first else { return }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            // 先看文件属性限制大小，再读入内存；避免超大 JSON 造成内存峰值。
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            let fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            guard fileSize > 0 else {
+                backupError = "导入失败：备份文件为空"
+                return
+            }
+            guard fileSize <= Int64(PackageHubBackupValidator.maxBackupBytes) else {
+                backupError = "导入失败：" + (PackageHubBackupValidator.ValidationError.fileTooLarge.errorDescription ?? "备份文件过大")
+                return
+            }
             let data = try Data(contentsOf: url)
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
-            let backup = try decoder.decode(PackageHubConfigBackup.self, from: data)
-            guard backup.schemaVersion == 1 else {
-                backupError = "备份版本不支持（schemaVersion=\(backup.schemaVersion)）"
-                return
-            }
+            let decoded = try decoder.decode(PackageHubConfigBackup.self, from: data)
+            let backup = try PackageHubBackupValidator.validate(decoded)
             pendingImport = backup
             activeDialog = .importBackup
+        } catch let validation as PackageHubBackupValidator.ValidationError {
+            backupError = "导入失败：" + (validation.errorDescription ?? "备份校验失败")
         } catch {
             backupError = "导入失败：\(error.localizedDescription)"
         }
     }
 
-    private func applyImportBackup() {
+    /// 导入确认后若会改变应用锁状态，先要求一次本地设备鉴权；未设置锁屏密码时不会悄悄关闭现有应用锁。
+    private func confirmImportBackup() {
         guard let backup = pendingImport else { return }
+        let importedLock = backup.settings.appLockEnabled ?? settings.appLockEnabled
+        let lockChanges = importedLock != settings.appLockEnabled
+        if lockChanges {
+            guard AppLockAuth.canAuthenticate() else {
+                if settings.appLockEnabled {
+                    backupError = "导入会关闭应用锁，但当前设备无法完成身份验证，已取消导入"
+                } else {
+                    applyImportBackup(allowEnableAppLock: false)
+                }
+                return
+            }
+            Task { @MainActor in
+                let (success, message) = await AppLockAuth.authenticateAsync(reason: "验证身份以导入备份并修改应用锁设置")
+                if success {
+                    applyImportBackup(allowEnableAppLock: true)
+                } else if let message = message {
+                    backupError = message
+                }
+            }
+        } else {
+            applyImportBackup(allowEnableAppLock: true)
+        }
+    }
+
+    private func applyImportBackup(allowEnableAppLock: Bool) {
+        guard let backup = pendingImport else { return }
+        var notes: [String] = []
         SourcesStore.shared.replaceAll(backup.sources)
         PackageAliasStore.shared.replaceAll(backup.aliases)
         settings.appearanceMode = AppAppearanceMode(rawValue: backup.settings.appearanceMode) ?? .dark
@@ -747,14 +802,31 @@ struct SettingsView: View {
         settings.autoOpenIPA = backup.settings.autoOpenIPA
         settings.autoShareDeb = backup.settings.autoShareDeb
         settings.loggingEnabled = backup.settings.loggingEnabled
+        // v1 备份没有代理/应用锁字段：缺失时保留本机当前值，避免旧备份意外重置安全或网络设置。
+        if let proxyEnabled = backup.settings.githubProxyEnabled {
+            settings.githubProxyEnabled = proxyEnabled
+        }
+        if let prefix = backup.settings.githubProxyPrefix, !prefix.isEmpty {
+            settings.githubProxyPrefix = prefix
+            proxyPrefix = prefix
+        }
+        if let lock = backup.settings.appLockEnabled {
+            if !lock {
+                settings.appLockEnabled = false
+            } else if allowEnableAppLock && AppLockAuth.canAuthenticate() {
+                settings.appLockEnabled = true
+            } else if !settings.appLockEnabled {
+                notes.append("设备未设置锁屏密码，未开启应用锁")
+            }
+        }
         if let repo = backup.settings.netdiskRepo, !repo.isEmpty {
             UserDefaults.standard.set(repo, forKey: "netdisk_repo")
         } else {
             UserDefaults.standard.removeObject(forKey: "netdisk_repo")
         }
         pendingImport = nil
-        backupStatus = "已恢复 \(backup.sources.count) 个软件源、\(backup.aliases.count) 条包别名及本地设置"
-        LogStore.shared.info("已导入配置备份: \(backup.sources.count) 个软件源")
+        backupStatus = "已恢复 \(backup.sources.count) 个软件源、\(backup.aliases.count) 条包别名及本地设置" + (notes.isEmpty ? "" : "（\(notes.joined(separator: "；"))）")
+        LogStore.shared.info("已导入配置备份: \(backup.sources.count) 个软件源，schema v\(backup.schemaVersion)")
     }
 
     // MARK: - 账号信息
@@ -974,6 +1046,7 @@ struct LogView: View {
     @EnvironmentObject var settings: AppSettings
     @ObservedObject var store = LogStore.shared
     @State private var shareItem: ShareSheetItem?
+    @State private var showClearConfirm = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1018,16 +1091,29 @@ struct LogView: View {
         .navigationTitle("日志")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
                 Button {
                     shareItem = ShareSheetItem(url: LogStore.shared.exportURL)
                 } label: {
                     Image(systemName: "square.and.arrow.up")
                 }
+                Button(role: .destructive) {
+                    showClearConfirm = true
+                } label: {
+                    Image(systemName: "trash")
+                }
             }
         }
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
+        }
+        .confirmationDialog("清空全部日志？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+            Button("清空日志", role: .destructive) {
+                LogStore.shared.clear()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会清空当前 app.log 和轮转日志 app.log.1，不能恢复。")
         }
     }
 }
@@ -1135,6 +1221,8 @@ struct DownloadedFileRow: View {
     let item: DownloadedFileItem
     @ObservedObject var dm: DownloadManager
     var onShare: (URL) -> Void
+    @State private var pendingShareURL: URL?
+    @State private var shareGateMessage: String?
 
     private var url: URL { CacheStore.shared.documents.appendingPathComponent(item.relativePath) }
     private var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
@@ -1198,7 +1286,7 @@ struct DownloadedFileRow: View {
                     .buttonStyle(.borderless)
 
                     Button {
-                        onShare(url)
+                        requestShare()
                     } label: {
                         Image(systemName: "square.and.arrow.up")
                     }
@@ -1213,5 +1301,43 @@ struct DownloadedFileRow: View {
             }
         }
         .padding(.vertical, 3)
+        .alert("文件校验提示", isPresented: Binding(
+            get: { shareGateMessage != nil },
+            set: { if !$0 { shareGateMessage = nil; pendingShareURL = nil } }
+        )) {
+            if let target = pendingShareURL {
+                Button("仍然分享", role: .destructive) {
+                    shareGateMessage = nil
+                    pendingShareURL = nil
+                    onShare(target)
+                }
+            }
+            Button("取消", role: .cancel) {
+                shareGateMessage = nil
+                pendingShareURL = nil
+            }
+        } message: {
+            Text(shareGateMessage ?? "")
+        }
+    }
+
+    /// 已下载文件列表没有保存下载来源的期望 SHA256：即使算出哈希也只能按“未校验”处理，必须用户确认后才能分享。
+    private func requestShare() {
+        Task { @MainActor in
+            let state = await dm.verifyResult(key: item.id, expected: nil)
+            switch state {
+            case .verified:
+                onShare(url)
+            case .hashed(let hash):
+                pendingShareURL = url
+                shareGateMessage = "已计算 SHA256（\(Fmt.shortHash(hash))），但下载索引没有保存期望摘要，无法确认完整性。仍要分享吗？"
+            case .mismatch(let exp, let actual):
+                pendingShareURL = url
+                shareGateMessage = "SHA256 校验不匹配（期望 \(Fmt.shortHash(exp))，实际 \(Fmt.shortHash(actual))）。仍要分享吗？"
+            case .failed(let message):
+                pendingShareURL = url
+                shareGateMessage = "SHA256 校验失败：\(message)。仍要分享吗？"
+            }
+        }
     }
 }

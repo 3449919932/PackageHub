@@ -4,6 +4,8 @@ import CryptoKit
 
 enum SourceError: LocalizedError {
     case badURL
+    case insecure
+    case tooLarge
     case notFound
     case parseFailed
     case http(Int)
@@ -12,6 +14,10 @@ enum SourceError: LocalizedError {
         switch self {
         case .badURL:
             return "源地址无效"
+        case .insecure:
+            return "仅支持 HTTPS 软件源地址（明文 HTTP 会被拒绝）"
+        case .tooLarge:
+            return "源索引数据过大，已中止加载"
         case .notFound:
             return "找不到 Packages 或 Packages.gz（404）"
         case .parseFailed:
@@ -23,20 +29,25 @@ enum SourceError: LocalizedError {
 }
 
 enum SourceParser {
-    static func parse(_ text: String) -> [SourcePackage] {
+    /// 单个源索引最多解析的包数量，防止恶意/异常索引耗尽内存与 UI。
+    static let maxPackages = 10_000
+
+    static func parse(_ text: String, maxPackages: Int = SourceParser.maxPackages) -> [SourcePackage] {
         var packages: [SourcePackage] = []
+        let limit = max(1, maxPackages)
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
         var blockLines: [String] = []
 
         for rawLine in normalized.components(separatedBy: "\n") {
+            if packages.count >= limit { break }
             if rawLine.trimmingCharacters(in: .whitespaces).isEmpty {
-                if let pkg = parseBlock(blockLines) { packages.append(pkg) }
+                if packages.count < limit, let pkg = parseBlock(blockLines) { packages.append(pkg) }
                 blockLines.removeAll()
             } else {
                 blockLines.append(rawLine)
             }
         }
-        if let pkg = parseBlock(blockLines) { packages.append(pkg) }
+        if packages.count < limit, let pkg = parseBlock(blockLines) { packages.append(pkg) }
         return packages
     }
 
@@ -78,8 +89,9 @@ enum SourceParser {
 }
 
 /// 支持 gzip 容器（Packages.gz）。用 zlib 的 inflateInit2(windowBits = 15 + 16) 自动识别 gzip 头。
-func gunzip(_ input: Data) -> Data? {
-    guard !input.isEmpty else { return nil }
+/// 解压输出有硬上限（默认 16 MB），超过立即中止，避免压缩炸弹耗尽内存。
+func gunzip(_ input: Data, maxOutputBytes: Int = SourceService.maxIndexTextBytes) -> Data? {
+    guard !input.isEmpty, input.count <= Int(UInt32.max), maxOutputBytes > 0 else { return nil }
     var stream = z_stream()
     let initStatus = inflateInit2_(&stream, 15 + 16, zlibVersion(), Int32(MemoryLayout<z_stream>.size))
     guard initStatus == Z_OK else { return nil }
@@ -103,6 +115,7 @@ func gunzip(_ input: Data) -> Data? {
             }
             let produced = chunkSize - Int(stream.avail_out)
             if produced > 0 {
+                if output.count > maxOutputBytes - produced { return false }
                 output.append(contentsOf: chunk[0..<produced])
             }
             if rc == Z_STREAM_END { return true }
@@ -138,6 +151,7 @@ enum SourceRepoContent {
 
     /// gzip 压缩（windowBits = 15 + 16 输出 gzip 容器）
     static func gzip(_ input: Data) -> Data? {
+        guard input.count <= Int(UInt32.max) else { return nil }
         var stream = z_stream()
         let initStatus = deflateInit2_(
             &stream,

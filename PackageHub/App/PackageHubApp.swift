@@ -5,6 +5,7 @@ import LocalAuthentication
 
 @main
 struct PackageHubApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var auth = AuthManager()
     @StateObject private var settings = AppSettings()
     @StateObject private var rateLimit = RateLimitCenter.shared
@@ -56,6 +57,20 @@ struct PackageHubApp: App {
     }
 }
 
+/// 承接应用被后台唤醒时的 URLSession 事件（网盘后台上传完成），把系统 completionHandler 交给上传器。
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        BackgroundReleaseUploader.shared.handleBackgroundEvents(
+            identifier: identifier,
+            completionHandler: completionHandler
+        )
+    }
+}
+
 extension Bundle {
     var shortVersion: String {
         (infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
@@ -78,6 +93,8 @@ struct RootView: View {
 
     @State private var locked = false
     @State private var didCompleteInitialLockCheck = false
+    /// 应用非活跃（切到多任务界面、控制中心、进入后台前）时盖住界面内容，避免系统快照泄露。
+    @State private var privacyShieldVisible = false
 
     var body: some View {
         ZStack {
@@ -98,16 +115,26 @@ struct RootView: View {
 
             if settings.appLockEnabled && locked && auth.isLoggedIn {
                 AppLockView {
-                    withAnimation(.easeInOut(duration: 0.2)) { locked = false }
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        locked = false
+                        privacyShieldVisible = false
+                    }
                 }
                 .transition(.opacity)
                 .zIndex(999)
+            } else if settings.appLockEnabled && auth.isLoggedIn && privacyShieldVisible {
+                PrivacyShieldView()
+                    .transition(.opacity)
+                    .zIndex(998)
             }
         }
         .preferredColorScheme(settings.appearanceMode.colorScheme)
         .accentColor(GlassTheme.accent)
         .task { await auth.restoreSession() }
         .onAppear {
+            if scenePhase != .active, settings.appLockEnabled, auth.isLoggedIn {
+                privacyShieldVisible = true
+            }
             if !auth.isRestoring && !didCompleteInitialLockCheck {
                 didCompleteInitialLockCheck = true
                 if settings.appLockEnabled && auth.isLoggedIn { locked = true }
@@ -119,14 +146,55 @@ struct RootView: View {
             if settings.appLockEnabled && auth.isLoggedIn { locked = true }
         }
         .onChange(of: scenePhase) { phase in
-            // 从后台回来重新上锁；Face ID 弹窗只触发 inactive，不会反复上锁。
-            if phase == .background, settings.appLockEnabled, auth.isLoggedIn {
-                locked = true
+            switch phase {
+            case .active:
+                privacyShieldVisible = false
+            case .inactive:
+                // 控制中心、多任务卡片、系统权限弹窗等瞬间先盖住内容；此时不强制上锁。
+                if settings.appLockEnabled && auth.isLoggedIn {
+                    privacyShieldVisible = true
+                }
+            case .background:
+                if settings.appLockEnabled && auth.isLoggedIn {
+                    privacyShieldVisible = true
+                    locked = true
+                }
+            @unknown default:
+                break
             }
         }
         .onChange(of: settings.appLockEnabled) { enabled in
-            if !enabled { locked = false }
+            if !enabled {
+                locked = false
+                privacyShieldVisible = false
+            } else if auth.isLoggedIn && scenePhase != .active {
+                privacyShieldVisible = true
+            }
         }
+        .onChange(of: auth.isLoggedIn) { loggedIn in
+            if !loggedIn {
+                locked = false
+                privacyShieldVisible = false
+            }
+        }
+    }
+}
+
+/// 隐私遮罩：不含任何用户内容，纯系统背景色 + 锁图标，阻止系统应用切换器快照拍到界面。
+struct PrivacyShieldView: View {
+    var body: some View {
+        ZStack {
+            Color(.systemBackground).ignoresSafeArea()
+            VStack(spacing: 14) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 40, weight: .semibold))
+                    .foregroundColor(GlassTheme.accent)
+                Text("PackageHub")
+                    .font(.headline)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -161,6 +229,15 @@ enum AppLockAuth {
                         completion(false, "验证未通过，请重试")
                     }
                 }
+            }
+        }
+    }
+
+    /// 异步包装：用于删除仓库、修改仓库可见性等高风险操作前的本地二次鉴权。
+    static func authenticateAsync(reason: String) async -> (Bool, String?) {
+        await withCheckedContinuation { continuation in
+            authenticate(reason: reason) { success, message in
+                continuation.resume(returning: (success, message))
             }
         }
     }
@@ -256,6 +333,8 @@ struct MainTabView: View {
     @EnvironmentObject var update: AppUpdateChecker
     @ObservedObject var dm = DownloadManager.shared
     @State private var shareItem: ShareSheetItem?
+    @State private var completionAlert: String?
+    @State private var processingCompletion = false
 
     var body: some View {
         TabView {
@@ -271,29 +350,79 @@ struct MainTabView: View {
         }
         .preferredColorScheme(settings.appearanceMode.colorScheme)
         .accentColor(GlassTheme.accent)
-        .sheet(item: $shareItem) { item in
+        .sheet(item: $shareItem, onDismiss: { processNextCompletion() }) { item in
             ShareSheet(items: [item.url])
         }
+        .alert("下载校验提示", isPresented: Binding(
+            get: { completionAlert != nil },
+            set: { if !$0 { completionAlert = nil } }
+        )) {
+            Button("知道了") {
+                completionAlert = nil
+                processNextCompletion()
+            }
+        } message: {
+            Text(completionAlert ?? "")
+        }
         .task { await update.check(token: auth.token) }
-        .onChange(of: dm.completion?.id) { _ in
-            guard let event = dm.completion else { return }
-            handleCompletion(event)
+        .onAppear { processNextCompletion() }
+        .onChange(of: dm.completionQueue.count) { _ in
+            processNextCompletion()
         }
     }
 
-    private func handleCompletion(_ event: DownloadCompletion) {
-        if settings.autoVerify {
-            dm.verify(key: event.key, expected: event.expectedSHA256)
+    /// 逐个消费有界完成队列：自动安装/分享前必须等待 SHA256 校验通过。
+    /// 校验不匹配、缺少期望摘要或校验失败时绝不弹出分享面板，只提示用户并阻断自动流程。
+    @MainActor
+    private func processNextCompletion() {
+        guard !processingCompletion, shareItem == nil, completionAlert == nil else { return }
+        guard let event = dm.completionQueue.first else { return }
+
+        // 不再走 apple-magnifier://（可能被系统放大镜或 TrollStore 持久化助手接管），
+        // 直接分享本地文件，在分享面板里选 TrollStore / Sileo。
+        let wantsAuto: Bool
+        switch event.kind {
+        case .ipa: wantsAuto = settings.autoOpenIPA
+        case .deb: wantsAuto = settings.autoShareDeb
+        case .other: wantsAuto = false
         }
-        if event.kind == .ipa {
-            guard settings.autoOpenIPA else { return }
-            // 不再走 apple-magnifier://（可能被系统放大镜或 TrollStore 持久化助手接管），
-            // 直接分享本地 IPA，在分享面板里选 TrollStore 安装。
-            shareItem = ShareSheetItem(url: event.localURL)
-            LogStore.shared.info("下载完成，已弹出分享面板交给 TrollStore 安装: \(event.localURL.lastPathComponent)")
-        } else if event.kind == .deb {
-            if settings.autoShareDeb {
+
+        if !wantsAuto {
+            dm.consumeCompletion(id: event.id)
+            if settings.autoVerify {
+                let key = event.key
+                let expected = event.expectedSHA256
+                Task { _ = await dm.verifyResult(key: key, expected: expected) }
+            }
+            processNextCompletion()
+            return
+        }
+
+        processingCompletion = true
+        let key = event.key
+        let expected = event.expectedSHA256
+        Task { @MainActor in
+            // 自动安装/自动分享是强制校验门禁：即使关闭 autoVerify 也不会绕过。
+            let state = await dm.verifyResult(key: key, expected: expected)
+            processingCompletion = false
+            dm.consumeCompletion(id: event.id)
+            switch state {
+            case .verified:
                 shareItem = ShareSheetItem(url: event.localURL)
+                if event.kind == .ipa {
+                    LogStore.shared.info("下载校验通过，已弹出分享面板交给 TrollStore 安装: \(event.localURL.lastPathComponent)")
+                } else if event.kind == .deb {
+                    LogStore.shared.info("下载校验通过，已弹出分享面板交给 Sileo/系统分享: \(event.localURL.lastPathComponent)")
+                }
+            case .mismatch(let exp, let actual):
+                completionAlert = "文件已下载，但 SHA256 校验不匹配（期望 \(Fmt.shortHash(exp))，实际 \(Fmt.shortHash(actual))）。已取消自动安装/分享；请在文件列表中核对后手动处理。"
+                LogStore.shared.error("阻断自动安装/分享：SHA256 不匹配 [\(key)]")
+            case .hashed:
+                completionAlert = "文件已下载，但来源没有提供期望 SHA256，无法确认完整性。已取消自动安装/分享；可在对应列表或「设置 → 已下载文件」中手动确认分享。"
+                LogStore.shared.error("阻断自动安装/分享：缺少期望 SHA256 [\(key)]")
+            case .failed(let message):
+                completionAlert = "文件已下载，但 SHA256 校验失败：\(message)。已取消自动安装/分享。"
+                LogStore.shared.error("阻断自动安装/分享：校验失败 [\(key)] \(message)")
             }
         }
     }

@@ -10,7 +10,7 @@ final class CacheStore {
     let sourcesRoot: URL
 
     /// 清空元数据缓存时保留的文件（日志、下载索引、软件源配置）
-    private let keepFiles: Set<String> = ["app.log", "download_index.json", "download_pending.json", "sources.json", "source_deletion_history.json", "source_pending_deletions.json", "opensource_search_history.json", "opensource_favorites.json"]
+    private let keepFiles: Set<String> = ["app.log", "app.log.1", "download_index.json", "download_pending.json", "sources.json", "source_deletion_history.json", "source_pending_deletions.json", "package_aliases.json", "opensource_search_history.json", "opensource_favorites.json"]
 
     private init() {
         documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -89,6 +89,10 @@ final class CacheStore {
         let parts = name.components(separatedBy: allowed.inverted).filter { !$0.isEmpty }
         let joined = parts.joined(separator: "_")
         let trimmed = joined.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "file" : String(trimmed.prefix(120))
+        if trimmed.isEmpty { return "file" }
+        // "." 和 ".." 在拼接路径时会指向目录本身/父目录，必须替换成安全文件名。
+        if trimmed == "." || trimmed == ".." { return "file" }
+        let clipped = String(trimmed.prefix(120))
+        return (clipped == "." || clipped == ".." || clipped.isEmpty) ? "file" : clipped
     }
 }
