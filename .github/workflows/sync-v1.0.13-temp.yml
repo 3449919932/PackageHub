@@ -15,12 +15,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Download and extract source changes
+      - name: Extract source changes
         run: |
           set -euo pipefail
-          curl -fsSL -m 120 -o /tmp/pkg-v1.0.13-src.tar.gz "https://aka.doubaocdn.com/s/ANnWjqiDbA"
-          tar -tzf /tmp/pkg-v1.0.13-src.tar.gz
-          tar -xzf /tmp/pkg-v1.0.13-src.tar.gz -C .
+          test -f PackageHub-iOS-v1.0.13-src.tar.gz
+          tar -tzf PackageHub-iOS-v1.0.13-src.tar.gz
+          tar -xzf PackageHub-iOS-v1.0.13-src.tar.gz -C .
+          rm -f PackageHub-iOS-v1.0.13-src.tar.gz
       - name: Commit and push source changes
         run: |
           set -euo pipefail
