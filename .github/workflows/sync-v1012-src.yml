@@ -1,0 +1,33 @@
+name: sync-v1012-src
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sync-v1012-src.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download v1.0.12 source archive
+        run: curl -L --fail --retry 3 -o /tmp/packagehub-v1012-src.tar.gz "https://aka.doubaocdn.com/s/6hBT2ET6UM"
+      - name: Extract into repository
+        run: tar -xzf /tmp/packagehub-v1012-src.tar.gz -C .
+      - name: Commit and push remediation
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PackageHub/Views/RepoListView.swift PackageHub/Services/GitHubAPI.swift PackageHub/App/PackageHubApp.swift PackageHub/Views/RepoDetailView.swift PackageHub/Views/SourceViews.swift PackageHub/Services/SourceStores.swift PackageHub/Views/SettingsView.swift PackageHub.xcodeproj/project.pbxproj
+          if git diff --cached --quiet; then
+            echo "no changes"
+            exit 0
+          fi
+          git commit -m "fix(ios): complete v1.0.12 audit remediation"
+          git push origin main
