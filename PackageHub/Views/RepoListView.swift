@@ -64,6 +64,17 @@ struct RepoListView: View {
                         }
                         .buttonStyle(NetdiskPressStyle())
 
+                        NavigationLink(destination: GitHubStarredView()) {
+                            RepoGroupCard(
+                                title: "我的 GitHub Star",
+                                subtitle: "账号标星的开源项目，可直接取消 Star",
+                                icon: "star.circle.fill",
+                                count: nil,
+                                tint: .purple
+                            )
+                        }
+                        .buttonStyle(NetdiskPressStyle())
+
                         if repos.isEmpty && (loading || !loaded) {
                             loadingCard
                         } else if repos.isEmpty && loaded {
@@ -392,7 +403,7 @@ struct RepoGroupCard: View {
     let title: String
     let subtitle: String
     let icon: String
-    let count: Int
+    let count: Int?
     let tint: Color
 
     var body: some View {
@@ -414,13 +425,15 @@ struct RepoGroupCard: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
-            Text("\(count)")
-                .font(.caption.weight(.bold))
-                .monospacedDigit()
-                .foregroundColor(tint)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(tint.opacity(0.12)))
+            if let count = count {
+                Text("\(count)")
+                    .font(.caption.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundColor(tint)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(tint.opacity(0.12)))
+            }
             Image(systemName: "chevron.right")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundColor(.secondary.opacity(0.45))
@@ -3403,6 +3416,169 @@ struct FavoriteReposView: View {
     }
 }
 
+struct GitHubStarredView: View {
+    @EnvironmentObject var auth: AuthManager
+    @State private var repos: [Repo] = []
+    @State private var nextPage: Int? = nil
+    @State private var loading = false
+    @State private var loadingMore = false
+    @State private var loaded = false
+    @State private var errorMessage: String?
+    @State private var actionError: String?
+    @State private var query = ""
+    @State private var removingIDs: Set<Int64> = []
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var filtered: [Repo] {
+        let q = trimmedQuery.lowercased()
+        guard !q.isEmpty else { return repos }
+        return repos.filter { repo in
+            repo.fullName.lowercased().contains(q)
+                || (repo.description ?? "").lowercased().contains(q)
+                || (repo.language ?? "").lowercased().contains(q)
+        }
+    }
+
+    var body: some View {
+        List {
+            if let err = errorMessage {
+                Section {
+                    Label(err, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundColor(.red)
+                    Button("重新加载") { Task { await loadFirstPage() } }
+                        .disabled(loading)
+                }
+            }
+
+            if loading && repos.isEmpty {
+                Section {
+                    HStack { Spacer(); ProgressView(); Spacer() }
+                }
+            } else if loaded && filtered.isEmpty {
+                Section {
+                    VStack(spacing: 8) {
+                        Image(systemName: trimmedQuery.isEmpty ? "star" : "magnifyingglass")
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundColor(.secondary.opacity(0.7))
+                        Text(trimmedQuery.isEmpty ? "还没有 Star 项目" : "没有匹配的 Star 项目")
+                            .font(.headline)
+                        Text(trimmedQuery.isEmpty ? "在开源项目详情页点「Star 到 GitHub 账号」，项目就会出现在这里。" : "换个关键词试试")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 22)
+                }
+            } else if !repos.isEmpty {
+                Section(
+                    header: Text(trimmedQuery.isEmpty ? "已加载 \(repos.count) 个 Star 项目" : "找到 \(filtered.count) 个项目"),
+                    footer: Text("左滑可以取消 Star，会直接更新 GitHub 账号。列表按 GitHub 返回的 Star 时间排序。")
+                ) {
+                    ForEach(filtered) { repo in
+                        NavigationLink(destination: PublicRepoDetailView(owner: repo.ownerName, repoName: repo.name)) {
+                            PublicRepoRow(repo: repo)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                Task { await unstar(repo) }
+                            } label: {
+                                Label("取消 Star", systemImage: "star.slash")
+                            }
+                            .disabled(removingIDs.contains(repo.id))
+                        }
+                    }
+
+                    if trimmedQuery.isEmpty, let page = nextPage {
+                        Button {
+                            Task { await loadMore(page) }
+                        } label: {
+                            HStack {
+                                Spacer()
+                                if loadingMore { ProgressView() } else { Text("加载更多（第 \(page) 页）") }
+                                Spacer()
+                            }
+                            .font(.footnote.weight(.semibold))
+                        }
+                        .disabled(loadingMore)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("我的 GitHub Star")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索已加载的 Star 项目")
+        .refreshable { await loadFirstPage() }
+        .task {
+            if !loaded { await loadFirstPage() }
+        }
+        .alert("取消 Star 失败", isPresented: Binding(
+            get: { actionError != nil },
+            set: { if !$0 { actionError = nil } }
+        )) {
+            Button("知道了") { actionError = nil }
+        } message: {
+            Text(actionError ?? "")
+        }
+    }
+
+    private func loadFirstPage() async {
+        guard let token = auth.token, !loading else { return }
+        loading = true
+        errorMessage = nil
+        defer { loading = false }
+        do {
+            let page = try await GitHubAPI(token: token).starredRepos(page: 1)
+            repos = page.items
+            nextPage = page.nextPage
+            loaded = true
+            LogStore.shared.info("加载 GitHub Star 列表：\(page.items.count) 个")
+        } catch APIError.unauthorized {
+            loaded = true
+            auth.handleUnauthorized()
+        } catch {
+            loaded = true
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func loadMore(_ page: Int) async {
+        guard let token = auth.token, !loadingMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        do {
+            let res = try await GitHubAPI(token: token).starredRepos(page: page)
+            let existing = Set(repos.map { $0.id })
+            repos.append(contentsOf: res.items.filter { !existing.contains($0.id) })
+            nextPage = res.nextPage
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            actionError = "加载更多失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func unstar(_ repo: Repo) async {
+        guard let token = auth.token, !removingIDs.contains(repo.id) else { return }
+        removingIDs.insert(repo.id)
+        defer { removingIDs.remove(repo.id) }
+        do {
+            try await GitHubAPI(token: token).setRepoStarred(owner: repo.ownerName, repo: repo.name, starred: false)
+            repos.removeAll { $0.id == repo.id }
+            LogStore.shared.info("取消 GitHub Star: \(repo.fullName)")
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            actionError = "取消 Star 失败：\(error.localizedDescription)"
+        }
+    }
+}
+
 struct PublicRepoRow: View {
     let repo: Repo
 
@@ -3469,6 +3645,10 @@ struct PublicRepoDetailView: View {
     @State private var copiedLink = false
     @State private var shareItem: ShareSheetItem?
     @State private var showReadme = false
+    @State private var isRepoStarred = false
+    @State private var starStateLoaded = false
+    @State private var starWorking = false
+    @State private var starError: String?
 
     private var visibleReleases: [Release] {
         if showAllReleases || releases.count <= 4 { return releases }
@@ -3530,6 +3710,14 @@ struct PublicRepoDetailView: View {
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
         }
+        .alert("GitHub Star 操作失败", isPresented: Binding(
+            get: { starError != nil },
+            set: { if !$0 { starError = nil } }
+        )) {
+            Button("知道了") { starError = nil }
+        } message: {
+            Text(starError ?? "")
+        }
     }
 
     private func repoHeaderSection(_ repo: Repo) -> some View {
@@ -3572,6 +3760,25 @@ struct PublicRepoDetailView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if starStateLoaded || starWorking {
+                Button {
+                    Task { await toggleGitHubStar(repo) }
+                } label: {
+                    HStack {
+                        Label(
+                            isRepoStarred ? "已在 GitHub Star（点按取消）" : "Star 到我的 GitHub 账号",
+                            systemImage: isRepoStarred ? "star.fill" : "star.circle"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(isRepoStarred ? .yellow : .accentColor)
+                        Spacer()
+                        if starWorking { ProgressView().scaleEffect(0.75) }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(starWorking)
+            }
             Button {
                 showReadme = true
             } label: {
@@ -3744,6 +3951,7 @@ struct PublicRepoDetailView: View {
             repo = r
             loadingRepo = false
             LogStore.shared.info("打开开源仓库: \(r.fullName)")
+            await loadGitHubStarState()
             await loadReadme(repo: r)
             await loadReleases(repo: r)
         } catch APIError.unauthorized {
@@ -3753,6 +3961,36 @@ struct PublicRepoDetailView: View {
             loadingRepo = false
             errorMessage = error.localizedDescription
             LogStore.shared.error("打开仓库失败 \(owner)/\(repoName): \(error.localizedDescription)")
+        }
+    }
+
+    private func loadGitHubStarState() async {
+        guard let token = auth.token else { return }
+        do {
+            isRepoStarred = try await GitHubAPI(token: token).isRepoStarred(owner: owner, repo: repoName)
+            starStateLoaded = true
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            // Star 状态只是附加信息，读取失败时不阻断 README / Release 展示。
+            starStateLoaded = false
+        }
+    }
+
+    private func toggleGitHubStar(_ repo: Repo) async {
+        guard let token = auth.token, !starWorking else { return }
+        starWorking = true
+        defer { starWorking = false }
+        let target = !isRepoStarred
+        do {
+            try await GitHubAPI(token: token).setRepoStarred(owner: repo.ownerName, repo: repo.name, starred: target)
+            isRepoStarred = target
+            starStateLoaded = true
+            LogStore.shared.info(target ? "Star GitHub 项目: \(repo.fullName)" : "取消 Star GitHub 项目: \(repo.fullName)")
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            starError = "\(target ? "Star" : "取消 Star") 失败：\(error.localizedDescription)"
         }
     }
 

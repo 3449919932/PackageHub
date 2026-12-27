@@ -402,6 +402,16 @@ struct GitHubAPI {
         return try decode(Repo.self, from: data)
     }
 
+    /// 修改仓库名称（保留描述等其他字段不变）。
+    func renameRepo(owner: String, repo: String, newName: String) async throws -> Repo {
+        guard var req = makeRequest("repos/\(owner)/\(repo)", method: "PATCH") else {
+            throw APIError.invalidResponse
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["name": newName])
+        let (data, _) = try await perform(req)
+        return try decode(Repo.self, from: data)
+    }
+
     /// 修改仓库公开 / 私有状态。
     func setRepoVisibility(owner: String, repo: String, isPrivate: Bool) async throws -> Repo {
         guard var req = makeRequest("repos/\(owner)/\(repo)", method: "PATCH") else {
@@ -711,6 +721,38 @@ struct GitHubAPI {
             nextPage: Self.nextPage(from: http.value(forHTTPHeaderField: "Link")),
             totalCount: res.totalCount
         )
+    }
+
+    /// 当前账号在 GitHub 上标星的项目（分页）。
+    func starredRepos(page: Int, perPage: Int = 100) async throws -> Page<Repo> {
+        let query = [
+            URLQueryItem(name: "per_page", value: "\(perPage)"),
+            URLQueryItem(name: "page", value: "\(page)")
+        ]
+        guard let req = makeRequest("user/starred", query: query) else { throw APIError.invalidResponse }
+        let (data, http) = try await perform(req)
+        let items = try decode([Repo].self, from: data)
+        return Page(items: items, nextPage: Self.nextPage(from: http.value(forHTTPHeaderField: "Link")))
+    }
+
+    /// 查询当前账号是否已 Star 某个仓库；未 Star 时 GitHub 返回 404。
+    func isRepoStarred(owner: String, repo: String) async throws -> Bool {
+        guard let req = makeRequest("user/starred/\(owner)/\(repo)") else { throw APIError.invalidResponse }
+        do {
+            _ = try await perform(req)
+            return true
+        } catch APIError.http(let status, _) where status == 404 {
+            return false
+        }
+    }
+
+    /// Star 或取消 Star，会直接修改当前 GitHub 账号的 Star 列表。
+    func setRepoStarred(owner: String, repo: String, starred: Bool) async throws {
+        guard var req = makeRequest("user/starred/\(owner)/\(repo)", method: starred ? "PUT" : "DELETE") else {
+            throw APIError.invalidResponse
+        }
+        if starred { req.httpBody = Data() }
+        _ = try await perform(req)
     }
 
     struct RepoTreeEntry: Decodable, Equatable {

@@ -38,6 +38,17 @@ struct Repo: Codable, Identifiable, Equatable, Hashable {
     }
 }
 
+enum RepoNameRules {
+    /// GitHub 仓库名只允许字母、数字和 - . _，且不能为空或为路径占位符。
+    static func normalized(_ raw: String) -> String? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.count <= 100, value != ".", value != ".." else { return nil }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._")
+        guard value.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
+        return value
+    }
+}
+
 enum PackageType: String, Codable {
     case deb
     case ipa

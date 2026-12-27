@@ -420,13 +420,6 @@ final class DownloadManager: NSObject, ObservableObject {
     func startReleaseAsset(asset: ReleaseAsset, repo: Repo, release: Release, token: String) -> String? {
         let key = "asset-\(asset.id)"
         if let st = states[key], st.phase == .downloading || st.phase == .paused { return key }
-        if asset.size > 0, !Self.hasEnoughDiskSpace(for: asset.size, factor: 2) {
-            let needed = Self.requiredDiskBytes(for: asset.size, factor: 2) ?? 0
-            let message = "可用磁盘空间不足（至少需要 \(Fmt.bytes(needed))）"
-            states[key] = DownloadState(phase: .failed(message))
-            LogStore.shared.error("下载前磁盘空间预检失败 \(asset.displayName): \(message)")
-            return key
-        }
         guard let url = URL(string: "https://api.github.com/repos/\(repo.fullName)/releases/assets/\(asset.id)") else { return nil }
 
         cancelJobArtifacts(key: key)
@@ -480,6 +473,15 @@ final class DownloadManager: NSObject, ObservableObject {
             expectedValidator: nil,
             directoryName: UUID().uuidString
         )
+        if asset.size > 0, !Self.hasEnoughDiskSpace(for: asset.size, factor: 2) {
+            let needed = Self.requiredDiskBytes(for: asset.size, factor: 2) ?? 0
+            let message = "可用磁盘空间不足（至少需要 \(Fmt.bytes(needed))）"
+            failedTasks[key] = FailedDownloadTask(manifest: manifest, message: message)
+            saveFailedTasks()
+            states[key] = DownloadState(phase: .failed(message))
+            LogStore.shared.error("下载前磁盘空间预检失败 \(asset.displayName): \(message)")
+            return key
+        }
         beginDownload(manifest: manifest)
         LogStore.shared.info("开始下载 \(pending.fileName) [\(key)]\(usingProxy ? " · 走加速前缀" : "")")
         return key
@@ -707,6 +709,13 @@ final class DownloadManager: NSObject, ObservableObject {
         LogStore.shared.info("已停止下载 \(name)")
     }
 
+    /// 失败任务重试时清空旧的 ETag / Last-Modified，允许远端更新后重新校验，而不是反复报版本变化。
+    static func retryManifest(from manifest: DownloadResumeManifest) -> DownloadResumeManifest {
+        var retry = manifest
+        retry.expectedValidator = nil
+        return retry
+    }
+
     func retryDownload(key: String) {
         guard let record = failedTasks[key] else { return }
         failedTasks[key] = nil
@@ -718,7 +727,7 @@ final class DownloadManager: NSObject, ObservableObject {
             totalBytes: max(0, record.manifest.total)
         )
         verifyStates[key] = nil
-        beginDownload(manifest: record.manifest)
+        beginDownload(manifest: Self.retryManifest(from: record.manifest))
         LogStore.shared.info("重试下载 \(record.manifest.pending.fileName)")
     }
 
@@ -870,12 +879,21 @@ final class DownloadManager: NSObject, ObservableObject {
         for (_, job) in jobs {
             job.cancelAndCleanup()
         }
+        let fm = FileManager.default
+        let docsRoot = CacheStore.shared.documents.standardizedFileURL
+        let docsPrefix = docsRoot.path.hasSuffix("/") ? docsRoot.path : docsRoot.path + "/"
+        for (_, rel) in index {
+            let url = docsRoot.appendingPathComponent(rel).standardizedFileURL
+            if url.path.hasPrefix(docsPrefix) {
+                try? fm.removeItem(at: url)
+            }
+        }
         jobs.removeAll()
         manifests.removeAll()
         saveManifests()
         failedTasks.removeAll()
         saveFailedTasks()
-        try? FileManager.default.removeItem(at: resumeRoot)
+        try? fm.removeItem(at: resumeRoot)
         index = [:]
         states = [:]
         verifyStates = [:]
@@ -1530,12 +1548,21 @@ private final class ResumableDownloadJob {
 
     private func handleResponseValidator(_ validator: String) {
         var report: String?
+        var mismatch = false
         lock.lock()
-        if !finished, !paused, expectedValidator == nil {
-            expectedValidator = validator
-            report = validator
+        if !finished, !paused {
+            if let expected = expectedValidator {
+                if expected != validator { mismatch = true }
+            } else {
+                expectedValidator = validator
+                report = validator
+            }
         }
         lock.unlock()
+        if mismatch {
+            failJob("下载期间文件版本发生变化（ETag / Last-Modified 不一致），请重新下载")
+            return
+        }
         if let report = report {
             onValidator(report)
         }

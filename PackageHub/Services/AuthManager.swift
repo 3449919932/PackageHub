@@ -14,7 +14,7 @@ final class AuthManager: ObservableObject {
     private var didRestore = false
 
     private enum PollResult {
-        case success
+        case success(String)
         case pending
         case slowDown
         case failure(String)
@@ -153,7 +153,12 @@ final class AuthManager: ObservableObject {
                 let result = await self.pollOnce(deviceCode: deviceCode, clientID: clientID)
                 if Task.isCancelled { return }
                 switch result {
-                case .success:
+                case .success(let accessToken):
+                    // 取消登录后不再写入 Keychain / token，避免轮询响应和取消操作竞态。
+                    guard !Task.isCancelled else { return }
+                    KeychainStore.saveToken(accessToken)
+                    self.token = accessToken
+                    LogStore.shared.info("Device Flow 授权成功，令牌已写入 Keychain")
                     await self.finishLogin()
                     return
                 case .pending:
@@ -196,10 +201,7 @@ final class AuthManager: ObservableObject {
                 return .failure("轮询响应解析失败")
             }
             if let accessToken = obj["access_token"] as? String, !accessToken.isEmpty {
-                KeychainStore.saveToken(accessToken)
-                token = accessToken
-                LogStore.shared.info("Device Flow 授权成功，令牌已写入 Keychain")
-                return .success
+                return .success(accessToken)
             }
             let err = (obj["error"] as? String) ?? "unknown"
             switch err {
@@ -228,6 +230,7 @@ final class AuthManager: ObservableObject {
         guard let t = token else { return }
         do {
             let u = try await GitHubAPI(token: t).currentUser()
+            guard self.token == t else { return }
             updateUser(u)
         } catch {
             LogStore.shared.error("获取用户信息失败: \(error.localizedDescription)")

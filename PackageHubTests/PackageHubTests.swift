@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import PackageHub
 
 final class SourceParserTests: XCTestCase {
@@ -436,5 +437,72 @@ final class DownloadResumePersistenceTests: XCTestCase {
         XCTAssertEqual(decoded.manifest.pending.fileName, "app.ipa")
         XCTAssertEqual(decoded.manifest.chunkCount, 4)
         XCTAssertEqual(decoded.message, "network timeout")
+    }
+
+    func testRetryManifestClearsStaleValidator() {
+        let pending = PendingDownload(
+            key: "asset-10",
+            relativePath: "Downloads/repo/v1/app.ipa",
+            fileName: "app.ipa",
+            kind: .ipa,
+            trollStoreURL: nil,
+            expectedSHA256: nil,
+            expectedSize: 100
+        )
+        let manifest = DownloadResumeManifest(
+            key: pending.key,
+            pending: pending,
+            primaryRequest: PersistedURLRequest(URLRequest(url: URL(string: "https://example.com/app.ipa")!)),
+            fallbackRequest: nil,
+            total: 100,
+            chunkCount: 1,
+            expectedValidator: "etag:\"old\"",
+            directoryName: "dir"
+        )
+        let retry = DownloadManager.retryManifest(from: manifest)
+        XCTAssertNil(retry.expectedValidator)
+        XCTAssertEqual(retry.directoryName, manifest.directoryName)
+        XCTAssertEqual(retry.pending.fileName, manifest.pending.fileName)
+    }
+}
+
+final class RepoNameRulesTests: XCTestCase {
+    func testAcceptsValidRepositoryNames() {
+        XCTAssertEqual(RepoNameRules.normalized("  PackageHub  "), "PackageHub")
+        XCTAssertEqual(RepoNameRules.normalized("my-repo_1.0"), "my-repo_1.0")
+        XCTAssertEqual(RepoNameRules.normalized(".github"), ".github")
+    }
+
+    func testRejectsInvalidRepositoryNames() {
+        XCTAssertNil(RepoNameRules.normalized(""))
+        XCTAssertNil(RepoNameRules.normalized("   "))
+        XCTAssertNil(RepoNameRules.normalized("."))
+        XCTAssertNil(RepoNameRules.normalized(".."))
+        XCTAssertNil(RepoNameRules.normalized("bad name"))
+        XCTAssertNil(RepoNameRules.normalized("a/b"))
+        XCTAssertNil(RepoNameRules.normalized("中文仓库"))
+        XCTAssertNil(RepoNameRules.normalized(String(repeating: "a", count: 101)))
+    }
+
+    @MainActor
+    func testUpdateRepositoryTarget() {
+        XCTAssertEqual(AppUpdateChecker.repository.fullName, "3449919932/PackageHub")
+        XCTAssertFalse(AppUpdateChecker.repository.isPrivate)
+    }
+}
+
+final class SettingsRenderTests: XCTestCase {
+    @MainActor
+    func testSettingsMenuMountsWithoutBuildingAllDestinations() {
+        let root = SettingsView()
+            .environmentObject(AuthManager())
+            .environmentObject(AppSettings())
+            .environmentObject(RateLimitCenter.shared)
+            .environmentObject(AppUpdateChecker())
+        let host = UIHostingController(rootView: root)
+        host.loadViewIfNeeded()
+        host.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        host.view.layoutIfNeeded()
+        XCTAssertNotNil(host.view)
     }
 }

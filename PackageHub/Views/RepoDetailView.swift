@@ -46,6 +46,9 @@ struct RepoDetailView: View {
 
     @State private var editedDescription: String?
     @State private var showEditDesc = false
+    @State private var showRenameRepo = false
+    @State private var renameRepoText = ""
+    @State private var renamingRepo = false
     @State private var showReadme = false
     @State private var descText = ""
     @State private var manageStatus: String?
@@ -96,6 +99,13 @@ struct RepoDetailView: View {
                             Label("编辑项目描述", systemImage: "text.alignleft")
                         }
                         Button {
+                            renameRepoText = repo.name
+                            showRenameRepo = true
+                        } label: {
+                            Label(renamingRepo ? "正在重命名…" : "重命名项目", systemImage: "pencil")
+                        }
+                        .disabled(renamingRepo || deletingRepo)
+                        Button {
                             visibilityTarget = !currentIsPrivate
                         } label: {
                             Label(currentIsPrivate ? "设为公开项目" : "设为私有项目", systemImage: currentIsPrivate ? "globe" : "lock.fill")
@@ -135,6 +145,13 @@ struct RepoDetailView: View {
                 Button("取消", role: .cancel) {}
             } message: {
                 Text("会直接更新 GitHub 仓库的 About 描述。")
+            }
+            .alert("重命名项目", isPresented: $showRenameRepo) {
+                TextField("新的项目名", text: $renameRepoText)
+                Button("保存") { Task { await renameRepository() } }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("只修改项目名，不改变可见性和其他设置。重命名后会自动返回项目列表；GitHub 通常会保留旧地址重定向。")
             }
             .confirmationDialog(
                 "删除 GitHub 上的这个资产？",
@@ -310,7 +327,7 @@ struct RepoDetailView: View {
     }
 
     private var headerSection: some View {
-        Section(footer: Text("点右上角 + 可管理项目：发布 Release、上传源码 zip、编辑描述 / README、切换公开或私有，或删除项目。")) {
+        Section(footer: Text("点右上角 + 可管理项目：发布 Release、上传源码 zip、编辑描述 / 重命名 / README、切换公开或私有，或删除项目。")) {
             if let desc = displayDescription, !desc.isEmpty {
                 Text(desc).font(.subheadline)
             }
@@ -560,6 +577,45 @@ struct RepoDetailView: View {
         } catch {
             await MainActor.run {
                 manageError = "更新描述失败：" + repoManageErrorText(error)
+            }
+        }
+    }
+
+    private func renameRepository() async {
+        guard let token = auth.token, !renamingRepo else { return }
+        guard let clean = RepoNameRules.normalized(renameRepoText) else {
+            manageStatus = nil
+            manageError = "项目名只能包含字母、数字、连字符、点和下划线，且长度不超过 100。"
+            return
+        }
+        if clean == repo.name {
+            manageError = "新项目名和当前名称相同"
+            return
+        }
+        renamingRepo = true
+        manageError = nil
+        manageStatus = nil
+        do {
+            let updated = try await GitHubAPI(token: token).renameRepo(
+                owner: repo.ownerName,
+                repo: repo.name,
+                newName: clean
+            )
+            let defaults = UserDefaults.standard
+            if defaults.string(forKey: "netdisk_repo")?.caseInsensitiveCompare(repo.fullName) == .orderedSame {
+                defaults.set(updated.fullName, forKey: "netdisk_repo")
+            }
+            await MainActor.run { renamingRepo = false }
+            LogStore.shared.info("重命名项目: \(repo.fullName) → \(updated.fullName)")
+            onUpdated?()
+            dismiss()
+        } catch APIError.unauthorized {
+            await MainActor.run { renamingRepo = false }
+            auth.handleUnauthorized()
+        } catch {
+            await MainActor.run {
+                renamingRepo = false
+                manageError = "重命名失败：" + repoManageErrorText(error)
             }
         }
     }
