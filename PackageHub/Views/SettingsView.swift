@@ -1173,7 +1173,8 @@ private struct AppUpdateDownloadControl: View {
                 .controlSize(.small)
             } else {
                 Button {
-                    _ = dm.startReleaseAsset(asset: asset, repo: AppUpdateChecker.repository, release: release, token: auth.token)
+                    guard let token = auth.token else { return }
+                    _ = dm.startReleaseAsset(asset: asset, repo: AppUpdateChecker.repository, release: release, token: token)
                 } label: {
                     Label("下载并安装更新", systemImage: "arrow.down.circle.fill")
                         .font(.footnote.weight(.semibold))
