@@ -188,12 +188,39 @@ struct DownloadControlBar: View {
     @ObservedObject var dm: DownloadManager
     let key: String
 
+    private var isFailed: Bool {
+        guard let phase = dm.states[key]?.phase else { return false }
+        if case .failed(_) = phase { return true }
+        return false
+    }
+
     var body: some View {
         if dm.states[key]?.phase == .downloading {
             controls(isPaused: false)
         } else if dm.states[key]?.phase == .paused {
             controls(isPaused: true)
+        } else if isFailed {
+            failedControls
         }
+    }
+
+    @ViewBuilder
+    private var failedControls: some View {
+        HStack(spacing: 8) {
+            Button {
+                dm.retryDownload(key: key)
+            } label: {
+                Label("重试", systemImage: "arrow.clockwise")
+            }
+            Button(role: .destructive) {
+                dm.stopDownload(key: key)
+            } label: {
+                Label("移除", systemImage: "trash")
+            }
+        }
+        .font(.caption)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
     }
 
     @ViewBuilder

@@ -1170,7 +1170,7 @@ struct DownloadedFilesView: View {
     var body: some View {
         List {
             if !activeInfos.isEmpty {
-                Section(header: Text("下载任务（\(activeInfos.count)）"), footer: Text("暂停/继续会保存断点；切到后台时正在下载的任务会自动暂停，回到前台点「继续」即可续传。停止会清理临时断点文件。")) {
+                Section(header: Text("下载任务（\(activeInfos.count)）"), footer: Text("下载中/已暂停的任务可暂停、继续或停止；失败任务会保留在这里，可重试或移除。切到后台会自动暂停并保存断点。")) {
                     ForEach(activeInfos) { info in
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
@@ -1178,14 +1178,30 @@ struct DownloadedFilesView: View {
                                     .font(.subheadline.weight(.medium))
                                     .lineLimit(2)
                                 Spacer()
-                                Text(info.state.phase == .paused ? "已暂停" : "下载中")
-                                    .font(.caption)
-                                    .foregroundColor(info.state.phase == .paused ? .orange : .secondary)
+                                if info.state.phase == .paused {
+                                    Text("已暂停")
+                                        .font(.caption)
+                                        .foregroundColor(.orange)
+                                } else if case .failed(_) = info.state.phase {
+                                    Text("下载失败")
+                                        .font(.caption)
+                                        .foregroundColor(.red)
+                                } else {
+                                    Text("下载中")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
                             }
-                            ProgressView(value: info.state.progress)
-                            Text("\(Fmt.bytes(info.state.receivedBytes)) / \(info.state.totalBytes > 0 ? Fmt.bytes(info.state.totalBytes) : "?")")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
+                            if case .failed(let message) = info.state.phase {
+                                Label(message, systemImage: "exclamationmark.triangle.fill")
+                                    .font(.caption)
+                                    .foregroundColor(.red)
+                            } else {
+                                ProgressView(value: info.state.progress)
+                                Text("\(Fmt.bytes(info.state.receivedBytes)) / \(info.state.totalBytes > 0 ? Fmt.bytes(info.state.totalBytes) : "?")")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
                             DownloadControlBar(dm: dm, key: info.id)
                         }
                         .padding(.vertical, 4)

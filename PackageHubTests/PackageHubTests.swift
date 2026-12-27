@@ -404,4 +404,37 @@ final class DownloadResumePersistenceTests: XCTestCase {
         XCTAssertFalse(paused.phase == .downloading)
         XCTAssertNotEqual(paused.phase, .failed("x"))
     }
+
+    func testFreshNonZeroChunkStartsAtZeroLocalBytes() {
+        XCTAssertTrue(DownloadManager.shouldCreateChunkFile(existingBytes: 0))
+        XCTAssertFalse(DownloadManager.shouldCreateChunkFile(existingBytes: 128))
+    }
+
+    func testFailedDownloadTaskPreservesRetryManifestAndMessage() throws {
+        let pending = PendingDownload(
+            key: "asset-9",
+            relativePath: "Downloads/repo/v1/app.ipa",
+            fileName: "app.ipa",
+            kind: .ipa,
+            trollStoreURL: nil,
+            expectedSHA256: nil,
+            expectedSize: 2_000_000
+        )
+        let manifest = DownloadResumeManifest(
+            key: pending.key,
+            pending: pending,
+            primaryRequest: PersistedURLRequest(URLRequest(url: URL(string: "https://example.com/app.ipa")!)),
+            fallbackRequest: nil,
+            total: 2_000_000,
+            chunkCount: 4,
+            expectedValidator: nil,
+            directoryName: "failed-dir"
+        )
+        let record = FailedDownloadTask(manifest: manifest, message: "network timeout")
+        let data = try JSONEncoder().encode(record)
+        let decoded = try JSONDecoder().decode(FailedDownloadTask.self, from: data)
+        XCTAssertEqual(decoded.manifest.pending.fileName, "app.ipa")
+        XCTAssertEqual(decoded.manifest.chunkCount, 4)
+        XCTAssertEqual(decoded.message, "network timeout")
+    }
 }

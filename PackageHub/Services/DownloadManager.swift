@@ -131,6 +131,12 @@ struct DownloadResumeManifest: Codable {
     let directoryName: String
 }
 
+/// 失败任务保留请求清单与失败原因，供「下载任务」展示并支持重试；不写入令牌明文。
+struct FailedDownloadTask: Codable {
+    let manifest: DownloadResumeManifest
+    let message: String
+}
+
 final class DownloadManager: NSObject, ObservableObject {
     static let shared = DownloadManager()
 
@@ -141,9 +147,11 @@ final class DownloadManager: NSObject, ObservableObject {
 
     private var jobs: [String: ResumableDownloadJob] = [:]
     private var manifests: [String: DownloadResumeManifest] = [:]
+    private var failedTasks: [String: FailedDownloadTask] = [:]
     private var lastProgressPublish: [String: TimeInterval] = [:]
     private let indexFile: URL
     private let manifestsFile: URL
+    private let failedTasksFile: URL
     private let resumeRoot: URL
     private let legacyPendingFile: URL
 
@@ -151,6 +159,7 @@ final class DownloadManager: NSObject, ObservableObject {
         let dir = CacheStore.shared.appSupport
         indexFile = dir.appendingPathComponent("download_index.json")
         manifestsFile = dir.appendingPathComponent("download_resume_manifests.json")
+        failedTasksFile = dir.appendingPathComponent("download_failed_tasks.json")
         resumeRoot = dir.appendingPathComponent("ResumeDownloads", isDirectory: true)
         legacyPendingFile = dir.appendingPathComponent("download_pending.json")
         super.init()
@@ -185,6 +194,18 @@ final class DownloadManager: NSObject, ObservableObject {
             }
             if !invalidKeys.isEmpty {
                 saveManifests()
+            }
+        }
+        if let data = try? Data(contentsOf: failedTasksFile),
+           let dict = try? JSONDecoder().decode([String: FailedDownloadTask].self, from: data) {
+            failedTasks = dict
+            for (key, record) in dict where states[key] == nil {
+                states[key] = DownloadState(
+                    phase: .failed(record.message),
+                    progress: 0,
+                    receivedBytes: 0,
+                    totalBytes: max(0, record.manifest.total)
+                )
             }
         }
     }
@@ -274,8 +295,12 @@ final class DownloadManager: NSObject, ObservableObject {
 
     func activeDownloadInfos() -> [ActiveDownloadInfo] {
         states.compactMap { key, state in
-            guard state.phase == .downloading || state.phase == .paused else { return nil }
-            let name = manifests[key]?.pending.fileName ?? key
+            let active = state.phase == .downloading || state.phase == .paused
+            let failed = failedTasks[key] != nil
+            guard active || failed else { return nil }
+            let name = manifests[key]?.pending.fileName
+                ?? failedTasks[key]?.manifest.pending.fileName
+                ?? key
             return ActiveDownloadInfo(id: key, name: name, state: state)
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
@@ -294,6 +319,22 @@ final class DownloadManager: NSObject, ObservableObject {
         }
     }
 
+    private func saveFailedTasks() {
+        if failedTasks.isEmpty {
+            try? FileManager.default.removeItem(at: failedTasksFile)
+            return
+        }
+        if let data = try? JSONEncoder().encode(failedTasks) {
+            try? data.write(to: failedTasksFile, options: .atomic)
+        }
+    }
+
+    private func clearFailedTask(key: String) {
+        if failedTasks.removeValue(forKey: key) != nil {
+            saveFailedTasks()
+        }
+    }
+
     private func jobDirectory(for manifest: DownloadResumeManifest) -> URL {
         resumeRoot.appendingPathComponent(manifest.directoryName, isDirectory: true)
     }
@@ -306,6 +347,12 @@ final class DownloadManager: NSObject, ObservableObject {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = (attrs[.size] as? NSNumber)?.int64Value else { return 0 }
         return max(0, size)
+    }
+
+    /// 每个分片本地文件从 0 写入：只有分片尚无已落盘字节时才新建；
+    /// 不能拿整个文件的 Range 起点判断，否则第 2-4 段首次下载会误找断点文件。
+    static func shouldCreateChunkFile(existingBytes: Int64) -> Bool {
+        existingBytes <= 0
     }
 
     private static func resumeProgress(directory: URL, manifest: DownloadResumeManifest) -> (received: Int64, total: Int64) {
@@ -549,7 +596,10 @@ final class DownloadManager: NSObject, ObservableObject {
         let key = manifest.key
         guard let request = manifest.primaryRequest.buildRequest() else {
             cancelJobArtifacts(key: key)
-            states[key] = DownloadState(phase: .failed("登录状态已失效，请重新登录后重试下载"))
+            let message = "登录状态已失效，请重新登录后重试下载"
+            failedTasks[key] = FailedDownloadTask(manifest: manifest, message: message)
+            saveFailedTasks()
+            states[key] = DownloadState(phase: .failed(message))
             return
         }
         jobs[key]?.cancelAndCleanup()
@@ -563,9 +613,13 @@ final class DownloadManager: NSObject, ObservableObject {
             values.isExcludedFromBackup = true
             try? root.setResourceValues(values)
         } catch {
-            states[key] = DownloadState(phase: .failed("无法创建断点目录：\(error.localizedDescription)"))
+            let message = "无法创建断点目录：\(error.localizedDescription)"
+            failedTasks[key] = FailedDownloadTask(manifest: manifest, message: message)
+            saveFailedTasks()
+            states[key] = DownloadState(phase: .failed(message))
             return
         }
+        clearFailedTask(key: key)
 
         let existing = Self.resumeProgress(directory: directory, manifest: manifest)
         let job = ResumableDownloadJob(
@@ -635,12 +689,37 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     func stopDownload(key: String) {
-        guard let state = states[key], state.phase == .downloading || state.phase == .paused else { return }
-        let name = manifests[key]?.pending.fileName ?? key
+        guard let state = states[key] else { return }
+        if case .failed(_) = state.phase {
+            let name = failedTasks[key]?.manifest.pending.fileName ?? key
+            clearFailedTask(key: key)
+            states[key] = nil
+            verifyStates[key] = nil
+            LogStore.shared.info("已移除下载任务 \(name)")
+            return
+        }
+        guard state.phase == .downloading || state.phase == .paused else { return }
+        let name = manifests[key]?.pending.fileName ?? failedTasks[key]?.manifest.pending.fileName ?? key
         cancelJobArtifacts(key: key)
+        clearFailedTask(key: key)
         states[key] = nil
         verifyStates[key] = nil
         LogStore.shared.info("已停止下载 \(name)")
+    }
+
+    func retryDownload(key: String) {
+        guard let record = failedTasks[key] else { return }
+        failedTasks[key] = nil
+        saveFailedTasks()
+        states[key] = DownloadState(
+            phase: .queued,
+            progress: 0,
+            receivedBytes: 0,
+            totalBytes: max(0, record.manifest.total)
+        )
+        verifyStates[key] = nil
+        beginDownload(manifest: record.manifest)
+        LogStore.shared.info("重试下载 \(record.manifest.pending.fileName)")
     }
 
     /// App 进入后台时调用：暂停全部下载并落盘分片，回到前台后由用户继续，避免系统挂起导致从 0 重下。
@@ -767,13 +846,16 @@ final class DownloadManager: NSObject, ObservableObject {
         }
         manifests[key] = nil
         saveManifests()
+        failedTasks[key] = FailedDownloadTask(manifest: manifest, message: message)
+        saveFailedTasks()
         lastProgressPublish[key] = nil
-        states[key] = DownloadState(phase: .failed(message))
+        states[key] = DownloadState(phase: .failed(message), progress: 0, receivedBytes: 0, totalBytes: max(0, manifest.total))
         LogStore.shared.error("下载失败 \(manifest.pending.fileName): \(message)")
     }
 
     func deleteLocal(key: String) {
         cancelJobArtifacts(key: key)
+        clearFailedTask(key: key)
         if let rel = index[key] {
             let url = CacheStore.shared.documents.appendingPathComponent(rel)
             try? FileManager.default.removeItem(at: url)
@@ -791,6 +873,8 @@ final class DownloadManager: NSObject, ObservableObject {
         jobs.removeAll()
         manifests.removeAll()
         saveManifests()
+        failedTasks.removeAll()
+        saveFailedTasks()
         try? FileManager.default.removeItem(at: resumeRoot)
         index = [:]
         states = [:]
@@ -932,7 +1016,9 @@ private final class RangeChunkDownloader: NSObject, URLSessionDataDelegate {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if requestStart == 0 {
+            // 分片任务的每个 chunk 都有自己的本地文件：只有已落盘字节为 0 才算全新分片。
+            // 不能用 requestStart == 0 判断，否则第 2-4 段（range.start > 0）首次下载会误找断点文件。
+            if DownloadManager.shouldCreateChunkFile(existingBytes: existingBytes) {
                 try Data().write(to: destination, options: .atomic)
                 handle = try FileHandle(forWritingTo: destination)
                 written = 0

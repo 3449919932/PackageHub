@@ -10,7 +10,7 @@ final class CacheStore {
     let sourcesRoot: URL
 
     /// 清空元数据缓存时保留的文件（日志、下载索引、软件源配置）
-    private let keepFiles: Set<String> = ["app.log", "app.log.1", "download_index.json", "download_pending.json", "download_resume_manifests.json", "ResumeDownloads", "sources.json", "source_deletion_history.json", "source_pending_deletions.json", "package_aliases.json", "opensource_search_history.json", "opensource_favorites.json"]
+    private let keepFiles: Set<String> = ["app.log", "app.log.1", "download_index.json", "download_pending.json", "download_resume_manifests.json", "download_failed_tasks.json", "ResumeDownloads", "sources.json", "source_deletion_history.json", "source_pending_deletions.json", "package_aliases.json", "opensource_search_history.json", "opensource_favorites.json"]
 
     private init() {
         documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
