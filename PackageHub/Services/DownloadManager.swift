@@ -1504,7 +1504,7 @@ private final class ResumableDownloadJob {
             requestStart: requestStart,
             destination: part,
             request: request,
-            existingBytes: requestStart - chunkStart,
+            existingBytes: existingBytes,
             expectedValidator: validator,
             requiresValidator: requireValidator,
             onProgress: { [weak self] written, reportedTotal in
