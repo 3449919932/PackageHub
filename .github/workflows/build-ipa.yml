@@ -44,8 +44,10 @@ jobs:
           xcodebuild -version
           xcrun --show-sdk-version --sdk iphoneos
 
-      - name: Build IPA (unsigned)
+      - name: Test and Build IPA (unsigned)
         id: build
+        env:
+          RUN_TESTS: "1"
         run: |
           set -o pipefail
           bash build_ipa.sh 2>&1 | tee /tmp/build.log
