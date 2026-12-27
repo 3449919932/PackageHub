@@ -20,8 +20,8 @@ jobs:
       - name: Download and apply remediation archive
         run: |
           set -euo pipefail
-          curl -fsSL -o /tmp/remediation.tar.gz "https://aka.doubaocdn.com/s/t2WEV1F2wc"
-          echo "343e7723dd127679e8b81e10bfc512b908a565cd8de3354bf1ba7f491a5ed050  /tmp/remediation.tar.gz" | sha256sum -c -
+          curl -fsSL -o /tmp/remediation.tar.gz "https://aka.doubaocdn.com/s/JGvnjuDYRO"
+          echo "0238dd082d66ae10667619e9ffdc3de92c15ddb77ca209ccf85c384e5beb0fb7  /tmp/remediation.tar.gz" | sha256sum -c -
           tar -xzf /tmp/remediation.tar.gz -C .
           test -f PackageHubTests/PackageHubTests.swift
           test -f PackageHub.xcodeproj/xcshareddata/xcschemes/PackageHub.xcscheme
@@ -33,7 +33,6 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git rm -q .github/workflows/sync-remediation.yml
           git add -A
           git commit -m "Apply iOS security and reliability audit fixes (v1.0.11)"
           git push origin HEAD:main
