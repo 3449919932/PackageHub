@@ -5,6 +5,19 @@ import UniformTypeIdentifiers
 @MainActor
 final class AppUpdateChecker: ObservableObject {
     static let releasePageURL = URL(string: "https://github.com/3449919932/PackageHub/releases/tag/ci-latest")!
+    static let repository = Repo(
+        id: 0,
+        name: "PackageHub",
+        fullName: "3449919932/PackageHub",
+        htmlUrl: "https://github.com/3449919932/PackageHub",
+        description: nil,
+        isPrivate: false,
+        updatedAt: Date(timeIntervalSince1970: 0),
+        defaultBranch: "main",
+        stargazersCount: nil,
+        forksCount: nil,
+        language: nil
+    )
 
     @Published private(set) var isChecking = false
     @Published private(set) var latestRelease: Release?
@@ -64,22 +77,9 @@ final class AppUpdateChecker: ObservableObject {
 struct SettingsView: View {
     @EnvironmentObject var auth: AuthManager
     @EnvironmentObject var settings: AppSettings
-    @EnvironmentObject var rateLimit: RateLimitCenter
     @EnvironmentObject var update: AppUpdateChecker
 
-    @State private var activeDialog: SettingsDialog?
-    @State private var clientID: String = UserDefaults.standard.string(forKey: "oauth_client_id") ?? ""
-    @State private var proxyPrefix: String = ""
     @State private var didRefreshProfile = false
-    @State private var lockWorking = false
-    @State private var lockStatus: String?
-    @State private var lockError: String?
-
-    @State private var backupShareItem: ShareSheetItem?
-    @State private var showImporter = false
-    @State private var pendingImport: PackageHubConfigBackup?
-    @State private var backupStatus: String?
-    @State private var backupError: String?
 
     var body: some View {
         NavigationView {
@@ -97,105 +97,76 @@ struct SettingsView: View {
             }
             .navigationTitle("设置")
             .task {
-                if proxyPrefix.isEmpty { proxyPrefix = settings.githubProxyPrefix }
                 if !didRefreshProfile {
                     didRefreshProfile = true
                     await auth.refreshProfile()
                 }
                 await update.check(token: auth.token)
             }
-            .onChange(of: clientID) { newValue in
-                UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "oauth_client_id")
-            }
-            .onChange(of: proxyPrefix) { newValue in
-                settings.githubProxyPrefix = newValue
-            }
-            .sheet(item: $backupShareItem) { item in
-                ShareSheet(items: [item.url])
-            }
-            .fileImporter(
-                isPresented: $showImporter,
-                allowedContentTypes: [.json],
-                allowsMultipleSelection: false
-            ) { result in
-                handleImport(result)
-            }
-            .confirmationDialog(
-                dialogTitle,
-                isPresented: Binding(
-                    get: { activeDialog != nil },
-                    set: { if !$0 { activeDialog = nil } }
-                ),
-                titleVisibility: .visible,
-                presenting: activeDialog
-            ) { dialog in
-                switch dialog {
-                case .logout:
-                    Button("退出登录", role: .destructive) { auth.logout() }
-                    Button("取消", role: .cancel) {}
-                case .importBackup:
-                    Button("覆盖当前配置", role: .destructive) { confirmImportBackup() }
-                    Button("取消", role: .cancel) { pendingImport = nil }
-                }
-            } message: { dialog in
-                switch dialog {
-                case .logout:
-                    Text("会删除 Keychain 里的令牌并清空元数据缓存")
-                case .importBackup:
-                    Text(importSummary(pendingImport))
-                }
-            }
         }
         .navigationViewStyle(StackNavigationViewStyle())
     }
 
-    // MARK: - 二级菜单
-
     private var settingsMenu: some View {
         VStack(alignment: .leading, spacing: 22) {
             settingsCard("常用") {
-                menuRow(icon: "paintbrush.fill", title: "外观", subtitle: settings.appearanceMode.title) {
-                    settingsPage("外观") { appearanceSection }
-                }
+                SettingsMenuLink(
+                    icon: "paintbrush.fill",
+                    title: "外观",
+                    subtitle: settings.appearanceMode.title,
+                    destination: AnyView(SettingsAppearancePage())
+                )
                 rowDivider()
-                menuRow(icon: "person.crop.circle.fill", title: "账号与安全", subtitle: accountSecuritySubtitle) {
-                    settingsPage("账号与安全") {
-                        accountSection
-                        securitySection
-                    }
-                }
+                SettingsMenuLink(
+                    icon: "person.crop.circle.fill",
+                    title: "账号与安全",
+                    subtitle: accountSecuritySubtitle,
+                    destination: AnyView(SettingsAccountSecurityPage())
+                )
                 rowDivider()
-                menuRow(icon: "arrow.down.circle.fill", title: "下载与缓存", subtitle: downloadSubtitle) {
-                    settingsPage("下载与缓存") {
-                        downloadSection
-                        apiSection
-                    }
-                }
+                SettingsMenuLink(
+                    icon: "arrow.down.circle.fill",
+                    title: "下载与缓存",
+                    subtitle: downloadSubtitle,
+                    destination: AnyView(SettingsDownloadCachePage())
+                )
                 rowDivider()
-                menuRow(icon: "arrow.triangle.2.circlepath", title: "软件更新", subtitle: updateSubtitle) {
-                    settingsPage("软件更新") { updateSection }
-                }
+                SettingsMenuLink(
+                    icon: "arrow.triangle.2.circlepath",
+                    title: "软件更新",
+                    subtitle: updateSubtitle,
+                    destination: AnyView(SettingsUpdatePage())
+                )
             }
             settingsCard("数据") {
-                menuRow(icon: "internaldrive.fill", title: "本地存储", subtitle: "已下载文件与缓存清理") {
-                    settingsPage("本地存储") { SettingsStorageSection() }
-                }
+                SettingsMenuLink(
+                    icon: "internaldrive.fill",
+                    title: "本地存储",
+                    subtitle: "已下载文件与缓存清理",
+                    destination: AnyView(SettingsStoragePage())
+                )
                 rowDivider()
-                menuRow(icon: "externaldrive.fill", title: "备份与恢复", subtitle: "导出 / 导入配置备份") {
-                    settingsPage("备份与恢复") { backupSection }
-                }
+                SettingsMenuLink(
+                    icon: "externaldrive.fill",
+                    title: "备份与恢复",
+                    subtitle: "导出 / 导入配置备份",
+                    destination: AnyView(SettingsBackupPage())
+                )
             }
             settingsCard("更多") {
-                menuRow(icon: "hammer.fill", title: "开发者与日志", subtitle: "OAuth Client ID · 运行日志") {
-                    settingsPage("开发者与日志") {
-                        developerSection
-                        logSection
-                    }
-                }
+                SettingsMenuLink(
+                    icon: "hammer.fill",
+                    title: "开发者与日志",
+                    subtitle: "OAuth Client ID · 运行日志",
+                    destination: AnyView(SettingsDeveloperLogPage())
+                )
                 rowDivider()
-                menuRow(icon: "info.circle.fill", title: "关于", subtitle: "版本 \(Bundle.main.shortVersion) (\(Bundle.main.buildNumber))") {
-                    settingsPage("关于") { aboutSection }
-                }
+                SettingsMenuLink(
+                    icon: "info.circle.fill",
+                    title: "关于",
+                    subtitle: "版本 \(Bundle.main.shortVersion) (\(Bundle.main.buildNumber))",
+                    destination: AnyView(SettingsAboutPage())
+                )
             }
         }
     }
@@ -215,13 +186,25 @@ struct SettingsView: View {
         if update.hasChecked, update.errorMessage != nil { return "检查更新失败，点开重试" }
         return "当前版本 \(Bundle.main.shortVersion) (\(Bundle.main.buildNumber))"
     }
+}
 
-    private func settingsPage<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+// MARK: - 二级设置页面
+
+private struct SettingsPageScaffold<Content: View>: View {
+    let title: String
+    let content: Content
+
+    init(title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
         ZStack {
             GlassBackdrop()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
-                    content()
+                    content
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -231,62 +214,52 @@ struct SettingsView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }
+}
 
-    private func menuRow<Destination: View>(
-        icon: String,
-        title: String,
-        subtitle: String? = nil,
-        @ViewBuilder destination: () -> Destination
-    ) -> some View {
-        NavigationLink(destination: destination()) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(GlassTheme.accent)
-                        .frame(width: 30, height: 30)
-                    Image(systemName: icon)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline)
-                        .foregroundColor(.primary)
-                    if let subtitle = subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
+private struct SettingsAppearancePage: View {
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        SettingsPageScaffold(title: "外观") {
+            settingsCard("外观模式", footer: "深色为默认玻璃风格；浅色使用浅色玻璃背景；跟随系统会随设备外观自动切换。") {
+                Picker("外观模式", selection: $settings.appearanceMode) {
+                    ForEach(AppAppearanceMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
                     }
                 }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(.secondary.opacity(0.6))
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 14)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - 分区
-
-    private var appearanceSection: some View {
-        settingsCard("外观模式", footer: "深色为默认玻璃风格；浅色使用浅色玻璃背景；跟随系统会随设备外观自动切换。") {
-            Picker("外观模式", selection: $settings.appearanceMode) {
-                ForEach(AppAppearanceMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 14)
         }
     }
+}
 
-    private var accountSection: some View {
+private struct SettingsAccountSecurityPage: View {
+    @EnvironmentObject var auth: AuthManager
+    @EnvironmentObject var settings: AppSettings
+
+    @State private var showLogoutConfirm = false
+    @State private var lockWorking = false
+    @State private var lockStatus: String?
+    @State private var lockError: String?
+
+    var body: some View {
+        SettingsPageScaffold(title: "账号与安全") {
+            VStack(alignment: .leading, spacing: 22) {
+                accountCard
+                securityCard
+            }
+        }
+        .confirmationDialog("确定退出登录？", isPresented: $showLogoutConfirm, titleVisibility: .visible) {
+            Button("退出登录", role: .destructive) { auth.logout() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会删除 Keychain 里的令牌并清空元数据缓存")
+        }
+    }
+
+    private var accountCard: some View {
         settingsCard(
             "GitHub 账号",
             footer: "登录申请的 OAuth 范围为 repo / workflow / delete_repo：源码 zip 自动解压需要 workflow，删除项目需要 delete_repo。旧登录如果提示权限不足，退出登录后重新登录即可授予新权限。"
@@ -294,12 +267,12 @@ struct SettingsView: View {
             profileRow
             rowDivider()
             actionRow(icon: "rectangle.portrait.and.arrow.right", title: "退出登录", tint: .red, iconTint: .red) {
-                activeDialog = .logout
+                showLogoutConfirm = true
             }
         }
     }
 
-    private var securitySection: some View {
+    private var securityCard: some View {
         settingsCard(
             "安全",
             footer: "开启后，每次重新进入 App 或从后台回来都需要通过 Face ID / 触控 ID 或锁屏密码解锁；关闭应用锁同样需要先验证。"
@@ -329,425 +302,6 @@ struct SettingsView: View {
         }
     }
 
-    private var apiSection: some View {
-        settingsCard("API 与缓存") {
-            toggleRow(icon: "gauge", title: "显示 API 剩余配额", isOn: $settings.showRateLimit)
-            if settings.showRateLimit, let info = rateLimit.info {
-                rowDivider()
-                HStack(spacing: 8) {
-                    Text("剩余 \(info.remaining) / \(info.limit)")
-                        .font(.caption.weight(.medium))
-                    Spacer()
-                    Text("重置于 \(Fmt.dateTime(info.reset))")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-            }
-            rowDivider()
-            HStack(spacing: 11) {
-                iconTitle("clock.arrow.circlepath", "元数据缓存过期")
-                Spacer()
-                Picker("元数据缓存过期时间", selection: $settings.cacheTTLMinutes) {
-                    ForEach([10, 30, 60, 120, 360], id: \.self) { minutes in
-                        Text(ttlLabel(minutes)).tag(minutes)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .tint(.secondary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-        }
-    }
-
-    private var downloadSection: some View {
-        settingsCard(
-            "下载行为",
-            footer: "ipa 下载后弹出系统分享面板，选择 TrollStore 安装，不再依赖 apple-magnifier://。自动安装/自动分享前强制校验 SHA256（即使关闭下方预校验开关也不会绕过）；校验不匹配、缺少期望摘要或失败时只提示并阻断自动流程。加速前缀默认关闭：开启后仅公开仓库的 Release 附件和源码 ZIP 优先走 HTTPS 加速前缀（只拼接原始链接，不会把 GitHub Token 发给第三方）；失败会自动回退官方直连，私有仓库始终直连官方 API。"
-        ) {
-            toggleRow(icon: "checkmark.seal", title: "下载后自动校验 SHA256", isOn: $settings.autoVerify)
-            rowDivider()
-            toggleRow(icon: "shippingbox", title: "ipa 下载后弹出 TrollStore 安装面板", isOn: $settings.autoOpenIPA)
-            rowDivider()
-            toggleRow(icon: "square.and.arrow.up", title: "deb 下载后分享 Sileo", isOn: $settings.autoShareDeb)
-            rowDivider()
-            toggleRow(icon: "bolt.horizontal.circle", title: "公开仓库下载走 GitHub 加速前缀", isOn: $settings.githubProxyEnabled)
-            if settings.githubProxyEnabled {
-                rowDivider()
-                proxyPrefixEditor
-            }
-        }
-    }
-
-    private var proxyPrefixEditor: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("加速前缀")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(.secondary)
-            TextField("https://gh-proxy.com/", text: $proxyPrefix)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled(true)
-                .keyboardType(.URL)
-                .font(.subheadline)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 9)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color(.tertiarySystemFill))
-                )
-            HStack(spacing: 8) {
-                ForEach(GitHubDownloadProxyConfig.presetPrefixes, id: \.self) { prefix in
-                    let host = URL(string: prefix)?.host ?? prefix
-                    Button {
-                        proxyPrefix = prefix
-                        settings.githubProxyPrefix = prefix
-                    } label: {
-                        Text(host)
-                            .font(.caption2.weight(.semibold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(GlassTheme.accent.opacity(0.12)))
-                            .foregroundColor(GlassTheme.accent)
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button("恢复默认") {
-                    proxyPrefix = GitHubDownloadProxyConfig.defaultPrefix
-                    settings.githubProxyPrefix = GitHubDownloadProxyConfig.defaultPrefix
-                }
-                .font(.caption2.weight(.semibold))
-                .buttonStyle(.plain)
-                .foregroundColor(.secondary)
-            }
-            if let normalized = GitHubDownloadProxyConfig.normalizedPrefix(proxyPrefix) {
-                Label("当前生效：\(normalized)", systemImage: "checkmark.circle.fill")
-                    .font(.caption2)
-                    .foregroundColor(.green)
-                    .lineLimit(1)
-            } else {
-                Label("前缀格式无效（仅支持 HTTPS，不能含账号信息或查询参数）；公开仓库将直接走官方直连", systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption2)
-                    .foregroundColor(.orange)
-            }
-            Text("把 HTTPS 前缀拼在 https://github.com/... 原链接前面；仅允许 https://，且不允许带账号信息、query 或 fragment。")
-                .font(.caption2)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-    }
-
-    private var updateSection: some View {
-        settingsCard(
-            "软件更新",
-            footer: "更新来源为 GitHub 仓库 3449919932/PackageHub 的 ci-latest Release；点「前往下载更新」会打开 Release 页面，下载 IPA 后交给 TrollStore 安装。"
-        ) {
-            Button {
-                Task { await update.check(token: auth.token, force: true) }
-            } label: {
-                HStack(spacing: 11) {
-                    iconTitle("arrow.triangle.2.circlepath", "检查更新")
-                    Spacer()
-                    if update.isChecking {
-                        ProgressView().scaleEffect(0.75)
-                    } else if update.hasUpdate {
-                        Text("发现新版本")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(.orange)
-                    } else if update.hasChecked && update.errorMessage == nil {
-                        Text("已是最新")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 13)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(update.isChecking)
-
-            if let msg = update.errorMessage {
-                rowDivider()
-                statusRow(icon: "exclamationmark.triangle.fill", text: msg, color: .red)
-            } else if update.hasUpdate, let asset = update.latestAsset {
-                rowDivider()
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("发现新的全量包")
-                        .font(.subheadline.weight(.semibold))
-                    if let date = update.latestDate {
-                        Text("构建于 \(Fmt.dateTime(date)) · \(asset.displayName) · \(Fmt.bytes(asset.size))")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    }
-                    Button {
-                        SchemeHandler.openInSafari(AppUpdateChecker.releasePageURL)
-                    } label: {
-                        Label("前往下载更新", systemImage: "arrow.down.circle")
-                            .font(.footnote.weight(.semibold))
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-            }
-        }
-    }
-
-    private var backupSection: some View {
-        settingsCard(
-            "备份与恢复",
-            footer: "备份文件是 JSON（schemaVersion 2），包含软件源列表（仅 HTTPS、最多 100 个）、包别名（最多 5000 条）以及外观/缓存/下载/日志/加速前缀/应用锁设置，不包含 GitHub 登录令牌。导入同时兼容 v1/v2：先校验文件大小（≤5 MB）和全部字段，再弹出确认覆盖；修改应用锁设置前还会要求本地身份验证。"
-        ) {
-            actionRow(icon: "square.and.arrow.up", title: "导出配置备份", trailingText: "JSON") {
-                exportConfig()
-            }
-            rowDivider()
-            actionRow(icon: "square.and.arrow.down", title: "导入配置备份", trailingText: "覆盖恢复") {
-                backupError = nil
-                backupStatus = nil
-                showImporter = true
-            }
-            if let status = backupStatus {
-                rowDivider()
-                statusRow(icon: "checkmark.circle.fill", text: status, color: .green)
-            }
-            if let err = backupError {
-                rowDivider()
-                statusRow(icon: "exclamationmark.triangle.fill", text: err, color: .red)
-            }
-            rowDivider()
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "externaldrive.badge.exclamationmark")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundColor(.orange)
-                    .frame(width: 22)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("源码备份提醒")
-                        .font(.footnote.weight(.semibold))
-                    Text("iOS 源码已保存在 GitHub 私有仓库；Android 目前只有 APK，还没有工程源码。")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-        }
-    }
-
-    private var developerSection: some View {
-        settingsCard("开发者") {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("OAuth Client ID")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(.secondary)
-                TextField("OAuth App Client ID", text: $clientID)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .font(.subheadline)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color(.tertiarySystemFill))
-                    )
-                Text("当前生效：\(AppConfig.isClientIDConfigured ? "已配置" : "未配置")（留空使用内置默认）")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                if !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button("恢复默认 Client ID") {
-                        clientID = ""
-                        UserDefaults.standard.removeObject(forKey: "oauth_client_id")
-                    }
-                    .font(.caption.weight(.semibold))
-                }
-            }
-            .padding(14)
-        }
-    }
-
-    private var logSection: some View {
-        settingsCard(
-            "日志",
-            footer: "关闭后不再写入新日志（已有日志仍可查看 / 导出）。日志文件超过约 1.5 MB 会自动轮转为 app.log.1（仅保留一份旧日志），日志页右上角可导出或清空。"
-        ) {
-            toggleRow(icon: "doc.text", title: "记录运行日志", isOn: $settings.loggingEnabled)
-            rowDivider()
-            navRow(icon: "doc.text.magnifyingglass", title: "日志查看 / 导出") {
-                LogView()
-            }
-        }
-    }
-
-    private var aboutSection: some View {
-        settingsCard(
-            "关于",
-            footer: "PackageHub 由大飞鱼开发，仅供个人学习与交流使用，不做静默安装；GitHub 及相关商标归其权利人所有。"
-        ) {
-            infoRow(icon: "person.fill", title: "作者", value: "大飞鱼")
-            rowDivider()
-            infoRow(icon: "c.circle", title: "版权", value: "© 2026 大飞鱼 保留所有权利", caption: true)
-            rowDivider()
-            infoRow(icon: "info.circle", title: "版本", value: "\(Bundle.main.shortVersion) (\(Bundle.main.buildNumber))")
-            rowDivider()
-            infoRow(icon: "shippingbox.fill", title: "定位", value: "个人 GitHub 包管理工具", caption: true)
-        }
-    }
-
-    // MARK: - 通用布局
-
-    private func settingsCard<Content: View>(
-        _ title: String,
-        footer: String? = nil,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(.secondary)
-                .padding(.horizontal, 4)
-            VStack(spacing: 0) {
-                content()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard(cornerRadius: 20, tint: GlassTheme.accent)
-            if let footer = footer {
-                Text(footer)
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
-            }
-        }
-    }
-
-    private func rowDivider() -> some View {
-        Rectangle()
-            .fill(GlassTheme.hairline)
-            .frame(height: 0.6)
-            .padding(.horizontal, 14)
-    }
-
-    private func iconTitle(
-        _ icon: String,
-        _ title: String,
-        iconColor: Color = GlassTheme.accent,
-        titleColor: Color = .primary
-    ) -> some View {
-        HStack(spacing: 11) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(iconColor)
-                .frame(width: 22)
-            Text(title)
-                .font(.subheadline)
-                .foregroundColor(titleColor)
-        }
-    }
-
-    private func toggleRow(icon: String, title: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 11) {
-            iconTitle(icon, title)
-            Spacer()
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-                .tint(GlassTheme.accent)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-    }
-
-    private func navRow<Destination: View>(
-        icon: String,
-        title: String,
-        trailing: String? = nil,
-        @ViewBuilder destination: () -> Destination
-    ) -> some View {
-        NavigationLink(destination: destination()) {
-            HStack(spacing: 11) {
-                iconTitle(icon, title)
-                Spacer()
-                if let trailing = trailing {
-                    Text(trailing)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                }
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(.secondary.opacity(0.6))
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 13)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func actionRow(
-        icon: String,
-        title: String,
-        trailingText: String? = nil,
-        tint: Color = .primary,
-        iconTint: Color = GlassTheme.accent,
-        disabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 11) {
-                iconTitle(icon, title, iconColor: iconTint, titleColor: tint)
-                Spacer()
-                if let trailingText = trailingText {
-                    Text(trailingText)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 13)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.45 : 1)
-    }
-
-    private func statusRow(icon: String, text: String, color: Color) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: icon)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(color)
-                .frame(width: 18)
-            Text(text)
-                .font(.caption)
-                .foregroundColor(color)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
-
-    private func infoRow(icon: String, title: String, value: String, caption: Bool = false) -> some View {
-        HStack(spacing: 11) {
-            iconTitle(icon, title)
-            Spacer()
-            Text(value)
-                .font(caption ? .caption : .subheadline)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.trailing)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 13)
-    }
-
-    // MARK: - 应用锁
-
     private var appLockBinding: Binding<Bool> {
         Binding(
             get: { settings.appLockEnabled },
@@ -776,178 +330,6 @@ struct SettingsView: View {
             }
         }
     }
-
-    // MARK: - 配置备份与恢复
-
-    private var dialogTitle: String {
-        switch activeDialog {
-        case .logout: return "确定退出登录？"
-        case .importBackup: return "导入配置备份？"
-        case .none: return ""
-        }
-    }
-
-    private func importSummary(_ backup: PackageHubConfigBackup?) -> String {
-        guard let b = backup else {
-            return "将用备份替换当前软件源列表、包别名和本地设置，不会退出 GitHub 登录。"
-        }
-        let proxyDesc: String
-        if b.settings.githubProxyEnabled == true {
-            proxyDesc = "开启（\(b.settings.githubProxyPrefix ?? "默认")）"
-        } else {
-            proxyDesc = "关闭"
-        }
-        let lockDesc = b.settings.appLockEnabled == true ? "开启" : "关闭"
-        return "备份包含 \(b.sources.count) 个软件源、\(b.aliases.count) 条包别名；加速前缀：\(proxyDesc)，应用锁：\(lockDesc)。将覆盖当前软件源列表、包别名和本地设置（schema v\(b.schemaVersion)），不会退出 GitHub 登录。"
-    }
-
-    private func exportConfig() {
-        backupError = nil
-        backupStatus = nil
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        fmt.dateFormat = "yyyyMMdd-HHmm"
-        let fileName = "PackageHub-配置备份-\(fmt.string(from: Date())).json"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
-        let rawPrefix = settings.githubProxyPrefix
-        let normalizedPrefix = GitHubDownloadProxyConfig.normalizedPrefix(rawPrefix) ?? GitHubDownloadProxyConfig.defaultPrefix
-        // 无效前缀在下载时会被忽略并直连；导出时同步写成关闭+合法默认前缀，避免生成无法再次导入的备份。
-        let exportProxyEnabled = settings.githubProxyEnabled && GitHubDownloadProxyConfig.normalizedPrefix(rawPrefix) != nil
-        let rawPayload = PackageHubConfigBackup(
-            schemaVersion: PackageHubBackupValidator.currentSchemaVersion,
-            exportedAt: Date(),
-            sources: SourcesStore.shared.sources,
-            aliases: PackageAliasStore.shared.aliases,
-            settings: PackageHubBackupSettings(
-                appearanceMode: settings.appearanceMode.rawValue,
-                showRateLimit: settings.showRateLimit,
-                cacheTTLMinutes: settings.cacheTTLMinutes,
-                autoVerify: settings.autoVerify,
-                autoOpenIPA: settings.autoOpenIPA,
-                autoShareDeb: settings.autoShareDeb,
-                loggingEnabled: settings.loggingEnabled,
-                netdiskRepo: UserDefaults.standard.string(forKey: "netdisk_repo"),
-                githubProxyEnabled: exportProxyEnabled,
-                githubProxyPrefix: normalizedPrefix,
-                appLockEnabled: settings.appLockEnabled
-            )
-        )
-        do {
-            // 导出前跑与导入相同的校验器：宁可明确报错，也不生成一份自己都导入不了的备份。
-            let payload = try PackageHubBackupValidator.validate(rawPayload)
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(payload)
-            try data.write(to: url, options: .atomic)
-            backupShareItem = ShareSheetItem(url: url)
-            backupStatus = "已生成备份：\(payload.sources.count) 个软件源、\(payload.aliases.count) 条包别名（schema v\(payload.schemaVersion)）"
-            LogStore.shared.info("已导出配置备份: \(fileName)")
-        } catch {
-            backupError = "生成备份失败：\(error.localizedDescription)"
-        }
-    }
-
-    private func handleImport(_ result: Result<[URL], Error>) {
-        backupError = nil
-        backupStatus = nil
-        do {
-            let urls = try result.get()
-            guard let url = urls.first else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            // 先看文件属性限制大小，再读入内存；避免超大 JSON 造成内存峰值。
-            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-            let fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-            guard fileSize > 0 else {
-                backupError = "导入失败：备份文件为空"
-                return
-            }
-            guard fileSize <= Int64(PackageHubBackupValidator.maxBackupBytes) else {
-                backupError = "导入失败：" + (PackageHubBackupValidator.ValidationError.fileTooLarge.errorDescription ?? "备份文件过大")
-                return
-            }
-            let data = try Data(contentsOf: url)
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let decoded = try decoder.decode(PackageHubConfigBackup.self, from: data)
-            let backup = try PackageHubBackupValidator.validate(decoded)
-            pendingImport = backup
-            activeDialog = .importBackup
-        } catch let validation as PackageHubBackupValidator.ValidationError {
-            backupError = "导入失败：" + (validation.errorDescription ?? "备份校验失败")
-        } catch {
-            backupError = "导入失败：\(error.localizedDescription)"
-        }
-    }
-
-    /// 导入确认后若会改变应用锁状态，先要求一次本地设备鉴权；未设置锁屏密码时不会悄悄关闭现有应用锁。
-    private func confirmImportBackup() {
-        guard let backup = pendingImport else { return }
-        let importedLock = backup.settings.appLockEnabled ?? settings.appLockEnabled
-        let lockChanges = importedLock != settings.appLockEnabled
-        if lockChanges {
-            guard AppLockAuth.canAuthenticate() else {
-                if settings.appLockEnabled {
-                    backupError = "导入会关闭应用锁，但当前设备无法完成身份验证，已取消导入"
-                } else {
-                    applyImportBackup(allowEnableAppLock: false)
-                }
-                return
-            }
-            Task { @MainActor in
-                let (success, message) = await AppLockAuth.authenticateAsync(reason: "验证身份以导入备份并修改应用锁设置")
-                if success {
-                    applyImportBackup(allowEnableAppLock: true)
-                } else if let message = message {
-                    backupError = message
-                }
-            }
-        } else {
-            applyImportBackup(allowEnableAppLock: true)
-        }
-    }
-
-    private func applyImportBackup(allowEnableAppLock: Bool) {
-        guard let backup = pendingImport else { return }
-        var notes: [String] = []
-        SourcesStore.shared.replaceAll(backup.sources)
-        PackageAliasStore.shared.replaceAll(backup.aliases)
-        settings.appearanceMode = AppAppearanceMode(rawValue: backup.settings.appearanceMode) ?? .dark
-        settings.showRateLimit = backup.settings.showRateLimit
-        settings.cacheTTLMinutes = backup.settings.cacheTTLMinutes
-        settings.autoVerify = backup.settings.autoVerify
-        settings.autoOpenIPA = backup.settings.autoOpenIPA
-        settings.autoShareDeb = backup.settings.autoShareDeb
-        settings.loggingEnabled = backup.settings.loggingEnabled
-        // v1 备份没有代理/应用锁字段：缺失时保留本机当前值，避免旧备份意外重置安全或网络设置。
-        if let proxyEnabled = backup.settings.githubProxyEnabled {
-            settings.githubProxyEnabled = proxyEnabled
-        }
-        if let prefix = backup.settings.githubProxyPrefix, !prefix.isEmpty {
-            settings.githubProxyPrefix = prefix
-            proxyPrefix = prefix
-        }
-        if let lock = backup.settings.appLockEnabled {
-            if !lock {
-                settings.appLockEnabled = false
-            } else if allowEnableAppLock && AppLockAuth.canAuthenticate() {
-                settings.appLockEnabled = true
-            } else if !settings.appLockEnabled {
-                notes.append("设备未设置锁屏密码，未开启应用锁")
-            }
-        }
-        if let repo = backup.settings.netdiskRepo, !repo.isEmpty {
-            UserDefaults.standard.set(repo, forKey: "netdisk_repo")
-        } else {
-            UserDefaults.standard.removeObject(forKey: "netdisk_repo")
-        }
-        pendingImport = nil
-        backupStatus = "已恢复 \(backup.sources.count) 个软件源、\(backup.aliases.count) 条包别名及本地设置" + (notes.isEmpty ? "" : "（\(notes.joined(separator: "；"))）")
-        LogStore.shared.info("已导入配置备份: \(backup.sources.count) 个软件源，schema v\(backup.schemaVersion)")
-    }
-
-    // MARK: - 账号信息
 
     private var profileRow: some View {
         let user = auth.user
@@ -1040,17 +422,779 @@ struct SettingsView: View {
                 .foregroundColor(.accentColor)
         }
     }
+}
 
-    private func ttlLabel(_ minutes: Int) -> String {
-        minutes < 60 ? "\(minutes) 分钟" : "\(minutes / 60) 小时"
+private struct SettingsDownloadCachePage: View {
+    @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var rateLimit: RateLimitCenter
+
+    @State private var proxyPrefix: String = ""
+
+    var body: some View {
+        SettingsPageScaffold(title: "下载与缓存") {
+            VStack(alignment: .leading, spacing: 22) {
+                downloadCard
+                apiCard
+            }
+        }
+        .task {
+            if proxyPrefix.isEmpty {
+                proxyPrefix = settings.githubProxyPrefix
+            }
+        }
+        .onChange(of: proxyPrefix) { newValue in
+            settings.githubProxyPrefix = newValue
+        }
+    }
+
+    private var downloadCard: some View {
+        settingsCard(
+            "下载行为",
+            footer: "ipa 下载后弹出系统分享面板，选择 TrollStore 安装，不再依赖 apple-magnifier://。自动安装/自动分享前强制校验 SHA256（即使关闭下方预校验开关也不会绕过）；校验不匹配、缺少期望摘要或失败时只提示并阻断自动流程。加速前缀默认关闭：开启后仅公开仓库的 Release 附件和源码 ZIP 优先走 HTTPS 加速前缀（只拼接原始链接，不会把 GitHub Token 发给第三方）；失败会自动回退官方直连，私有仓库始终直连官方 API。"
+        ) {
+            toggleRow(icon: "checkmark.seal", title: "下载后自动校验 SHA256", isOn: $settings.autoVerify)
+            rowDivider()
+            toggleRow(icon: "shippingbox", title: "ipa 下载后弹出 TrollStore 安装面板", isOn: $settings.autoOpenIPA)
+            rowDivider()
+            toggleRow(icon: "square.and.arrow.up", title: "deb 下载后分享 Sileo", isOn: $settings.autoShareDeb)
+            rowDivider()
+            toggleRow(icon: "bolt.horizontal.circle", title: "公开仓库下载走 GitHub 加速前缀", isOn: $settings.githubProxyEnabled)
+            if settings.githubProxyEnabled {
+                rowDivider()
+                proxyPrefixEditor
+            }
+        }
+    }
+
+    private var proxyPrefixEditor: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("加速前缀")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(.secondary)
+            TextField("https://gh-proxy.com/", text: $proxyPrefix)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+                .keyboardType(.URL)
+                .font(.subheadline)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(.tertiarySystemFill))
+                )
+            HStack(spacing: 8) {
+                ForEach(GitHubDownloadProxyConfig.presetPrefixes, id: \.self) { prefix in
+                    let host = URL(string: prefix)?.host ?? prefix
+                    Button {
+                        proxyPrefix = prefix
+                        settings.githubProxyPrefix = prefix
+                    } label: {
+                        Text(host)
+                            .font(.caption2.weight(.semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(GlassTheme.accent.opacity(0.12)))
+                            .foregroundColor(GlassTheme.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button("恢复默认") {
+                    proxyPrefix = GitHubDownloadProxyConfig.defaultPrefix
+                    settings.githubProxyPrefix = GitHubDownloadProxyConfig.defaultPrefix
+                }
+                .font(.caption2.weight(.semibold))
+                .buttonStyle(.plain)
+                .foregroundColor(.secondary)
+            }
+            if let normalized = GitHubDownloadProxyConfig.normalizedPrefix(proxyPrefix) {
+                Label("当前生效：\(normalized)", systemImage: "checkmark.circle.fill")
+                    .font(.caption2)
+                    .foregroundColor(.green)
+                    .lineLimit(1)
+            } else {
+                Label("前缀格式无效（仅支持 HTTPS，不能含账号信息或查询参数）；公开仓库将直接走官方直连", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundColor(.orange)
+            }
+            Text("把 HTTPS 前缀拼在 https://github.com/... 原链接前面；仅允许 https://，且不允许带账号信息、query 或 fragment。")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    private var apiCard: some View {
+        settingsCard("API 与缓存") {
+            toggleRow(icon: "gauge", title: "显示 API 剩余配额", isOn: $settings.showRateLimit)
+            if settings.showRateLimit, let info = rateLimit.info {
+                rowDivider()
+                HStack(spacing: 8) {
+                    Text("剩余 \(info.remaining) / \(info.limit)")
+                        .font(.caption.weight(.medium))
+                    Spacer()
+                    Text("重置于 \(Fmt.dateTime(info.reset))")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+            rowDivider()
+            HStack(spacing: 11) {
+                iconTitle("clock.arrow.circlepath", "元数据缓存过期")
+                Spacer()
+                Picker("元数据缓存过期时间", selection: $settings.cacheTTLMinutes) {
+                    ForEach([10, 30, 60, 120, 360], id: \.self) { minutes in
+                        Text(ttlLabel(minutes)).tag(minutes)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .tint(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+        }
     }
 }
 
-private enum SettingsDialog: String, Identifiable {
-    case logout
-    case importBackup
+private struct SettingsUpdatePage: View {
+    @EnvironmentObject var auth: AuthManager
+    @EnvironmentObject var update: AppUpdateChecker
 
-    var id: String { rawValue }
+    var body: some View {
+        SettingsPageScaffold(title: "软件更新") {
+            updateCard
+        }
+        .task {
+            if !update.hasChecked, !update.isChecking {
+                await update.check(token: auth.token, force: true)
+            }
+        }
+    }
+
+    private var updateCard: some View {
+        settingsCard(
+            "软件更新",
+            footer: "更新来源为 GitHub 仓库 3449919932/PackageHub 的 ci-latest Release。下载完成后会自动校验 SHA256 并弹出系统分享面板，选择 TrollStore 即可安装。"
+        ) {
+            Button {
+                Task { await update.check(token: auth.token, force: true) }
+            } label: {
+                HStack(spacing: 11) {
+                    iconTitle("arrow.triangle.2.circlepath", "检查更新")
+                    Spacer()
+                    if update.isChecking {
+                        ProgressView().scaleEffect(0.75)
+                    } else if update.hasUpdate {
+                        Text("发现新版本")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.orange)
+                    } else if update.hasChecked && update.errorMessage == nil {
+                        Text("已是最新")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(update.isChecking)
+
+            if let msg = update.errorMessage {
+                rowDivider()
+                statusRow(icon: "exclamationmark.triangle.fill", text: msg, color: .red)
+            } else if update.hasUpdate, let asset = update.latestAsset, let release = update.latestRelease {
+                rowDivider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("发现新的全量包")
+                        .font(.subheadline.weight(.semibold))
+                    if let date = update.latestDate {
+                        Text("构建于 \(Fmt.dateTime(date)) · \(asset.displayName) · \(Fmt.bytes(asset.size))")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                    AppUpdateDownloadControl(asset: asset, release: release)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            }
+        }
+    }
+}
+
+private struct SettingsStoragePage: View {
+    var body: some View {
+        SettingsPageScaffold(title: "本地存储") {
+            SettingsStorageSection()
+        }
+    }
+}
+
+private struct SettingsBackupPage: View {
+    @EnvironmentObject var settings: AppSettings
+
+    @State private var backupShareItem: ShareSheetItem?
+    @State private var showImporter = false
+    @State private var pendingImport: PackageHubConfigBackup?
+    @State private var backupStatus: String?
+    @State private var backupError: String?
+
+    var body: some View {
+        SettingsPageScaffold(title: "备份与恢复") {
+            backupCard
+        }
+        .sheet(item: $backupShareItem) { item in
+            ShareSheet(items: [item.url])
+        }
+        .fileImporter(
+            isPresented: $showImporter,
+            allowedContentTypes: [.json],
+            allowsMultipleSelection: false
+        ) { result in
+            handleImport(result)
+        }
+        .confirmationDialog(
+            "导入配置备份？",
+            isPresented: Binding(
+                get: { pendingImport != nil },
+                set: { if !$0 { pendingImport = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("覆盖当前配置", role: .destructive) { confirmImportBackup() }
+            Button("取消", role: .cancel) { pendingImport = nil }
+        } message: {
+            Text(importSummary(pendingImport))
+        }
+    }
+
+    private var backupCard: some View {
+        settingsCard(
+            "备份与恢复",
+            footer: "备份文件是 JSON（schemaVersion 2），包含软件源列表（仅 HTTPS、最多 100 个）、包别名（最多 5000 条）以及外观/缓存/下载/日志/加速前缀/应用锁设置，不包含 GitHub 登录令牌。导入同时兼容 v1/v2：先校验文件大小（≤5 MB）和全部字段，再弹出确认覆盖；修改应用锁设置前还会要求本地身份验证。"
+        ) {
+            actionRow(icon: "square.and.arrow.up", title: "导出配置备份", trailingText: "JSON") {
+                exportConfig()
+            }
+            rowDivider()
+            actionRow(icon: "square.and.arrow.down", title: "导入配置备份", trailingText: "覆盖恢复") {
+                backupError = nil
+                backupStatus = nil
+                showImporter = true
+            }
+            if let status = backupStatus {
+                rowDivider()
+                statusRow(icon: "checkmark.circle.fill", text: status, color: .green)
+            }
+            if let err = backupError {
+                rowDivider()
+                statusRow(icon: "exclamationmark.triangle.fill", text: err, color: .red)
+            }
+            rowDivider()
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "externaldrive.badge.exclamationmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(.orange)
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("源码备份提醒")
+                        .font(.footnote.weight(.semibold))
+                    Text("iOS 源码已保存在 GitHub 公开仓库；Android 目前只有 APK，还没有工程源码。")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private func importSummary(_ backup: PackageHubConfigBackup?) -> String {
+        guard let b = backup else {
+            return "将用备份替换当前软件源列表、包别名和本地设置，不会退出 GitHub 登录。"
+        }
+        let proxyDesc: String
+        if b.settings.githubProxyEnabled == true {
+            proxyDesc = "开启（\(b.settings.githubProxyPrefix ?? "默认")）"
+        } else {
+            proxyDesc = "关闭"
+        }
+        let lockDesc = b.settings.appLockEnabled == true ? "开启" : "关闭"
+        return "备份包含 \(b.sources.count) 个软件源、\(b.aliases.count) 条包别名；加速前缀：\(proxyDesc)，应用锁：\(lockDesc)。将覆盖当前软件源列表、包别名和本地设置（schema v\(b.schemaVersion)），不会退出 GitHub 登录。"
+    }
+
+    private func exportConfig() {
+        backupError = nil
+        backupStatus = nil
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "yyyyMMdd-HHmm"
+        let fileName = "PackageHub-配置备份-\(fmt.string(from: Date())).json"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        let rawPrefix = settings.githubProxyPrefix
+        let normalizedPrefix = GitHubDownloadProxyConfig.normalizedPrefix(rawPrefix) ?? GitHubDownloadProxyConfig.defaultPrefix
+        let exportProxyEnabled = settings.githubProxyEnabled && GitHubDownloadProxyConfig.normalizedPrefix(rawPrefix) != nil
+        let rawPayload = PackageHubConfigBackup(
+            schemaVersion: PackageHubBackupValidator.currentSchemaVersion,
+            exportedAt: Date(),
+            sources: SourcesStore.shared.sources,
+            aliases: PackageAliasStore.shared.aliases,
+            settings: PackageHubBackupSettings(
+                appearanceMode: settings.appearanceMode.rawValue,
+                showRateLimit: settings.showRateLimit,
+                cacheTTLMinutes: settings.cacheTTLMinutes,
+                autoVerify: settings.autoVerify,
+                autoOpenIPA: settings.autoOpenIPA,
+                autoShareDeb: settings.autoShareDeb,
+                loggingEnabled: settings.loggingEnabled,
+                netdiskRepo: UserDefaults.standard.string(forKey: "netdisk_repo"),
+                githubProxyEnabled: exportProxyEnabled,
+                githubProxyPrefix: normalizedPrefix,
+                appLockEnabled: settings.appLockEnabled
+            )
+        )
+        do {
+            let payload = try PackageHubBackupValidator.validate(rawPayload)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(payload)
+            try data.write(to: url, options: .atomic)
+            backupShareItem = ShareSheetItem(url: url)
+            backupStatus = "已生成备份：\(payload.sources.count) 个软件源、\(payload.aliases.count) 条包别名（schema v\(payload.schemaVersion)）"
+            LogStore.shared.info("已导出配置备份: \(fileName)")
+        } catch {
+            backupError = "生成备份失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func handleImport(_ result: Result<[URL], Error>) {
+        backupError = nil
+        backupStatus = nil
+        do {
+            let urls = try result.get()
+            guard let url = urls.first else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            let fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            guard fileSize > 0 else {
+                backupError = "导入失败：备份文件为空"
+                return
+            }
+            guard fileSize <= Int64(PackageHubBackupValidator.maxBackupBytes) else {
+                backupError = "导入失败：" + (PackageHubBackupValidator.ValidationError.fileTooLarge.errorDescription ?? "备份文件过大")
+                return
+            }
+            let data = try Data(contentsOf: url)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let decoded = try decoder.decode(PackageHubConfigBackup.self, from: data)
+            let backup = try PackageHubBackupValidator.validate(decoded)
+            pendingImport = backup
+        } catch let validation as PackageHubBackupValidator.ValidationError {
+            backupError = "导入失败：" + (validation.errorDescription ?? "备份校验失败")
+        } catch {
+            backupError = "导入失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func confirmImportBackup() {
+        guard let backup = pendingImport else { return }
+        let importedLock = backup.settings.appLockEnabled ?? settings.appLockEnabled
+        let lockChanges = importedLock != settings.appLockEnabled
+        if lockChanges {
+            guard AppLockAuth.canAuthenticate() else {
+                if settings.appLockEnabled {
+                    backupError = "导入会关闭应用锁，但当前设备无法完成身份验证，已取消导入"
+                } else {
+                    applyImportBackup(allowEnableAppLock: false)
+                }
+                return
+            }
+            Task { @MainActor in
+                let (success, message) = await AppLockAuth.authenticateAsync(reason: "验证身份以导入备份并修改应用锁设置")
+                if success {
+                    applyImportBackup(allowEnableAppLock: true)
+                } else if let message = message {
+                    backupError = message
+                }
+            }
+        } else {
+            applyImportBackup(allowEnableAppLock: true)
+        }
+    }
+
+    private func applyImportBackup(allowEnableAppLock: Bool) {
+        guard let backup = pendingImport else { return }
+        var notes: [String] = []
+        SourcesStore.shared.replaceAll(backup.sources)
+        PackageAliasStore.shared.replaceAll(backup.aliases)
+        settings.appearanceMode = AppAppearanceMode(rawValue: backup.settings.appearanceMode) ?? .dark
+        settings.showRateLimit = backup.settings.showRateLimit
+        settings.cacheTTLMinutes = backup.settings.cacheTTLMinutes
+        settings.autoVerify = backup.settings.autoVerify
+        settings.autoOpenIPA = backup.settings.autoOpenIPA
+        settings.autoShareDeb = backup.settings.autoShareDeb
+        settings.loggingEnabled = backup.settings.loggingEnabled
+        if let proxyEnabled = backup.settings.githubProxyEnabled {
+            settings.githubProxyEnabled = proxyEnabled
+        }
+        if let prefix = backup.settings.githubProxyPrefix, !prefix.isEmpty {
+            settings.githubProxyPrefix = prefix
+        }
+        if let lock = backup.settings.appLockEnabled {
+            if !lock {
+                settings.appLockEnabled = false
+            } else if allowEnableAppLock && AppLockAuth.canAuthenticate() {
+                settings.appLockEnabled = true
+            } else if !settings.appLockEnabled {
+                notes.append("设备未设置锁屏密码，未开启应用锁")
+            }
+        }
+        if let repo = backup.settings.netdiskRepo, !repo.isEmpty {
+            UserDefaults.standard.set(repo, forKey: "netdisk_repo")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "netdisk_repo")
+        }
+        pendingImport = nil
+        backupStatus = "已恢复 \(backup.sources.count) 个软件源、\(backup.aliases.count) 条包别名及本地设置" + (notes.isEmpty ? "" : "（\(notes.joined(separator: "；"))）")
+        LogStore.shared.info("已导入配置备份: \(backup.sources.count) 个软件源，schema v\(backup.schemaVersion)")
+    }
+}
+
+private struct SettingsDeveloperLogPage: View {
+    @EnvironmentObject var settings: AppSettings
+    @State private var clientID: String = UserDefaults.standard.string(forKey: "oauth_client_id") ?? ""
+
+    var body: some View {
+        SettingsPageScaffold(title: "开发者与日志") {
+            VStack(alignment: .leading, spacing: 22) {
+                developerCard
+                logCard
+            }
+        }
+        .onChange(of: clientID) { newValue in
+            UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "oauth_client_id")
+        }
+    }
+
+    private var developerCard: some View {
+        settingsCard("开发者") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("OAuth Client ID")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.secondary)
+                TextField("OAuth App Client ID", text: $clientID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                    .font(.subheadline)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color(.tertiarySystemFill))
+                    )
+                Text("当前生效：\(AppConfig.isClientIDConfigured ? "已配置" : "未配置")（留空使用内置默认）")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                if !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("恢复默认 Client ID") {
+                        clientID = ""
+                        UserDefaults.standard.removeObject(forKey: "oauth_client_id")
+                    }
+                    .font(.caption.weight(.semibold))
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    private var logCard: some View {
+        settingsCard(
+            "日志",
+            footer: "关闭后不再写入新日志（已有日志仍可查看 / 导出）。日志文件超过约 1.5 MB 会自动轮转为 app.log.1（仅保留一份旧日志），日志页右上角可导出或清空。"
+        ) {
+            toggleRow(icon: "doc.text", title: "记录运行日志", isOn: $settings.loggingEnabled)
+            rowDivider()
+            NavigationLink(destination: LogView()) {
+                HStack(spacing: 11) {
+                    iconTitle("doc.text.magnifyingglass", "日志查看 / 导出")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.secondary.opacity(0.6))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+private struct SettingsAboutPage: View {
+    var body: some View {
+        SettingsPageScaffold(title: "关于") {
+            settingsCard(
+                "关于",
+                footer: "PackageHub 由大飞鱼开发，仅供个人学习与交流使用，不做静默安装；GitHub 及相关商标归其权利人所有。"
+            ) {
+                infoRow(icon: "person.fill", title: "作者", value: "大飞鱼")
+                rowDivider()
+                infoRow(icon: "c.circle", title: "版权", value: "© 2026 大飞鱼 保留所有权利", caption: true)
+                rowDivider()
+                infoRow(icon: "info.circle", title: "版本", value: "\(Bundle.main.shortVersion) (\(Bundle.main.buildNumber))")
+                rowDivider()
+                infoRow(icon: "shippingbox.fill", title: "定位", value: "个人 GitHub 包管理工具", caption: true)
+            }
+        }
+    }
+}
+
+// MARK: - 通用布局
+
+private func settingsCard<Content: View>(
+    _ title: String,
+    footer: String? = nil,
+    @ViewBuilder content: () -> Content
+) -> some View {
+    VStack(alignment: .leading, spacing: 9) {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundColor(.secondary)
+            .padding(.horizontal, 4)
+        VStack(spacing: 0) {
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(cornerRadius: 20, tint: GlassTheme.accent)
+        if let footer = footer {
+            Text(footer)
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+        }
+    }
+}
+
+private func rowDivider() -> some View {
+    Rectangle()
+        .fill(GlassTheme.hairline)
+        .frame(height: 0.6)
+        .padding(.horizontal, 14)
+}
+
+private func iconTitle(
+    _ icon: String,
+    _ title: String,
+    iconColor: Color = GlassTheme.accent,
+    titleColor: Color = .primary
+) -> some View {
+    HStack(spacing: 11) {
+        Image(systemName: icon)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundColor(iconColor)
+            .frame(width: 22)
+        Text(title)
+            .font(.subheadline)
+            .foregroundColor(titleColor)
+    }
+}
+
+private func toggleRow(icon: String, title: String, isOn: Binding<Bool>) -> some View {
+    HStack(spacing: 11) {
+        iconTitle(icon, title)
+        Spacer()
+        Toggle("", isOn: isOn)
+            .labelsHidden()
+            .tint(GlassTheme.accent)
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 11)
+}
+
+private func actionRow(
+    icon: String,
+    title: String,
+    trailingText: String? = nil,
+    tint: Color = .primary,
+    iconTint: Color = GlassTheme.accent,
+    disabled: Bool = false,
+    action: @escaping () -> Void
+) -> some View {
+    Button(action: action) {
+        HStack(spacing: 11) {
+            iconTitle(icon, title, iconColor: iconTint, titleColor: tint)
+            Spacer()
+            if let trailingText = trailingText {
+                Text(trailingText)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(disabled)
+    .opacity(disabled ? 0.45 : 1)
+}
+
+private func statusRow(icon: String, text: String, color: Color) -> some View {
+    HStack(alignment: .top, spacing: 8) {
+        Image(systemName: icon)
+            .font(.caption.weight(.semibold))
+            .foregroundColor(color)
+            .frame(width: 18)
+        Text(text)
+            .font(.caption)
+            .foregroundColor(color)
+            .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 10)
+}
+
+private func infoRow(icon: String, title: String, value: String, caption: Bool = false) -> some View {
+    HStack(spacing: 11) {
+        iconTitle(icon, title)
+        Spacer()
+        Text(value)
+            .font(caption ? .caption : .subheadline)
+            .foregroundColor(.secondary)
+            .multilineTextAlignment(.trailing)
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 13)
+}
+
+private func ttlLabel(_ minutes: Int) -> String {
+    minutes < 60 ? "\(minutes) 分钟" : "\(minutes / 60) 小时"
+}
+
+private struct SettingsMenuLink: View {
+    let icon: String
+    let title: String
+    let subtitle: String?
+    let destination: AnyView
+
+    var body: some View {
+        NavigationLink(destination: destination) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(GlassTheme.accent)
+                        .frame(width: 30, height: 30)
+                    Image(systemName: icon)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline)
+                        .foregroundColor(.primary)
+                    if let subtitle = subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.secondary.opacity(0.6))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct AppUpdateDownloadControl: View {
+    let asset: ReleaseAsset
+    let release: Release
+
+    @EnvironmentObject var auth: AuthManager
+    @ObservedObject var dm = DownloadManager.shared
+    @State private var shareItem: ShareSheetItem?
+
+    private var key: String { "asset-\(asset.id)" }
+    private var state: DownloadState? { dm.states[key] }
+    private var localURL: URL? { dm.localURL(for: key) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let st = state, st.phase == .downloading || st.phase == .queued || st.phase == .paused {
+                if st.phase == .queued {
+                    HStack(spacing: 6) {
+                        ProgressView().scaleEffect(0.75)
+                        Text("等待下载更新…")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                } else {
+                    ProgressView(value: st.progress)
+                    Text("\(st.phase == .paused ? "已暂停" : "正在下载更新") \(Int(st.progress * 100))% · \(Fmt.bytes(st.receivedBytes)) / \(st.totalBytes > 0 ? Fmt.bytes(st.totalBytes) : "?")")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                DownloadControlBar(dm: dm, key: key)
+            } else if let st = state, case .failed(let message) = st.phase {
+                Label("下载失败：\(message)", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundColor(.red)
+                DownloadControlBar(dm: dm, key: key)
+            } else if let url = localURL {
+                Label("更新包已下载，可直接安装", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundColor(.green)
+                Button {
+                    shareItem = ShareSheetItem(url: url)
+                } label: {
+                    Label("分享到 TrollStore 安装", systemImage: "square.and.arrow.up")
+                        .font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            } else {
+                Button {
+                    _ = dm.startReleaseAsset(asset: asset, repo: AppUpdateChecker.repository, release: release, token: auth.token)
+                } label: {
+                    Label("下载并安装更新", systemImage: "arrow.down.circle.fill")
+                        .font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(auth.token == nil)
+            }
+
+            Button {
+                SchemeHandler.openInSafari(AppUpdateChecker.releasePageURL)
+            } label: {
+                Label("在浏览器打开 Release", systemImage: "safari")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .sheet(item: $shareItem) { item in
+            ShareSheet(items: [item.url])
+        }
+    }
 }
 
 private struct SettingsStorageSection: View {
