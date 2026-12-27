@@ -1,0 +1,35 @@
+name: Sync iOS v1.0.13 source
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/sync-v1.0.13-temp.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Download and extract source changes
+        run: |
+          set -euo pipefail
+          curl -fsSL -m 120 -o /tmp/pkg-v1.0.13-src.tar.gz "https://aka.doubaocdn.com/s/ANnWjqiDbA"
+          tar -tzf /tmp/pkg-v1.0.13-src.tar.gz
+          tar -xzf /tmp/pkg-v1.0.13-src.tar.gz -C .
+      - name: Commit and push source changes
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No source changes to commit"
+            exit 0
+          fi
+          git commit -m "feat(ios): add download pause/resume/stop and background resume (v1.0.13)"
+          git push origin HEAD:main
