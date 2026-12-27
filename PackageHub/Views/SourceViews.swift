@@ -90,32 +90,36 @@ struct SourceListView: View {
         } label: {
             HStack(spacing: 14) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color.white.opacity(0.18))
-                        .frame(width: 52, height: 52)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(GlassTheme.accent.opacity(0.12))
+                        .frame(width: 50, height: 50)
                     Image(systemName: "sparkles.rectangle.stack.fill")
-                        .font(.system(size: 21, weight: .semibold))
-                        .foregroundColor(.white)
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundColor(GlassTheme.accent)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("一键创建我的越狱源")
                         .font(.headline)
-                        .foregroundColor(.white)
+                        .foregroundColor(.primary)
                     Text("自定义名字、图标、背景 · 自动生成 GitHub Pages 源")
                         .font(.caption)
-                        .foregroundColor(.white.opacity(0.82))
+                        .foregroundColor(.secondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(.white.opacity(0.85))
+                    .foregroundColor(.secondary.opacity(0.6))
             }
             .padding(16)
             .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(GlassTheme.accent)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(GlassTheme.surfaceColor)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(GlassTheme.separatorColor.opacity(0.35), lineWidth: 0.5)
             )
         }
         .buttonStyle(NetdiskPressStyle())
@@ -184,7 +188,7 @@ struct SourceListView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(GlassTheme.cardStroke, lineWidth: 1)
+                .stroke(GlassTheme.separatorColor.opacity(0.35), lineWidth: 0.5)
         )
     }
 
@@ -2823,7 +2827,12 @@ struct SourceBuilderSheet: View {
     // MARK: - 预览
 
     private var previewCard: some View {
-        ZStack(alignment: .bottomLeading) {
+        let hasCustomBanner = bannerImage != nil
+        let titleColor: Color = hasCustomBanner ? .white : .primary
+        let summaryColor: Color = hasCustomBanner ? Color.white.opacity(0.80) : .secondary
+        let pillTextColor: Color = hasCustomBanner ? Color.white.opacity(0.90) : GlassTheme.accent
+        let pillFill: Color = hasCustomBanner ? Color.white.opacity(0.16) : GlassTheme.accent.opacity(0.12)
+        return ZStack(alignment: .bottomLeading) {
             GeometryReader { geo in
                 Group {
                     if let bannerImage = bannerImage {
@@ -2836,19 +2845,18 @@ struct SourceBuilderSheet: View {
                         ZStack {
                             LinearGradient(
                                 colors: [
-                                    accent.color.opacity(0.70),
-                                    Color(red: 0.04, green: 0.12, blue: 0.09),
-                                    Color.black
+                                    GlassTheme.surfaceColor,
+                                    GlassTheme.accent.opacity(0.14)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
                             Circle()
-                                .fill(accent.color.opacity(0.28))
+                                .fill(GlassTheme.accent.opacity(0.10))
                                 .frame(width: 220, height: 220)
                                 .offset(x: geo.size.width * 0.28, y: -54)
                             RoundedRectangle(cornerRadius: 28, style: .continuous)
-                                .fill(Color.white.opacity(0.08))
+                                .fill(GlassTheme.surfaceColor.opacity(0.55))
                                 .frame(width: 190, height: 110)
                                 .rotationEffect(.degrees(-16))
                                 .offset(x: -60, y: 26)
@@ -2859,32 +2867,34 @@ struct SourceBuilderSheet: View {
             }
             .frame(height: 190)
 
-            LinearGradient(
-                colors: [.clear, Color.black.opacity(0.78)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 150)
+            if hasCustomBanner {
+                LinearGradient(
+                    colors: [.clear, Color.black.opacity(0.78)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 150)
+            }
 
             HStack(spacing: 13) {
                 iconPreview(size: 62)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(cleanName.isEmpty ? "我的越狱源" : cleanName)
                         .font(.headline)
-                        .foregroundColor(.white)
+                        .foregroundColor(titleColor)
                         .lineLimit(1)
                     Text(cleanSummary.isEmpty ? "自定义源名称、图标与背景" : cleanSummary)
                         .font(.caption)
-                        .foregroundColor(.white.opacity(0.80))
+                        .foregroundColor(summaryColor)
                         .lineLimit(2)
                 }
                 Spacer(minLength: 4)
                 Text("预览")
                     .font(.caption2.weight(.semibold))
-                    .foregroundColor(.white.opacity(0.9))
+                    .foregroundColor(pillTextColor)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.white.opacity(0.16)))
+                    .background(Capsule().fill(pillFill))
             }
             .padding(16)
         }
@@ -2892,7 +2902,7 @@ struct SourceBuilderSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(GlassTheme.cardStroke, lineWidth: 1)
+                .stroke(GlassTheme.separatorColor.opacity(0.45), lineWidth: 0.6)
         )
     }
 
@@ -3539,7 +3549,12 @@ struct SourceEditSheet: View {
     // MARK: - 预览
 
     private var previewCard: some View {
-        ZStack(alignment: .bottomLeading) {
+        let hasCustomBanner = bannerImage != nil
+        let titleColor: Color = hasCustomBanner ? .white : .primary
+        let summaryColor: Color = hasCustomBanner ? Color.white.opacity(0.80) : .secondary
+        let pillTextColor: Color = hasCustomBanner ? Color.white.opacity(0.90) : GlassTheme.accent
+        let pillFill: Color = hasCustomBanner ? Color.white.opacity(0.16) : GlassTheme.accent.opacity(0.12)
+        return ZStack(alignment: .bottomLeading) {
             GeometryReader { geo in
                 Group {
                     if let bannerImage = bannerImage {
@@ -3552,15 +3567,14 @@ struct SourceEditSheet: View {
                         ZStack {
                             LinearGradient(
                                 colors: [
-                                    accent.color.opacity(0.70),
-                                    Color(red: 0.04, green: 0.12, blue: 0.09),
-                                    Color.black
+                                    GlassTheme.surfaceColor,
+                                    GlassTheme.accent.opacity(0.14)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
                             Circle()
-                                .fill(accent.color.opacity(0.28))
+                                .fill(GlassTheme.accent.opacity(0.10))
                                 .frame(width: 220, height: 220)
                                 .offset(x: geo.size.width * 0.28, y: -54)
                         }
@@ -3570,28 +3584,30 @@ struct SourceEditSheet: View {
             }
             .frame(height: 190)
 
-            LinearGradient(colors: [.clear, Color.black.opacity(0.78)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 150)
+            if hasCustomBanner {
+                LinearGradient(colors: [.clear, Color.black.opacity(0.78)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 150)
+            }
 
             HStack(spacing: 13) {
                 iconPreview(size: 62)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(cleanName.isEmpty ? source.label : cleanName)
                         .font(.headline)
-                        .foregroundColor(.white)
+                        .foregroundColor(titleColor)
                         .lineLimit(1)
                     Text(cleanSummary.isEmpty ? "自定义源名称、图标与背景" : cleanSummary)
                         .font(.caption)
-                        .foregroundColor(.white.opacity(0.80))
+                        .foregroundColor(summaryColor)
                         .lineLimit(2)
                 }
                 Spacer(minLength: 4)
                 Text("预览")
                     .font(.caption2.weight(.semibold))
-                    .foregroundColor(.white.opacity(0.9))
+                    .foregroundColor(pillTextColor)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.white.opacity(0.16)))
+                    .background(Capsule().fill(pillFill))
             }
             .padding(16)
         }
@@ -3599,7 +3615,7 @@ struct SourceEditSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(GlassTheme.cardStroke, lineWidth: 1)
+                .stroke(GlassTheme.separatorColor.opacity(0.45), lineWidth: 0.6)
         )
     }
 
