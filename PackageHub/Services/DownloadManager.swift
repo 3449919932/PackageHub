@@ -1184,7 +1184,7 @@ private final class RangeChunkDownloader: NSObject, URLSessionDataDelegate {
             lock.unlock()
             try? h?.close()
             task.cancel()
-            s?.invalidateAndCancel()
+            s.invalidateAndCancel()
             let ns = error as NSError
             if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled {
                 return
@@ -1197,7 +1197,7 @@ private final class RangeChunkDownloader: NSObject, URLSessionDataDelegate {
         finished = true
         lock.unlock()
         try? h?.close()
-        s?.finishTasksAndInvalidate()
+        s.finishTasksAndInvalidate()
 
         let expected: Int64
         if chunkEnd >= 0 {
