@@ -88,17 +88,7 @@ struct SettingsView: View {
 
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 22) {
-                        appearanceSection
-                        accountSection
-                        securitySection
-                        apiSection
-                        downloadSection
-                        updateSection
-                        SettingsStorageSection()
-                        backupSection
-                        developerSection
-                        logSection
-                        aboutSection
+                        settingsMenu
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -157,6 +147,128 @@ struct SettingsView: View {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    // MARK: - 二级菜单
+
+    private var settingsMenu: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            settingsCard("常用") {
+                menuRow(icon: "paintbrush.fill", title: "外观", subtitle: settings.appearanceMode.title) {
+                    settingsPage("外观") { appearanceSection }
+                }
+                rowDivider()
+                menuRow(icon: "person.crop.circle.fill", title: "账号与安全", subtitle: accountSecuritySubtitle) {
+                    settingsPage("账号与安全") {
+                        accountSection
+                        securitySection
+                    }
+                }
+                rowDivider()
+                menuRow(icon: "arrow.down.circle.fill", title: "下载与缓存", subtitle: downloadSubtitle) {
+                    settingsPage("下载与缓存") {
+                        downloadSection
+                        apiSection
+                    }
+                }
+                rowDivider()
+                menuRow(icon: "arrow.triangle.2.circlepath", title: "软件更新", subtitle: updateSubtitle) {
+                    settingsPage("软件更新") { updateSection }
+                }
+            }
+            settingsCard("数据") {
+                menuRow(icon: "internaldrive.fill", title: "本地存储", subtitle: "已下载文件与缓存清理") {
+                    settingsPage("本地存储") { SettingsStorageSection() }
+                }
+                rowDivider()
+                menuRow(icon: "externaldrive.fill", title: "备份与恢复", subtitle: "导出 / 导入配置备份") {
+                    settingsPage("备份与恢复") { backupSection }
+                }
+            }
+            settingsCard("更多") {
+                menuRow(icon: "hammer.fill", title: "开发者与日志", subtitle: "OAuth Client ID · 运行日志") {
+                    settingsPage("开发者与日志") {
+                        developerSection
+                        logSection
+                    }
+                }
+                rowDivider()
+                menuRow(icon: "info.circle.fill", title: "关于", subtitle: "版本 \(Bundle.main.shortVersion) (\(Bundle.main.buildNumber))") {
+                    settingsPage("关于") { aboutSection }
+                }
+            }
+        }
+    }
+
+    private var accountSecuritySubtitle: String {
+        let login = auth.user?.login ?? (auth.isLoggedIn ? "已登录" : "未登录")
+        return "\(login) · 应用锁\(settings.appLockEnabled ? "已开启" : "未开启")"
+    }
+
+    private var downloadSubtitle: String {
+        settings.githubProxyEnabled ? "加速前缀已开启 · 校验与缓存" : "加速前缀已关闭 · 校验与缓存"
+    }
+
+    private var updateSubtitle: String {
+        if update.isChecking { return "正在检查更新…" }
+        if update.hasUpdate { return "发现新版本" }
+        if update.hasChecked, update.errorMessage != nil { return "检查更新失败，点开重试" }
+        return "当前版本 \(Bundle.main.shortVersion) (\(Bundle.main.buildNumber))"
+    }
+
+    private func settingsPage<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        ZStack {
+            GlassBackdrop()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    content()
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 36)
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func menuRow<Destination: View>(
+        icon: String,
+        title: String,
+        subtitle: String? = nil,
+        @ViewBuilder destination: () -> Destination
+    ) -> some View {
+        NavigationLink(destination: destination()) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(GlassTheme.accent)
+                        .frame(width: 30, height: 30)
+                    Image(systemName: icon)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline)
+                        .foregroundColor(.primary)
+                    if let subtitle = subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.secondary.opacity(0.6))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 分区
@@ -949,7 +1061,7 @@ private struct SettingsStorageSection: View {
     var body: some View {
         let storageEmpty = cacheBytes == 0 && dm.index.isEmpty
         VStack(alignment: .leading, spacing: 9) {
-            Text("本地存储")
+            Text("存储空间")
                 .font(.caption.weight(.semibold))
                 .foregroundColor(.secondary)
                 .padding(.horizontal, 4)
