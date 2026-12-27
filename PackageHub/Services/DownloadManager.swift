@@ -1018,7 +1018,7 @@ private final class RangeChunkDownloader: NSObject, URLSessionDataDelegate {
             try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             // 分片任务的每个 chunk 都有自己的本地文件：只有已落盘字节为 0 才算全新分片。
             // 不能用 requestStart == 0 判断，否则第 2-4 段（range.start > 0）首次下载会误找断点文件。
-            if DownloadManager.shouldCreateChunkFile(existingBytes: existingBytes) {
+            if DownloadManager.shouldCreateChunkFile(existingBytes: requestStart - chunkStart) {
                 try Data().write(to: destination, options: .atomic)
                 handle = try FileHandle(forWritingTo: destination)
                 written = 0
@@ -1504,7 +1504,7 @@ private final class ResumableDownloadJob {
             requestStart: requestStart,
             destination: part,
             request: request,
-            existingBytes: existingBytes,
+            existingBytes: requestStart - chunkStart,
             expectedValidator: validator,
             requiresValidator: requireValidator,
             onProgress: { [weak self] written, reportedTotal in
