@@ -277,12 +277,13 @@ struct RepoDetailView: View {
                 .font(.footnote.weight(.semibold))
                 .buttonStyle(.borderless)
             }
-        } else if let st = sourceZipState, st.phase == .downloading {
+        } else if let st = sourceZipState, st.phase == .downloading || st.phase == .paused {
             VStack(alignment: .leading, spacing: 6) {
                 ProgressView(value: st.progress)
-                Text("正在下载源码 ZIP \(Int(st.progress * 100))%")
+                Text("\(st.phase == .paused ? "源码 ZIP 已暂停" : "正在下载源码 ZIP") \(Int(st.progress * 100))% · \(Fmt.bytes(st.receivedBytes)) / \(st.totalBytes > 0 ? Fmt.bytes(st.totalBytes) : "?")")
                     .font(.caption)
                     .foregroundColor(.secondary)
+                DownloadControlBar(dm: dm, key: sourceZipKey)
             }
             .padding(.vertical, 2)
         } else if let err = sourceZipError {
@@ -713,12 +714,13 @@ struct AssetRowView: View {
                     .foregroundColor(.green)
             }
 
-            if let st = state, st.phase == .downloading {
-                VStack(alignment: .leading, spacing: 2) {
+            if let st = state, st.phase == .downloading || st.phase == .paused {
+                VStack(alignment: .leading, spacing: 6) {
                     ProgressView(value: st.progress)
-                    Text("下载中 \(Int(st.progress * 100))% · \(Fmt.bytes(st.receivedBytes)) / \(st.totalBytes > 0 ? Fmt.bytes(st.totalBytes) : "?")")
+                    Text("\(st.phase == .paused ? "已暂停" : "下载中") \(Int(st.progress * 100))% · \(Fmt.bytes(st.receivedBytes)) / \(st.totalBytes > 0 ? Fmt.bytes(st.totalBytes) : "?")")
                         .font(.caption2)
                         .foregroundColor(.secondary)
+                    DownloadControlBar(dm: dm, key: key)
                 }
             } else if let st = state, case .failed(let msg) = st.phase {
                 Label("下载失败: \(msg)", systemImage: "exclamationmark.triangle")

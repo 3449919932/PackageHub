@@ -1165,18 +1165,44 @@ struct DownloadedFilesView: View {
     }
 
     private var totalSize: Int64 { items.reduce(0) { $0 + $1.size } }
+    private var activeInfos: [ActiveDownloadInfo] { dm.activeDownloadInfos() }
 
     var body: some View {
         List {
-            if items.isEmpty {
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("还没有已下载的文件").font(.headline)
-                        Text("在项目、网盘或软件源里下载的 deb / ipa / 源码 zip 会保存在这里，可左滑删除单个文件。")
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
+            if !activeInfos.isEmpty {
+                Section(header: Text("下载任务（\(activeInfos.count)）"), footer: Text("暂停/继续会保存断点；切到后台时正在下载的任务会自动暂停，回到前台点「继续」即可续传。停止会清理临时断点文件。")) {
+                    ForEach(activeInfos) { info in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text(info.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(2)
+                                Spacer()
+                                Text(info.state.phase == .paused ? "已暂停" : "下载中")
+                                    .font(.caption)
+                                    .foregroundColor(info.state.phase == .paused ? .orange : .secondary)
+                            }
+                            ProgressView(value: info.state.progress)
+                            Text("\(Fmt.bytes(info.state.receivedBytes)) / \(info.state.totalBytes > 0 ? Fmt.bytes(info.state.totalBytes) : "?")")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                            DownloadControlBar(dm: dm, key: info.id)
+                        }
+                        .padding(.vertical, 4)
                     }
-                    .padding(.vertical, 6)
+                }
+            }
+            if items.isEmpty {
+                if activeInfos.isEmpty {
+                    Section {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("还没有已下载的文件").font(.headline)
+                            Text("在项目、网盘或软件源里下载的 deb / ipa / 源码 zip 会保存在这里，可左滑删除单个文件。")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.vertical, 6)
+                    }
                 }
             } else {
                 Section(header: Text("共 \(items.count) 个文件 · \(Fmt.bytes(totalSize))")) {
@@ -1193,8 +1219,9 @@ struct DownloadedFilesView: View {
                         }
                     }
                 }
-
-                Section(footer: Text("左滑单个文件可单独删除；删除后不可恢复。")) {
+            }
+            if !items.isEmpty || !activeInfos.isEmpty {
+                Section(footer: Text("左滑单个文件可单独删除；删除后不可恢复。清空下载会同时取消并清理所有下载断点。")) {
                     Button(role: .destructive) {
                         showClearConfirm = true
                     } label: {
@@ -1215,7 +1242,7 @@ struct DownloadedFilesView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会删除所有已下载的 deb / ipa / 源码 zip 文件，共 \(items.count) 个，不能恢复。")
+            Text("会删除所有已下载的 deb / ipa / 源码 zip 文件，共 \(items.count) 个，并清理 \(activeInfos.count) 个下载任务的断点，不能恢复。")
         }
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])

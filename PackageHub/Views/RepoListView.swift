@@ -2338,6 +2338,7 @@ struct NetdiskCategoryView: View {
     @State private var batchDeleting = false
     @State private var batchDownloading = false
     @State private var batchCancelRequested = false
+    @State private var batchActiveKey: String?
     @State private var batchProgress: String?
 
     @State private var pendingPreviewKey: String?
@@ -2448,7 +2449,10 @@ struct NetdiskCategoryView: View {
                         Spacer(minLength: 8)
                         Button("停止队列") {
                             batchCancelRequested = true
-                            bannerMessage = "正在停止批量下载队列（当前文件会继续完成）…"
+                            if let key = batchActiveKey {
+                                dm.stopDownload(key: key)
+                            }
+                            bannerMessage = "正在停止批量下载队列并清理当前文件…"
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -2735,6 +2739,7 @@ struct NetdiskCategoryView: View {
         selectedIDs.removeAll()
         batchDownloading = true
         batchCancelRequested = false
+        batchActiveKey = nil
         bannerMessage = "准备串行下载 \(pending.count) 个文件（逐个下载，避免占满网络和内存）…"
 
         Task { @MainActor in
@@ -2743,6 +2748,7 @@ struct NetdiskCategoryView: View {
             var cancelled = false
             var lastError: String?
             var stoppedByMissingTask = false
+            var stoppedByPause = false
             downloadLoop: for (idx, asset) in pending.enumerated() {
                 if Task.isCancelled || batchCancelRequested {
                     cancelled = true
@@ -2759,6 +2765,7 @@ struct NetdiskCategoryView: View {
                     lastError = "\(asset.displayName): 无法创建下载任务"
                     continue
                 }
+                batchActiveKey = startedKey
                 var settledChecks = 0
                 var missingChecks = 0
                 while true {
@@ -2772,6 +2779,12 @@ struct NetdiskCategoryView: View {
                     }
                     if let st = dm.states[startedKey] {
                         missingChecks = 0
+                        if st.phase == .paused {
+                            cancelled = true
+                            stoppedByPause = true
+                            lastError = "\(asset.displayName): 下载已暂停，可在下载列表点击「继续」"
+                            break downloadLoop
+                        }
                         if case .failed(let msg) = st.phase {
                             failed += 1
                             lastError = "\(asset.displayName): \(msg)"
@@ -2794,16 +2807,21 @@ struct NetdiskCategoryView: View {
                         if missingChecks >= 4 {
                             cancelled = true
                             stoppedByMissingTask = true
-                            lastError = "\(asset.displayName): 下载任务已被取消，或本地下载状态已被清空"
+                            lastError = "\(asset.displayName): 下载任务已取消，或本地下载状态已清空"
                             break downloadLoop
                         }
                     }
                     try? await Task.sleep(nanoseconds: 250_000_000)
                 }
+                batchActiveKey = nil
             }
+            batchActiveKey = nil
             batchDownloading = false
             batchCancelRequested = false
-            if cancelled {
+            if stoppedByPause {
+                bannerMessage = "批量下载已暂停：成功 \(completed) 个，失败 \(failed) 个" + (skipped > 0 ? "（\(skipped) 个已在本地）" : "") + (lastError.map { "；\($0)" } ?? "")
+                deleteError = nil
+            } else if cancelled {
                 bannerMessage = "批量下载队列已停止：成功 \(completed) 个，失败 \(failed) 个" + (skipped > 0 ? "（\(skipped) 个已在本地）" : "")
                 if stoppedByMissingTask {
                     deleteError = "批量下载已停止：\(lastError ?? "下载任务状态已消失")"
@@ -3883,12 +3901,13 @@ struct PublicAssetRowView: View {
                     .foregroundColor(.green)
             }
 
-            if let st = state, st.phase == .downloading {
-                VStack(alignment: .leading, spacing: 2) {
+            if let st = state, st.phase == .downloading || st.phase == .paused {
+                VStack(alignment: .leading, spacing: 6) {
                     ProgressView(value: st.progress)
-                    Text("下载中 \(Int(st.progress * 100))% · \(Fmt.bytes(st.receivedBytes)) / \(st.totalBytes > 0 ? Fmt.bytes(st.totalBytes) : "?")")
+                    Text("\(st.phase == .paused ? "已暂停" : "下载中") \(Int(st.progress * 100))% · \(Fmt.bytes(st.receivedBytes)) / \(st.totalBytes > 0 ? Fmt.bytes(st.totalBytes) : "?")")
                         .font(.caption2)
                         .foregroundColor(.secondary)
+                    DownloadControlBar(dm: dm, key: key)
                 }
             } else if let st = state, case .failed(let msg) = st.phase {
                 Label("下载失败: \(msg)", systemImage: "exclamationmark.triangle")

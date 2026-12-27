@@ -335,3 +335,73 @@ final class ProxyAndSourceValidationTests: XCTestCase {
         XCTAssertTrue(AppConfig.oauthScopes.contains("delete_repo"))
     }
 }
+
+final class DownloadResumePersistenceTests: XCTestCase {
+    func testPersistedRequestStripsAuthorizationBeforeSerialization() throws {
+        var req = URLRequest(url: URL(string: "https://api.github.com/repos/owner/repo/releases/assets/123")!)
+        req.setValue("Bearer super-secret-token", forHTTPHeaderField: "Authorization")
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        let persisted = PersistedURLRequest(req)
+        XCTAssertTrue(persisted.needsAuth)
+        XCTAssertNil(persisted.headers["Authorization"])
+        XCTAssertEqual(persisted.headers["Accept"], "application/octet-stream")
+
+        let data = try JSONEncoder().encode(persisted)
+        let raw = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(raw.contains("super-secret-token"))
+        let decoded = try JSONDecoder().decode(PersistedURLRequest.self, from: data)
+        XCTAssertEqual(decoded.url, req.url?.absoluteString)
+        XCTAssertTrue(decoded.needsAuth)
+        XCTAssertEqual(decoded.headers["Accept"], "application/octet-stream")
+    }
+
+    func testPersistedPublicRequestRebuildsWithoutAuthorization() throws {
+        var req = URLRequest(url: URL(string: "https://gh-proxy.com/https://github.com/owner/repo/releases/download/v1/app.ipa")!)
+        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let persisted = PersistedURLRequest(req)
+        XCTAssertFalse(persisted.needsAuth)
+        let rebuilt = try XCTUnwrap(persisted.buildRequest())
+        XCTAssertEqual(rebuilt.url?.absoluteString, req.url?.absoluteString)
+        XCTAssertEqual(rebuilt.value(forHTTPHeaderField: "Accept-Encoding"), "identity")
+        XCTAssertNil(rebuilt.value(forHTTPHeaderField: "Authorization"))
+    }
+
+    func testResumeManifestRoundTripPreservesChunkAndValidatorData() throws {
+        let request = PersistedURLRequest(URLRequest(url: URL(string: "https://example.com/app.ipa")!))
+        let fallback = PersistedURLRequest(URLRequest(url: URL(string: "https://example.org/app.ipa")!))
+        let pending = PendingDownload(
+            key: "asset-1",
+            relativePath: "Downloads/repo/v1/app.ipa",
+            fileName: "app.ipa",
+            kind: .ipa,
+            trollStoreURL: nil,
+            expectedSHA256: "abc",
+            expectedSize: 4_194_304
+        )
+        let manifest = DownloadResumeManifest(
+            key: pending.key,
+            pending: pending,
+            primaryRequest: request,
+            fallbackRequest: fallback,
+            total: 4_194_304,
+            chunkCount: 4,
+            expectedValidator: "etag:\"v1\"",
+            directoryName: "resume-dir"
+        )
+        let data = try JSONEncoder().encode(manifest)
+        let decoded = try JSONDecoder().decode(DownloadResumeManifest.self, from: data)
+        XCTAssertEqual(decoded.key, "asset-1")
+        XCTAssertEqual(decoded.total, 4_194_304)
+        XCTAssertEqual(decoded.chunkCount, 4)
+        XCTAssertEqual(decoded.expectedValidator, "etag:\"v1\"")
+        XCTAssertEqual(decoded.fallbackRequest?.url, "https://example.org/app.ipa")
+        XCTAssertEqual(decoded.pending.fileName, "app.ipa")
+    }
+
+    func testDownloadPhasePausedIsDistinctFromFailed() {
+        let paused = DownloadState(phase: .paused, progress: 0.5, receivedBytes: 5, totalBytes: 10)
+        XCTAssertTrue(paused.phase == .paused)
+        XCTAssertFalse(paused.phase == .downloading)
+        XCTAssertNotEqual(paused.phase, .failed("x"))
+    }
+}

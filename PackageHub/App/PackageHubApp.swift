@@ -157,6 +157,7 @@ struct RootView: View {
                     privacyShieldVisible = true
                 }
             case .background:
+                DownloadManager.shared.pauseAllActiveDownloadsForBackground()
                 if settings.appLockEnabled && auth.isLoggedIn {
                     privacyShieldVisible = true
                     locked = true

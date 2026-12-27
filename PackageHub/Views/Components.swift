@@ -184,6 +184,46 @@ struct Badge: View {
     }
 }
 
+struct DownloadControlBar: View {
+    @ObservedObject var dm: DownloadManager
+    let key: String
+
+    var body: some View {
+        if dm.states[key]?.phase == .downloading {
+            controls(isPaused: false)
+        } else if dm.states[key]?.phase == .paused {
+            controls(isPaused: true)
+        }
+    }
+
+    @ViewBuilder
+    private func controls(isPaused: Bool) -> some View {
+        HStack(spacing: 8) {
+            if isPaused {
+                Button {
+                    dm.resumeDownload(key: key)
+                } label: {
+                    Label("继续", systemImage: "play.fill")
+                }
+            } else {
+                Button {
+                    dm.pauseDownload(key: key)
+                } label: {
+                    Label("暂停", systemImage: "pause.fill")
+                }
+            }
+            Button(role: .destructive) {
+                dm.stopDownload(key: key)
+            } label: {
+                Label("停止", systemImage: "stop.fill")
+            }
+        }
+        .font(.caption)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+}
+
 struct VerifyBadge: View {
     let state: VerifyState
 

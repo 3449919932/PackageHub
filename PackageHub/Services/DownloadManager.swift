@@ -18,6 +18,7 @@ enum DownloadKind: String, Codable {
 enum DownloadPhase: Equatable {
     case queued
     case downloading
+    case paused
     case completed
     case failed(String)
 }
@@ -27,6 +28,12 @@ struct DownloadState: Equatable {
     var progress: Double = 0
     var receivedBytes: Int64 = 0
     var totalBytes: Int64 = 0
+}
+
+struct ActiveDownloadInfo: Identifiable {
+    let id: String
+    let name: String
+    let state: DownloadState
 }
 
 enum VerifyState: Equatable {
@@ -80,6 +87,50 @@ struct DownloadCompletionQueue {
     }
 }
 
+/// 可持久化的请求描述：不写入 Authorization，恢复时从钥匙串读取当前令牌重新拼装，
+/// 既支持 App 重启后继续下载私有仓库资产，也避免把令牌明文落盘。
+struct PersistedURLRequest: Codable {
+    let url: String
+    let headers: [String: String]
+    let needsAuth: Bool
+
+    init(_ request: URLRequest) {
+        url = request.url?.absoluteString ?? ""
+        var h = request.allHTTPHeaderFields ?? [:]
+        let authKey = h.keys.first { $0.lowercased() == "authorization" }
+        needsAuth = authKey != nil
+        if let authKey = authKey {
+            h.removeValue(forKey: authKey)
+        }
+        headers = h
+    }
+
+    func buildRequest() -> URLRequest? {
+        guard let u = URL(string: url) else { return nil }
+        var req = URLRequest(url: u)
+        req.timeoutInterval = 60 * 60 * 12
+        for (key, value) in headers {
+            req.setValue(value, forHTTPHeaderField: key)
+        }
+        if needsAuth {
+            guard let token = KeychainStore.readToken(), !token.isEmpty else { return nil }
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        return req
+    }
+}
+
+struct DownloadResumeManifest: Codable {
+    let key: String
+    let pending: PendingDownload
+    let primaryRequest: PersistedURLRequest
+    let fallbackRequest: PersistedURLRequest?
+    let total: Int64
+    let chunkCount: Int
+    var expectedValidator: String?
+    let directoryName: String
+}
+
 final class DownloadManager: NSObject, ObservableObject {
     static let shared = DownloadManager()
 
@@ -88,46 +139,54 @@ final class DownloadManager: NSObject, ObservableObject {
     @Published var index: [String: String] = [:]
     @Published var completionQueue = DownloadCompletionQueue()
 
-    private var session: URLSession!
-    private var pendingByTask: [String: PendingDownload] = [:]
-    private var rangeJobs: [String: RangeDownloadJob] = [:]
-    private var fallbackRequests: [String: URLRequest] = [:]
+    private var jobs: [String: ResumableDownloadJob] = [:]
+    private var manifests: [String: DownloadResumeManifest] = [:]
     private var lastProgressPublish: [String: TimeInterval] = [:]
-    private let lock = NSLock()
     private let indexFile: URL
-    private let pendingFile: URL
+    private let manifestsFile: URL
+    private let resumeRoot: URL
+    private let legacyPendingFile: URL
 
     private override init() {
         let dir = CacheStore.shared.appSupport
         indexFile = dir.appendingPathComponent("download_index.json")
-        pendingFile = dir.appendingPathComponent("download_pending.json")
+        manifestsFile = dir.appendingPathComponent("download_resume_manifests.json")
+        resumeRoot = dir.appendingPathComponent("ResumeDownloads", isDirectory: true)
+        legacyPendingFile = dir.appendingPathComponent("download_pending.json")
         super.init()
 
         if let data = try? Data(contentsOf: indexFile),
            let dict = try? JSONDecoder().decode([String: String].self, from: data) {
             index = dict
         }
-        if let data = try? Data(contentsOf: pendingFile),
-           let dict = try? JSONDecoder().decode([String: PendingDownload].self, from: data),
-           !dict.isEmpty {
-            // 前台会话在上次进程退出后不会续传，标记为中断
-            for p in dict.values {
-                states[p.key] = DownloadState(phase: .failed("上次下载已中断，请重试"))
+        // 旧版本的前台 pending 只能标记中断，不再使用；新版本走可持久化断点清单。
+        try? FileManager.default.removeItem(at: legacyPendingFile)
+
+        if let data = try? Data(contentsOf: manifestsFile),
+           let dict = try? JSONDecoder().decode([String: DownloadResumeManifest].self, from: data) {
+            var invalidKeys: [String] = []
+            for (key, manifest) in dict {
+                let directory = resumeRoot.appendingPathComponent(manifest.directoryName, isDirectory: true)
+                let existing = DownloadManager.resumeProgress(directory: directory, manifest: manifest)
+                if existing.received > 0 {
+                    let total = existing.total > 0 ? existing.total : 0
+                    let progress: Double = total > 0 ? min(max(Double(existing.received) / Double(total), 0), 1) : 0
+                    states[key] = DownloadState(
+                        phase: .paused,
+                        progress: progress,
+                        receivedBytes: existing.received,
+                        totalBytes: total
+                    )
+                    manifests[key] = manifest
+                } else {
+                    invalidKeys.append(key)
+                    try? FileManager.default.removeItem(at: directory)
+                }
             }
-            pendingByTask = [:]
-            if let empty = try? JSONEncoder().encode(pendingByTask) {
-                try? empty.write(to: pendingFile, options: .atomic)
+            if !invalidKeys.isEmpty {
+                saveManifests()
             }
         }
-
-        // 用前台会话而不是 background(withIdentifier:)：
-        // 后台会话把临时文件放在 /var/mobile/Library/Caches/com.apple.nsurlsessiond/...
-        // 在本机沙盒下 App 读不到该文件（EPERM），改用 default 会话后临时文件位于 App 自己的 tmp，可正常保存。
-        let config = URLSessionConfiguration.default
-        config.allowsCellularAccess = true
-        config.timeoutIntervalForRequest = 60 * 30
-        config.timeoutIntervalForResource = 60 * 60 * 12
-        session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
 
     // MARK: - Save helpers
@@ -213,6 +272,14 @@ final class DownloadManager: NSObject, ObservableObject {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    func activeDownloadInfos() -> [ActiveDownloadInfo] {
+        states.compactMap { key, state in
+            guard state.phase == .downloading || state.phase == .paused else { return nil }
+            let name = manifests[key]?.pending.fileName ?? key
+            return ActiveDownloadInfo(id: key, name: name, state: state)
+        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
     // MARK: - Persistence
 
     private func saveIndex() {
@@ -221,38 +288,46 @@ final class DownloadManager: NSObject, ObservableObject {
         }
     }
 
-    private func pending(for taskIdentifier: Int) -> PendingDownload? {
-        lock.lock(); defer { lock.unlock() }
-        return pendingByTask["\(taskIdentifier)"]
+    private func saveManifests() {
+        if let data = try? JSONEncoder().encode(manifests) {
+            try? data.write(to: manifestsFile, options: .atomic)
+        }
     }
 
-    private func setPending(_ value: PendingDownload?, for taskIdentifier: Int) {
-        lock.lock()
-        pendingByTask["\(taskIdentifier)"] = value
-        if let data = try? JSONEncoder().encode(pendingByTask) {
-            try? data.write(to: pendingFile, options: .atomic)
+    private func jobDirectory(for manifest: DownloadResumeManifest) -> URL {
+        resumeRoot.appendingPathComponent(manifest.directoryName, isDirectory: true)
+    }
+
+    private func cleanupDirectory(_ url: URL) {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    fileprivate static func fileSize(_ url: URL) -> Int64 {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = (attrs[.size] as? NSNumber)?.int64Value else { return 0 }
+        return max(0, size)
+    }
+
+    private static func resumeProgress(directory: URL, manifest: DownloadResumeManifest) -> (received: Int64, total: Int64) {
+        let total = max(0, manifest.total)
+        if manifest.chunkCount > 1, total > 0 {
+            let size = (total + Int64(manifest.chunkCount) - 1) / Int64(manifest.chunkCount)
+            var received: Int64 = 0
+            for i in 0..<manifest.chunkCount {
+                let start = Int64(i) * size
+                guard start < total else { break }
+                let end = min(total - 1, start + size - 1)
+                let expected = end - start + 1
+                let part = directory.appendingPathComponent("chunk-\(i).part")
+                received += min(DownloadManager.fileSize(part), expected)
+            }
+            return (min(received, total), total)
         }
-        lock.unlock()
+        let part = directory.appendingPathComponent("chunk-0.part")
+        return (DownloadManager.fileSize(part), total)
     }
 
     // MARK: - Start downloads
-
-    private func setFallbackRequest(_ request: URLRequest?, for key: String) {
-        lock.lock()
-        fallbackRequests[key] = request
-        lock.unlock()
-    }
-
-    private func takeFallbackRequest(for key: String) -> URLRequest? {
-        lock.lock()
-        let request = fallbackRequests.removeValue(forKey: key)
-        lock.unlock()
-        return request
-    }
-
-    private func clearFallbackRequest(for key: String) {
-        setFallbackRequest(nil, for: key)
-    }
 
     /// 仅为公开仓库生成代理请求；绝不携带 GitHub Token。
     private func makeProxyRequest(originalURLString: String) -> URLRequest? {
@@ -297,7 +372,7 @@ final class DownloadManager: NSObject, ObservableObject {
     @discardableResult
     func startReleaseAsset(asset: ReleaseAsset, repo: Repo, release: Release, token: String) -> String? {
         let key = "asset-\(asset.id)"
-        if let st = states[key], st.phase == .downloading { return key }
+        if let st = states[key], st.phase == .downloading || st.phase == .paused { return key }
         if asset.size > 0, !Self.hasEnoughDiskSpace(for: asset.size, factor: 2) {
             let needed = Self.requiredDiskBytes(for: asset.size, factor: 2) ?? 0
             let message = "可用磁盘空间不足（至少需要 \(Fmt.bytes(needed))）"
@@ -306,6 +381,8 @@ final class DownloadManager: NSObject, ObservableObject {
             return key
         }
         guard let url = URL(string: "https://api.github.com/repos/\(repo.fullName)/releases/assets/\(asset.id)") else { return nil }
+
+        cancelJobArtifacts(key: key)
 
         var req = URLRequest(url: url)
         req.timeoutInterval = 60 * 60 * 12
@@ -316,12 +393,12 @@ final class DownloadManager: NSObject, ObservableObject {
         req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
 
         // 公开仓库附件优先走 gh-proxy 类前缀，第三方代理不携带 Token；失败自动回退官方 API 直连。
-        setFallbackRequest(nil, for: key)
+        var fallbackReq: URLRequest?
         var usingProxy = false
         if !repo.isPrivate,
            let browserURL = asset.browserDownloadUrl, !browserURL.isEmpty,
            let proxyReq = makeProxyRequest(originalURLString: browserURL) {
-            setFallbackRequest(req, for: key)
+            fallbackReq = req
             req = proxyReq
             usingProxy = true
         }
@@ -346,62 +423,30 @@ final class DownloadManager: NSObject, ObservableObject {
             expectedSHA256: asset.expectedSHA256,
             expectedSize: asset.size
         )
-        // 大文件优先走 4 连接 Range 分段下载；国内直连 GitHub CDN 单连接常被限速。
-        if let job = RangeDownloadJob(
+        let manifest = DownloadResumeManifest(
             key: key,
-            request: req,
+            pending: pending,
+            primaryRequest: PersistedURLRequest(req),
+            fallbackRequest: fallbackReq.map { PersistedURLRequest($0) },
             total: asset.size,
-            onProgress: { [weak self] received, total in
-                guard let self = self else { return }
-                let progress = total > 0 ? min(max(Double(received) / Double(total), 0), 1) : 0
-                DispatchQueue.main.async {
-                    self.states[key] = DownloadState(
-                        phase: .downloading,
-                        progress: progress,
-                        receivedBytes: received,
-                        totalBytes: total
-                    )
-                }
-            },
-            onComplete: { [weak self] tempURL in
-                self?.finishRangeDownload(pending: pending, location: tempURL)
-            },
-            onFallback: { [weak self] reason in
-                guard let self = self else { return }
-                LogStore.shared.info("分段下载回退单连接: \(reason)")
-                DispatchQueue.main.async {
-                    self.removeRangeJob(for: key)
-                    self.enqueue(req, pending: pending)
-                }
-            },
-            onError: { [weak self] message in
-                guard let self = self else { return }
-                DispatchQueue.main.async {
-                    self.handleDownloadFailure(key: key, message: message, pending: pending)
-                }
-            }
-        ) {
-            states[key] = DownloadState(phase: .downloading)
-            verifyStates[key] = nil
-            lock.lock()
-            rangeJobs[key] = job
-            lock.unlock()
-            job.start()
-            LogStore.shared.info("开始分段下载 \(pending.fileName) [\(key)]\(usingProxy ? " · 走加速前缀" : "")")
-            return key
-        }
-        if usingProxy { LogStore.shared.info("使用加速前缀下载 \(pending.fileName) [\(key)]") }
-        enqueue(req, pending: pending)
+            chunkCount: asset.size >= 1_500_000 ? 4 : 1,
+            expectedValidator: nil,
+            directoryName: UUID().uuidString
+        )
+        beginDownload(manifest: manifest)
+        LogStore.shared.info("开始下载 \(pending.fileName) [\(key)]\(usingProxy ? " · 走加速前缀" : "")")
         return key
     }
 
     @discardableResult
     func startRepoArchive(repo: Repo, token: String) -> String? {
         let key = "repo-source-\(repo.id)"
-        if let st = states[key], st.phase == .downloading { return key }
+        if let st = states[key], st.phase == .downloading || st.phase == .paused { return key }
         let branch = (repo.defaultBranch?.isEmpty == false ? repo.defaultBranch! : "main")
         let encoded = branch.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? branch
         guard let url = URL(string: "https://api.github.com/repos/\(repo.fullName)/zipball/\(encoded)") else { return nil }
+
+        cancelJobArtifacts(key: key)
 
         var req = URLRequest(url: url)
         req.timeoutInterval = 60 * 60 * 12
@@ -410,12 +455,12 @@ final class DownloadManager: NSObject, ObservableObject {
         req.setValue(AppConfig.apiVersion, forHTTPHeaderField: "X-GitHub-Api-Version")
         req.setValue("PackageHub", forHTTPHeaderField: "User-Agent")
 
-        setFallbackRequest(nil, for: key)
+        var fallbackReq: URLRequest?
         var usingProxy = false
         if !repo.isPrivate {
             let archiveURL = "https://github.com/\(repo.fullName)/archive/refs/heads/\(encoded).zip"
             if let proxyReq = makeProxyRequest(originalURLString: archiveURL) {
-                setFallbackRequest(req, for: key)
+                fallbackReq = req
                 req = proxyReq
                 usingProxy = true
             }
@@ -434,15 +479,25 @@ final class DownloadManager: NSObject, ObservableObject {
             expectedSHA256: nil,
             expectedSize: nil
         )
+        let manifest = DownloadResumeManifest(
+            key: key,
+            pending: pending,
+            primaryRequest: PersistedURLRequest(req),
+            fallbackRequest: fallbackReq.map { PersistedURLRequest($0) },
+            total: 0,
+            chunkCount: 1,
+            expectedValidator: nil,
+            directoryName: UUID().uuidString
+        )
+        beginDownload(manifest: manifest)
         if usingProxy { LogStore.shared.info("源码 ZIP 使用加速前缀: \(key)") }
-        enqueue(req, pending: pending)
         return key
     }
 
     @discardableResult
     func startSourcePackage(_ pkg: SourcePackage, source: RepoSource) -> String? {
         let key = "source-\(source.id.uuidString)-\(pkg.filename)"
-        if let st = states[key], st.phase == .downloading { return key }
+        if let st = states[key], st.phase == .downloading || st.phase == .paused { return key }
         guard let base = SourceService.validatedSecureBase(source.baseUrl) else {
             states[key] = DownloadState(phase: .failed(SourceError.insecure.localizedDescription))
             LogStore.shared.error("拒绝从不安全软件源下载: \(source.baseUrl)")
@@ -457,6 +512,8 @@ final class DownloadManager: NSObject, ObservableObject {
         }
         let encoded = rawFilename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rawFilename
         guard let url = URL(string: base + "/" + encoded) else { return nil }
+
+        cancelJobArtifacts(key: key)
 
         var req = URLRequest(url: url)
         req.timeoutInterval = 60 * 60 * 12
@@ -474,99 +531,249 @@ final class DownloadManager: NSObject, ObservableObject {
             expectedSHA256: pkg.sha256?.lowercased(),
             expectedSize: nil
         )
-        enqueue(req, pending: pending)
+        let manifest = DownloadResumeManifest(
+            key: key,
+            pending: pending,
+            primaryRequest: PersistedURLRequest(req),
+            fallbackRequest: nil,
+            total: 0,
+            chunkCount: 1,
+            expectedValidator: nil,
+            directoryName: UUID().uuidString
+        )
+        beginDownload(manifest: manifest)
         return key
     }
 
-    private func removeRangeJob(for key: String) {
-        lock.lock()
-        rangeJobs[key] = nil
-        lock.unlock()
-    }
-
-    private func finishRangeDownload(pending: PendingDownload, location: URL) {
-        removeRangeJob(for: pending.key)
-        completeDownload(pending: pending, location: location, taskIdentifier: nil)
-        try? FileManager.default.removeItem(at: location)
-    }
-
-    /// 必须主线程调用：优先用保存的官方直连请求重试一次，否则显示失败。
-    private func handleDownloadFailure(key: String, message: String, pending: PendingDownload) {
-        removeRangeJob(for: key)
-        if let fallback = takeFallbackRequest(for: key) {
-            LogStore.shared.info("加速下载失败，自动回退直连 \(pending.fileName): \(message)")
-            enqueue(fallback, pending: pending)
+    private func beginDownload(manifest: DownloadResumeManifest) {
+        let key = manifest.key
+        guard let request = manifest.primaryRequest.buildRequest() else {
+            cancelJobArtifacts(key: key)
+            states[key] = DownloadState(phase: .failed("登录状态已失效，请重新登录后重试下载"))
             return
+        }
+        jobs[key]?.cancelAndCleanup()
+        jobs[key] = nil
+
+        let directory = jobDirectory(for: manifest)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var root = resumeRoot
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? root.setResourceValues(values)
+        } catch {
+            states[key] = DownloadState(phase: .failed("无法创建断点目录：\(error.localizedDescription)"))
+            return
+        }
+
+        let existing = Self.resumeProgress(directory: directory, manifest: manifest)
+        let job = ResumableDownloadJob(
+            manifest: manifest,
+            directory: directory,
+            request: request,
+            onProgress: { [weak self] received, total in
+                DispatchQueue.main.async {
+                    self?.updateProgress(key: key, received: received, total: total)
+                }
+            },
+            onValidator: { [weak self] validator in
+                DispatchQueue.main.async {
+                    self?.recordValidator(key: key, validator: validator)
+                }
+            },
+            onComplete: { [weak self] location in
+                DispatchQueue.main.async {
+                    self?.handleJobComplete(key: key, location: location)
+                }
+            },
+            onFailure: { [weak self] message in
+                DispatchQueue.main.async {
+                    self?.handleJobFailure(key: key, message: message)
+                }
+            }
+        )
+        jobs[key] = job
+        manifests[key] = manifest
+        saveManifests()
+        let total = existing.total > 0 ? existing.total : manifest.total
+        let progress: Double = total > 0 ? min(max(Double(existing.received) / Double(total), 0), 1) : 0
+        states[key] = DownloadState(
+            phase: .downloading,
+            progress: progress,
+            receivedBytes: existing.received,
+            totalBytes: total
+        )
+        verifyStates[key] = nil
+        job.start()
+    }
+
+    // MARK: - Pause / Resume / Stop
+
+    func pauseDownload(key: String) {
+        guard let state = states[key], state.phase == .downloading, let job = jobs[key] else { return }
+        job.pause()
+        var next = state
+        next.phase = .paused
+        states[key] = next
+        let name = manifests[key]?.pending.fileName ?? key
+        LogStore.shared.info("已暂停下载 \(name)")
+    }
+
+    func resumeDownload(key: String) {
+        guard let state = states[key], state.phase == .paused, let manifest = manifests[key] else { return }
+        var next = state
+        next.phase = .downloading
+        states[key] = next
+        if let job = jobs[key] {
+            job.resume()
+            LogStore.shared.info("继续下载 \(manifest.pending.fileName)")
+        } else {
+            beginDownload(manifest: manifest)
+            LogStore.shared.info("从断点恢复下载 \(manifest.pending.fileName)（已下载 \(Fmt.bytes(state.receivedBytes))）")
+        }
+    }
+
+    func stopDownload(key: String) {
+        guard let state = states[key], state.phase == .downloading || state.phase == .paused else { return }
+        let name = manifests[key]?.pending.fileName ?? key
+        cancelJobArtifacts(key: key)
+        states[key] = nil
+        verifyStates[key] = nil
+        LogStore.shared.info("已停止下载 \(name)")
+    }
+
+    /// App 进入后台时调用：暂停全部下载并落盘分片，回到前台后由用户继续，避免系统挂起导致从 0 重下。
+    func pauseAllActiveDownloadsForBackground() {
+        let activeKeys = states.compactMap { key, state -> String? in
+            state.phase == .downloading ? key : nil
+        }
+        guard !activeKeys.isEmpty else { return }
+        for key in activeKeys {
+            pauseDownload(key: key)
+        }
+        LogStore.shared.info("App 进入后台，已自动暂停 \(activeKeys.count) 个下载任务并保存断点")
+    }
+
+    private func cancelJobArtifacts(key: String) {
+        jobs[key]?.cancelAndCleanup()
+        jobs[key] = nil
+        if let manifest = manifests[key] {
+            cleanupDirectory(jobDirectory(for: manifest))
+            manifests[key] = nil
+            saveManifests()
         }
         lastProgressPublish[key] = nil
-        states[key] = DownloadState(phase: .failed(message))
-        LogStore.shared.error("下载失败 \(pending.fileName): \(message)")
     }
 
-    private func completeDownload(pending: PendingDownload, location: URL, taskIdentifier: Int?) {
-        let fm = FileManager.default
-        if let expected = pending.expectedSize, expected > 0,
-           let attrs = try? fm.attributesOfItem(atPath: location.path),
-           let actual = (attrs[.size] as? NSNumber)?.int64Value,
-           actual != expected {
-            if let tid = taskIdentifier { setPending(nil, for: tid) }
-            LogStore.shared.error("文件大小不一致 \(pending.fileName)：期望 \(expected)，实际 \(actual)")
-            DispatchQueue.main.async {
-                self.handleDownloadFailure(
-                    key: pending.key,
-                    message: "下载文件大小不一致（\(actual)/\(expected)）",
-                    pending: pending
-                )
-            }
+    private func updateProgress(key: String, received: Int64, total: Int64) {
+        guard let state = states[key], state.phase == .downloading else { return }
+        let totalBytes = total > 0 ? total : state.totalBytes
+        let progress: Double = totalBytes > 0 ? min(max(Double(received) / Double(totalBytes), 0), 1) : 0
+        states[key] = DownloadState(
+            phase: .downloading,
+            progress: progress,
+            receivedBytes: max(received, 0),
+            totalBytes: totalBytes
+        )
+    }
+
+    private func recordValidator(key: String, validator: String) {
+        guard var manifest = manifests[key] else { return }
+        if manifest.expectedValidator == validator { return }
+        if let old = manifest.expectedValidator, old != validator { return }
+        manifest.expectedValidator = validator
+        manifests[key] = manifest
+        saveManifests()
+    }
+
+    private func handleJobComplete(key: String, location: URL) {
+        jobs[key] = nil
+        guard let manifest = manifests[key] else {
+            try? FileManager.default.removeItem(at: location)
             return
         }
-        clearFallbackRequest(for: pending.key)
+        let pending = manifest.pending
+        let directory = jobDirectory(for: manifest)
+        let fm = FileManager.default
+
+        if let expected = pending.expectedSize, expected > 0 {
+            let actual = DownloadManager.fileSize(location)
+            if actual != expected {
+                try? fm.removeItem(at: location)
+                handleJobFailure(key: key, message: "下载文件大小不一致（\(actual)/\(expected)）")
+                return
+            }
+        }
+
         do {
             let saved = try saveDownloadedFile(from: location, intendedRelativePath: pending.relativePath, fileName: pending.fileName)
+            cleanupDirectory(directory)
+            manifests[key] = nil
+            saveManifests()
+            lastProgressPublish[key] = nil
+            try? fm.removeItem(at: location) // 合并临时文件或 copy 兜底残留；move 后不存在则为无操作
 
-            if let tid = taskIdentifier { setPending(nil, for: tid) }
-            lastProgressPublish[pending.key] = nil
-
-            DispatchQueue.main.async {
-                self.index[pending.key] = saved.relativePath
-                self.saveIndex()
-                self.states[pending.key] = DownloadState(
-                    phase: .completed,
-                    progress: 1,
-                    receivedBytes: pending.expectedSize ?? 0,
-                    totalBytes: pending.expectedSize ?? 0
-                )
-                self.completionQueue.enqueue(DownloadCompletion(
-                    key: pending.key,
-                    localURL: saved.url,
-                    kind: pending.kind,
-                    trollStoreURL: pending.trollStoreURL.flatMap { URL(string: $0) },
-                    expectedSHA256: pending.expectedSHA256
-                ))
-            }
+            let savedSize = DownloadManager.fileSize(saved.url)
+            index[key] = saved.relativePath
+            saveIndex()
+            states[key] = DownloadState(
+                phase: .completed,
+                progress: 1,
+                receivedBytes: savedSize,
+                totalBytes: savedSize
+            )
+            completionQueue.enqueue(DownloadCompletion(
+                key: key,
+                localURL: saved.url,
+                kind: pending.kind,
+                trollStoreURL: pending.trollStoreURL.flatMap { URL(string: $0) },
+                expectedSHA256: pending.expectedSHA256
+            ))
             LogStore.shared.info("下载完成: \(pending.fileName) -> \(saved.relativePath)")
         } catch {
-            if let tid = taskIdentifier { setPending(nil, for: tid) }
-            lastProgressPublish[pending.key] = nil
-            DispatchQueue.main.async {
-                self.states[pending.key] = DownloadState(phase: .failed("保存文件失败: \(error.localizedDescription)"))
-            }
+            try? fm.removeItem(at: location)
             LogStore.shared.error("保存下载文件失败: \(DownloadManager.describe(error))")
             LogStore.shared.error("Documents=(\(CacheStore.shared.documents.path)) 诊断: \(DownloadManager.diagnostics())")
+            handleJobFailure(key: key, message: "保存文件失败: \(error.localizedDescription)")
         }
     }
 
-    private func enqueue(_ request: URLRequest, pending: PendingDownload) {
-        states[pending.key] = DownloadState(phase: .downloading)
-        verifyStates[pending.key] = nil
-        let task = session.downloadTask(with: request)
-        setPending(pending, for: task.taskIdentifier)
-        task.resume()
-        LogStore.shared.info("开始下载 \(pending.fileName) [\(pending.key)]")
+    private func handleJobFailure(key: String, message: String) {
+        jobs[key]?.cancelAndCleanup()
+        jobs[key] = nil
+        guard let manifest = manifests[key] else {
+            states[key] = DownloadState(phase: .failed(message))
+            return
+        }
+        cleanupDirectory(jobDirectory(for: manifest))
+        if let fallback = manifest.fallbackRequest,
+           fallback.url != manifest.primaryRequest.url,
+           fallback.buildRequest() != nil {
+            LogStore.shared.info("加速下载失败，自动回退直连 \(manifest.pending.fileName): \(message)")
+            let retryManifest = DownloadResumeManifest(
+                key: key,
+                pending: manifest.pending,
+                primaryRequest: fallback,
+                fallbackRequest: nil,
+                total: manifest.total,
+                chunkCount: manifest.chunkCount,
+                expectedValidator: nil,
+                directoryName: UUID().uuidString
+            )
+            manifests[key] = retryManifest
+            beginDownload(manifest: retryManifest)
+            return
+        }
+        manifests[key] = nil
+        saveManifests()
+        lastProgressPublish[key] = nil
+        states[key] = DownloadState(phase: .failed(message))
+        LogStore.shared.error("下载失败 \(manifest.pending.fileName): \(message)")
     }
 
     func deleteLocal(key: String) {
-        clearFallbackRequest(for: key)
+        cancelJobArtifacts(key: key)
         if let rel = index[key] {
             let url = CacheStore.shared.documents.appendingPathComponent(rel)
             try? FileManager.default.removeItem(at: url)
@@ -578,12 +785,17 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     func resetAfterClearingDownloads() {
+        for (_, job) in jobs {
+            job.cancelAndCleanup()
+        }
+        jobs.removeAll()
+        manifests.removeAll()
+        saveManifests()
+        try? FileManager.default.removeItem(at: resumeRoot)
         index = [:]
         states = [:]
         verifyStates = [:]
-        lock.lock()
-        fallbackRequests.removeAll()
-        lock.unlock()
+        lastProgressPublish.removeAll()
         saveIndex()
     }
 
@@ -630,131 +842,113 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 }
 
-// MARK: - URLSessionDownloadDelegate
-
-extension DownloadManager: URLSessionDownloadDelegate {
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard let pending = pending(for: downloadTask.taskIdentifier) else { return }
-        let now = Date().timeIntervalSinceReferenceDate
-        let isFinalChunk = totalBytesExpectedToWrite > 0 && totalBytesWritten >= totalBytesExpectedToWrite
-        if !isFinalChunk, now - (lastProgressPublish[pending.key] ?? 0) < 0.15 { return }
-        lastProgressPublish[pending.key] = now
-        let progress: Double = totalBytesExpectedToWrite > 0 ? Double(totalBytesWritten) / Double(totalBytesExpectedToWrite) : 0
-        let st = DownloadState(
-            phase: .downloading,
-            progress: min(max(progress, 0), 1),
-            receivedBytes: totalBytesWritten,
-            totalBytes: totalBytesExpectedToWrite
-        )
-        DispatchQueue.main.async { self.states[pending.key] = st }
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let pending = pending(for: downloadTask.taskIdentifier) else {
-            LogStore.shared.error("下载完成但找不到 pending 记录: task \(downloadTask.taskIdentifier)")
-            return
-        }
-        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            setPending(nil, for: downloadTask.taskIdentifier)
-            let message = "下载失败：HTTP \(http.statusCode)"
-            LogStore.shared.error("\(pending.fileName) \(message)")
-            DispatchQueue.main.async {
-                self.handleDownloadFailure(key: pending.key, message: message, pending: pending)
-            }
-            return
-        }
-        completeDownload(pending: pending, location: location, taskIdentifier: downloadTask.taskIdentifier)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let error = error else { return }
-        guard let pending = pending(for: task.taskIdentifier) else { return }
-        setPending(nil, for: task.taskIdentifier)
-        let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
-            DispatchQueue.main.async { self.states[pending.key] = nil }
-            return
-        }
-        let message = error.localizedDescription
-        DispatchQueue.main.async {
-            self.handleDownloadFailure(key: pending.key, message: message, pending: pending)
-        }
-    }
-
-    /// 私有仓资产下载会 302 到 objects.githubusercontent.com 的预签名地址；
-    /// 跨域重定向时必须去掉 Authorization，否则预签名 URL 会因双认证返回 400，也会泄漏令牌。
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        var req = request
-        if let host = req.url?.host, host != "api.github.com" {
-            req.setValue(nil, forHTTPHeaderField: "Authorization")
-        }
-        completionHandler(req)
-    }
-}
-// MARK: - 多连接 Range 下载（缓解直连 GitHub CDN 单连接限速）
+// MARK: - 可断点续传下载（数据任务直接写入 .part 文件，暂停/重启都能从偏移继续）
 
 private struct RangeChunkResult {
     let url: URL
-    /// 跨分段比较的响应校验器：优先 ETag，其次 Last-Modified（带前缀避免同值混淆）。
-    let validator: String
+    let validator: String?
 }
 
-private final class RangeChunkDownloader: NSObject, URLSessionDownloadDelegate {
+private final class RangeChunkDownloader: NSObject, URLSessionDataDelegate {
     enum ChunkError: LocalizedError {
         case unsupportedRange
         case badStatus(Int)
         case badContentRange(expected: String, actual: String)
         case missingValidator
+        case validatorChanged
         case wrongLength(expected: Int64, actual: Int64)
+        case emptyFile
 
         var errorDescription: String? {
             switch self {
-            case .unsupportedRange: return "服务器不支持分段下载"
-            case .badStatus(let code): return "分段下载返回 HTTP \(code)"
+            case .unsupportedRange: return "服务器不支持断点续传"
+            case .badStatus(let code): return "下载返回 HTTP \(code)"
             case .badContentRange(let expected, let actual):
-                return "分段 Content-Range 不一致（期望 \(expected)，实际 \(actual)）"
+                return "断点 Content-Range 不一致（期望 \(expected)，实际 \(actual)）"
             case .missingValidator:
-                return "分段响应缺少 ETag / Last-Modified，无法确认各分段来自同一版本"
+                return "响应缺少 ETag / Last-Modified，无法确认续传文件为同一版本"
+            case .validatorChanged:
+                return "远端文件已更新（ETag / Last-Modified 变化），请重新下载"
             case .wrongLength(let expected, let actual):
-                return "分段大小不一致（\(actual)/\(expected)）"
+                return "下载大小不一致（\(actual)/\(expected)）"
+            case .emptyFile:
+                return "下载到的文件为空"
             }
         }
     }
 
     let index: Int
-    let start: Int64
-    let end: Int64
-    let total: Int64
-    var expectedLength: Int64 { end - start + 1 }
-
-    private var request: URLRequest
+    private let chunkStart: Int64
+    private let chunkEnd: Int64   // -1 表示未知总大小、开放 Range
+    private let knownTotal: Int64
+    private let requestStart: Int64
     private let destination: URL
-    private var session: URLSession?
-    private var task: URLSessionDownloadTask?
+    private let request: URLRequest
+    private let expectedValidator: String?
+    private let requiresValidator: Bool
     private let onProgress: (Int64, Int64) -> Void
+    private let onResponseValidator: ((String) -> Void)?
     private let completion: (Result<RangeChunkResult, Error>) -> Void
+
+    private let lock = NSLock()
+    private var handle: FileHandle?
+    private var session: URLSession?
+    private var task: URLSessionDataTask?
     private var finished = false
+    private var written: Int64
+    private var responseTotal: Int64
+    private var validatorValue: String?
 
     init(index: Int,
-         start: Int64,
-         end: Int64,
-         total: Int64,
-         request: URLRequest,
+         chunkStart: Int64,
+         chunkEnd: Int64,
+         knownTotal: Int64,
+         requestStart: Int64,
          destination: URL,
+         request: URLRequest,
+         existingBytes: Int64,
+         expectedValidator: String?,
+         requiresValidator: Bool,
          onProgress: @escaping (Int64, Int64) -> Void,
+         onResponseValidator: ((String) -> Void)? = nil,
          completion: @escaping (Result<RangeChunkResult, Error>) -> Void) {
         self.index = index
-        self.start = start
-        self.end = end
-        self.total = total
-        self.request = request
+        self.chunkStart = chunkStart
+        self.chunkEnd = chunkEnd
+        self.knownTotal = knownTotal
+        self.requestStart = requestStart
         self.destination = destination
+        self.request = request
+        self.expectedValidator = expectedValidator
+        self.requiresValidator = requiresValidator
         self.onProgress = onProgress
+        self.onResponseValidator = onResponseValidator
         self.completion = completion
+        self.written = existingBytes
+        self.responseTotal = knownTotal
     }
 
     func launch() {
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if requestStart == 0 {
+                try Data().write(to: destination, options: .atomic)
+                handle = try FileHandle(forWritingTo: destination)
+                written = 0
+            } else {
+                if !fm.fileExists(atPath: destination.path) {
+                    throw NSError(domain: "PackageHub", code: -10, userInfo: [NSLocalizedDescriptionKey: "断点文件不存在"])
+                }
+                handle = try FileHandle(forUpdating: destination)
+                _ = try handle?.seekToEnd()
+                written = DownloadManager.fileSize(destination)
+            }
+        } catch {
+            fail(error)
+            return
+        }
+
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 60 * 30
         config.timeoutIntervalForResource = 60 * 60 * 12
@@ -766,42 +960,65 @@ private final class RangeChunkDownloader: NSObject, URLSessionDownloadDelegate {
 
         var req = request
         req.cachePolicy = .reloadIgnoringLocalCacheData
-        req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
         req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        let t = s.downloadTask(with: req)
+        if let range = rangeHeaderValue() {
+            req.setValue(range, forHTTPHeaderField: "Range")
+        }
+        let t = s.dataTask(with: req)
         task = t
         t.resume()
     }
 
-    func cancel() {
-        finished = true
-        task?.cancel()
-        session?.invalidateAndCancel()
-        session = nil
-    }
-
-    private func fail(_ error: Error) {
-        guard !finished else { return }
-        finished = true
-        task?.cancel()
-        session?.invalidateAndCancel()
-        session = nil
-        completion(.failure(error))
-    }
-
-    private func responseError(_ http: HTTPURLResponse) -> Error? {
-        if http.statusCode == 200 { return ChunkError.unsupportedRange }
-        if http.statusCode != 206 { return ChunkError.badStatus(http.statusCode) }
-        let expected = "bytes \(start)-\(end)/\(total)"
-        let actual = (http.value(forHTTPHeaderField: "Content-Range") ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if actual.lowercased() != expected.lowercased() {
-            return ChunkError.badContentRange(expected: expected, actual: actual.isEmpty ? "缺失" : actual)
+    private func rangeHeaderValue() -> String? {
+        if chunkEnd >= 0 {
+            return "bytes=\(requestStart)-\(chunkEnd)"
+        }
+        if requestStart > 0 {
+            return "bytes=\(requestStart)-"
         }
         return nil
     }
 
-    private func validator(_ http: HTTPURLResponse) -> String? {
+    func cancel() {
+        lock.lock()
+        if finished {
+            lock.unlock()
+            return
+        }
+        finished = true
+        let h = handle
+        handle = nil
+        let t = task
+        task = nil
+        let s = session
+        session = nil
+        lock.unlock()
+        try? h?.close()
+        t?.cancel()
+        s?.invalidateAndCancel()
+    }
+
+    private func fail(_ error: Error) {
+        lock.lock()
+        if finished {
+            lock.unlock()
+            return
+        }
+        finished = true
+        let h = handle
+        handle = nil
+        let t = task
+        task = nil
+        let s = session
+        session = nil
+        lock.unlock()
+        try? h?.close()
+        t?.cancel()
+        s?.invalidateAndCancel()
+        completion(.failure(error))
+    }
+
+    private func headerValidator(_ http: HTTPURLResponse) -> String? {
         if let etag = http.value(forHTTPHeaderField: "ETag")?.trimmingCharacters(in: .whitespacesAndNewlines), !etag.isEmpty {
             return "etag:" + etag
         }
@@ -811,201 +1028,502 @@ private final class RangeChunkDownloader: NSObject, URLSessionDownloadDelegate {
         return nil
     }
 
+    private func contentLength(_ http: HTTPURLResponse) -> Int64? {
+        if let raw = http.value(forHTTPHeaderField: "Content-Length"), let value = Int64(raw) {
+            return value
+        }
+        return nil
+    }
+
+    private func parseTotalFromContentRange(_ value: String) -> Int64? {
+        guard let slash = value.lastIndex(of: "/") else { return nil }
+        let tail = value[value.index(after: slash)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        if tail == "*" { return nil }
+        return Int64(tail)
+    }
+
+    private func resetFileToZero() {
+        lock.lock()
+        if finished {
+            lock.unlock()
+            return
+        }
+        try? handle?.close()
+        try? FileManager.default.removeItem(at: destination)
+        FileManager.default.createFile(atPath: destination.path, contents: nil)
+        handle = try? FileHandle(forWritingTo: destination)
+        written = 0
+        lock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let http = response as? HTTPURLResponse else {
+            fail(APIError.invalidResponse)
+            completionHandler(.cancel)
+            return
+        }
+        do {
+            var resetToZero = false
+            let status = http.statusCode
+            let newValidator = headerValidator(http)
+
+            if chunkEnd >= 0 {
+                // 已知总大小：优先要求精确 206；仅在从头下载且服务器不支持 Range 时允许 200 全量。
+                if status == 206 {
+                    let expected = "bytes \(requestStart)-\(chunkEnd)/\(knownTotal)"
+                    let actual = (http.value(forHTTPHeaderField: "Content-Range") ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if actual.lowercased() != expected.lowercased() {
+                        throw ChunkError.badContentRange(expected: expected, actual: actual.isEmpty ? "缺失" : actual)
+                    }
+                    if let len = contentLength(http), len != chunkEnd - requestStart + 1 {
+                        throw ChunkError.wrongLength(expected: chunkEnd - requestStart + 1, actual: len)
+                    }
+                } else if status == 200, chunkStart == 0 {
+                    let len = contentLength(http) ?? knownTotal
+                    if len != knownTotal {
+                        throw ChunkError.wrongLength(expected: knownTotal, actual: len)
+                    }
+                    responseTotal = len
+                    if requestStart > 0 {
+                        resetToZero = true
+                    }
+                } else {
+                    throw ChunkError.badStatus(status)
+                }
+            } else {
+                // 未知总大小：首次可接受 200；续传时若服务器忽略 Range 返回 200，则清空后从头写。
+                if status == 206 {
+                    let actual = (http.value(forHTTPHeaderField: "Content-Range") ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let prefix = "bytes \(requestStart)-"
+                    if !actual.lowercased().hasPrefix(prefix.lowercased()) {
+                        throw ChunkError.badContentRange(expected: "\(prefix)…", actual: actual.isEmpty ? "缺失" : actual)
+                    }
+                    if let parsedTotal = parseTotalFromContentRange(actual), parsedTotal > 0 {
+                        responseTotal = parsedTotal
+                    }
+                } else if status == 200 {
+                    if requestStart > 0 {
+                        resetToZero = true
+                    }
+                    if let len = contentLength(http) {
+                        responseTotal = len
+                    }
+                } else {
+                    throw ChunkError.badStatus(status)
+                }
+            }
+
+            if let expected = expectedValidator {
+                guard let newValidator = newValidator else {
+                    throw ChunkError.missingValidator
+                }
+                if newValidator != expected {
+                    throw ChunkError.validatorChanged
+                }
+            } else if requiresValidator, newValidator == nil {
+                throw ChunkError.missingValidator
+            }
+            if let newValidator = newValidator {
+                validatorValue = newValidator
+                onResponseValidator?(newValidator)
+            }
+            if resetToZero {
+                resetFileToZero()
+            }
+            completionHandler(.allow)
+        } catch {
+            fail(error)
+            completionHandler(.cancel)
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        var writeError: Error?
+        var currentWritten: Int64 = 0
+        var displayTotal: Int64 = 0
+        lock.lock()
+        if finished {
+            lock.unlock()
+            return
+        }
+        do {
+            try handle?.write(contentsOf: data)
+            written += Int64(data.count)
+            currentWritten = written
+            if chunkEnd >= 0 {
+                displayTotal = chunkEnd - chunkStart + 1
+            } else if responseTotal > 0 {
+                displayTotal = responseTotal
+            } else if knownTotal > 0 {
+                displayTotal = knownTotal
+            }
+        } catch {
+            writeError = error
+        }
+        lock.unlock()
+        if let writeError = writeError {
+            fail(writeError)
+            return
+        }
+        onProgress(currentWritten, displayTotal)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        if finished {
+            lock.unlock()
+            return
+        }
+        let h = handle
+        handle = nil
+        let s = session
+        if let error = error {
+            finished = true
+            lock.unlock()
+            try? h?.close()
+            task.cancel()
+            s?.invalidateAndCancel()
+            let ns = error as NSError
+            if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled {
+                return
+            }
+            completion(.failure(error))
+            return
+        }
+        let finalSize = written
+        let valid = validatorValue
+        finished = true
+        lock.unlock()
+        try? h?.close()
+        s?.finishTasksAndInvalidate()
+
+        let expected: Int64
+        if chunkEnd >= 0 {
+            expected = chunkEnd - chunkStart + 1
+        } else if knownTotal > 0 {
+            expected = knownTotal
+        } else if responseTotal > 0 {
+            expected = responseTotal
+        } else {
+            expected = finalSize
+        }
+        guard finalSize == expected else {
+            completion(.failure(ChunkError.wrongLength(expected: expected, actual: finalSize)))
+            return
+        }
+        guard finalSize > 0 else {
+            completion(.failure(ChunkError.emptyFile))
+            return
+        }
+        completion(.success(RangeChunkResult(url: destination, validator: valid)))
+    }
+
+    /// 跨域重定向必须去掉 Authorization，避免预签名 URL 双认证失败或泄漏令牌；同时重挂 Range 头。
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         var req = request
         if let host = req.url?.host, host != "api.github.com" {
             req.setValue(nil, forHTTPHeaderField: "Authorization")
             req.setValue(nil, forHTTPHeaderField: "Accept")
         }
-        req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
         req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        if let range = rangeHeaderValue() {
+            req.setValue(range, forHTTPHeaderField: "Range")
+        }
         completionHandler(req)
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard !finished else { return }
-        if let http = downloadTask.response as? HTTPURLResponse {
-            if let err = responseError(http) {
-                fail(err)
-                return
-            }
-            if validator(http) == nil {
-                fail(ChunkError.missingValidator)
-                return
-            }
-        }
-        onProgress(min(totalBytesWritten, expectedLength), expectedLength)
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard !finished else { return }
-        guard let http = downloadTask.response as? HTTPURLResponse else {
-            fail(ChunkError.badStatus(-1))
-            return
-        }
-        if let err = responseError(http) {
-            fail(err)
-            return
-        }
-        guard let validator = validator(http) else {
-            fail(ChunkError.missingValidator)
-            return
-        }
-        let fm = FileManager.default
-        do {
-            if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
-            try fm.moveItem(at: location, to: destination)
-            let attrs = try fm.attributesOfItem(atPath: destination.path)
-            let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-            guard size == expectedLength else {
-                fail(ChunkError.wrongLength(expected: expectedLength, actual: size))
-                return
-            }
-            finished = true
-            session.finishTasksAndInvalidate()
-            completion(.success(RangeChunkResult(url: destination, validator: validator)))
-        } catch {
-            fail(error)
-        }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard !finished else { return }
-        if let error = error {
-            let ns = error as NSError
-            if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
-            fail(error)
-        } else {
-            let code = (task.response as? HTTPURLResponse)?.statusCode ?? -1
-            fail(ChunkError.badStatus(code))
-        }
     }
 }
 
-private final class RangeDownloadJob {
+private final class ResumableDownloadJob {
+    private struct ChunkRange {
+        let start: Int64
+        let end: Int64 // -1 表示未知总大小
+    }
+
     let key: String
-    private let request: URLRequest
+    private let ranges: [ChunkRange]
     private let total: Int64
-    private let chunkCount: Int
-    private let chunkSize: Int64
     private let directory: URL
+    private let request: URLRequest
     private let onProgress: (Int64, Int64) -> Void
+    private let onValidator: (String) -> Void
     private let onComplete: (URL) -> Void
-    private let onFallback: (String) -> Void
-    private let onError: (String) -> Void
+    private let onFailure: (String) -> Void
 
     private let lock = NSLock()
     private var chunks: [Int: RangeChunkDownloader] = [:]
     private var received: [Int: Int64] = [:]
     private var retries: [Int: Int] = [:]
-    private var ranges: [(start: Int64, end: Int64)] = []
-    private var completed = 0
-    private var finished = false
-    private var lastPublish: TimeInterval = 0
+    private var completedChunks = Set<Int>()
     private var expectedValidator: String?
+    private var finished = false
+    private var paused = false
+    private var started = false
+    private var lastPublish: TimeInterval = 0
+    private var runtimeTotal: Int64
 
-    init?(key: String,
-          request: URLRequest,
-          total: Int64,
-          onProgress: @escaping (Int64, Int64) -> Void,
-          onComplete: @escaping (URL) -> Void,
-          onFallback: @escaping (String) -> Void,
-          onError: @escaping (String) -> Void) {
-        guard total > 0, total >= 1_500_000 else { return nil }
-        self.key = key
+    init(manifest: DownloadResumeManifest,
+         directory: URL,
+         request: URLRequest,
+         onProgress: @escaping (Int64, Int64) -> Void,
+         onValidator: @escaping (String) -> Void,
+         onComplete: @escaping (URL) -> Void,
+         onFailure: @escaping (String) -> Void) {
+        self.key = manifest.key
+        self.directory = directory
         self.request = request
-        self.total = total
         self.onProgress = onProgress
+        self.onValidator = onValidator
         self.onComplete = onComplete
-        self.onFallback = onFallback
-        self.onError = onError
-        let count = 4
-        self.chunkCount = count
-        self.chunkSize = (total + Int64(count) - 1) / Int64(count)
-        self.directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("PackageHub-range-\(UUID().uuidString)", isDirectory: true)
+        self.onFailure = onFailure
+        self.expectedValidator = manifest.expectedValidator
+        self.total = max(0, manifest.total)
+        self.runtimeTotal = max(0, manifest.total)
+
+        let requestedCount = max(1, manifest.chunkCount)
+        if manifest.total > 0, requestedCount > 1 {
+            let count = requestedCount
+            let size = (manifest.total + Int64(count) - 1) / Int64(count)
+            var rs: [ChunkRange] = []
+            for i in 0..<count {
+                let start = Int64(i) * size
+                if start >= manifest.total { break }
+                let end = min(manifest.total - 1, start + size - 1)
+                rs.append(ChunkRange(start: start, end: end))
+            }
+            self.ranges = rs.isEmpty ? [ChunkRange(start: 0, end: manifest.total - 1)] : rs
+        } else if manifest.total > 0 {
+            self.ranges = [ChunkRange(start: 0, end: manifest.total - 1)]
+        } else {
+            self.ranges = [ChunkRange(start: 0, end: -1)]
+        }
     }
 
     func start() {
+        lock.lock()
+        if started || finished {
+            lock.unlock()
+            return
+        }
+        started = true
+        lock.unlock()
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
-            onError("无法创建分段下载目录：\(error.localizedDescription)")
+            failJob("无法创建断点目录：\(error.localizedDescription)")
             return
         }
-        for i in 0..<chunkCount {
-            let start = Int64(i) * chunkSize
-            if start >= total { break }
-            let end = min(total - 1, start + chunkSize - 1)
-            ranges.append((start, end))
-            launchChunk(index: i, start: start, end: end)
-        }
-        if ranges.isEmpty {
-            onError("分段下载初始化失败")
-        }
+        launchRemainingChunks()
     }
 
-    private func launchChunk(index: Int, start: Int64, end: Int64) {
+    func pause() {
         lock.lock()
-        if finished { lock.unlock(); return }
+        guard !finished else {
+            lock.unlock()
+            return
+        }
+        paused = true
+        let active = Array(chunks.values)
+        chunks.removeAll()
         lock.unlock()
-        let url = directory.appendingPathComponent("chunk-\(index).part")
+        active.forEach { $0.cancel() }
+    }
+
+    func resume() {
+        lock.lock()
+        if finished || !paused {
+            lock.unlock()
+            return
+        }
+        paused = false
+        lock.unlock()
+        launchRemainingChunks()
+    }
+
+    func cancelAndCleanup() {
+        lock.lock()
+        finished = true
+        let active = Array(chunks.values)
+        chunks.removeAll()
+        lock.unlock()
+        active.forEach { $0.cancel() }
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func launchRemainingChunks() {
+        lock.lock()
+        if finished || paused {
+            lock.unlock()
+            return
+        }
+        let rangesSnapshot = ranges
+        lock.unlock()
+
+        var sum: Int64 = 0
+        var allDone = true
+        for (idx, range) in rangesSnapshot.enumerated() {
+            let part = directory.appendingPathComponent("chunk-\(idx).part")
+            let existing = DownloadManager.fileSize(part)
+            let expected = range.end >= 0 ? (range.end - range.start + 1) : -1
+            if expected >= 0, existing >= expected {
+                lock.lock()
+                completedChunks.insert(idx)
+                received[idx] = expected
+                lock.unlock()
+                sum += expected
+                continue
+            }
+            allDone = false
+            sum += existing
+            launchChunk(index: idx, range: range, existingBytes: existing)
+        }
+
+        if allDone {
+            lock.lock()
+            if finished {
+                lock.unlock()
+                return
+            }
+            finished = true
+            lock.unlock()
+            mergeChunks()
+            return
+        }
+        publishProgress(sum: sum, totalOverride: runtimeTotal)
+    }
+
+    private func launchChunk(index: Int, range: ChunkRange, existingBytes: Int64) {
+        lock.lock()
+        if finished || paused {
+            lock.unlock()
+            return
+        }
+        let validator = expectedValidator
+        let requireValidator = ranges.count > 1
+        lock.unlock()
+
+        let part = directory.appendingPathComponent("chunk-\(index).part")
+        let requestStart = range.start + existingBytes
+        if range.end >= 0, requestStart > range.end {
+            chunkFinished(index: index, result: .success(RangeChunkResult(url: part, validator: validator)))
+            return
+        }
+
         let downloader = RangeChunkDownloader(
             index: index,
-            start: start,
-            end: end,
-            total: total,
+            chunkStart: range.start,
+            chunkEnd: range.end,
+            knownTotal: total,
+            requestStart: requestStart,
+            destination: part,
             request: request,
-            destination: url,
-            onProgress: { [weak self] written, _ in
-                self?.updateProgress(index: index, written: written)
+            existingBytes: existingBytes,
+            expectedValidator: validator,
+            requiresValidator: requireValidator,
+            onProgress: { [weak self] written, reportedTotal in
+                self?.updateProgress(index: index, written: written, reportedTotal: reportedTotal)
+            },
+            onResponseValidator: { [weak self] validator in
+                self?.handleResponseValidator(validator)
             },
             completion: { [weak self] result in
                 self?.chunkFinished(index: index, result: result)
             }
         )
         lock.lock()
+        if finished || paused {
+            lock.unlock()
+            downloader.cancel()
+            return
+        }
         chunks[index] = downloader
         lock.unlock()
         downloader.launch()
     }
 
-    private func updateProgress(index: Int, written: Int64) {
+    private func handleResponseValidator(_ validator: String) {
+        var report: String?
         lock.lock()
-        guard !finished else { lock.unlock(); return }
+        if !finished, !paused, expectedValidator == nil {
+            expectedValidator = validator
+            report = validator
+        }
+        lock.unlock()
+        if let report = report {
+            onValidator(report)
+        }
+    }
+
+    private func updateProgress(index: Int, written: Int64, reportedTotal: Int64) {
+        var sum: Int64 = 0
+        var displayTotal: Int64 = 0
+        var shouldPublish = false
+        lock.lock()
+        guard !finished, !paused else {
+            lock.unlock()
+            return
+        }
         received[index] = written
-        let sum = received.values.reduce(0, +)
+        if runtimeTotal == 0, reportedTotal > 0 {
+            runtimeTotal = reportedTotal
+        }
+        sum = received.values.reduce(0, +)
+        displayTotal = runtimeTotal > 0 ? runtimeTotal : reportedTotal
         let now = Date().timeIntervalSinceReferenceDate
-        let shouldPublish = now - lastPublish >= 0.15 || sum >= total
+        shouldPublish = now - lastPublish >= 0.15 || (displayTotal > 0 && sum >= displayTotal)
         if shouldPublish { lastPublish = now }
         lock.unlock()
         if shouldPublish {
-            onProgress(min(sum, total), total)
+            publishProgress(sum: sum, totalOverride: displayTotal)
         }
+    }
+
+    private func publishProgress(sum: Int64, totalOverride: Int64) {
+        let totalForDisplay = totalOverride > 0 ? totalOverride : (total > 0 ? total : sum)
+        let clamped = totalForDisplay > 0 ? min(max(sum, 0), totalForDisplay) : max(sum, 0)
+        onProgress(clamped, totalForDisplay)
     }
 
     private func chunkFinished(index: Int, result: Result<RangeChunkResult, Error>) {
         switch result {
         case .success(let chunk):
+            var validatorToReport: String?
+            var allDone = false
             lock.lock()
-            guard !finished else { lock.unlock(); return }
-            if let existing = expectedValidator, existing != chunk.validator {
-                // 下载期间远端文件可能被替换：不同分段的 ETag/Last-Modified 不一致，整份文件不可信，回退单连接重下。
-                finished = true
-                let active = Array(chunks.values)
-                chunks.removeAll()
+            guard !finished else {
                 lock.unlock()
-                active.forEach { $0.cancel() }
-                cleanup()
-                onFallback("分段响应校验器不一致（ETag/Last-Modified 在下载期间发生变化），已回退单连接下载")
                 return
             }
-            if expectedValidator == nil { expectedValidator = chunk.validator }
-            completed += 1
-            let allDone = completed >= ranges.count
+            if let exp = expectedValidator {
+                guard let newValue = chunk.validator else {
+                    lock.unlock()
+                    failJob("下载完成时缺少 ETag / Last-Modified，无法确认文件版本")
+                    return
+                }
+                if exp != newValue {
+                    lock.unlock()
+                    failJob("下载期间文件版本发生变化（ETag / Last-Modified 不一致），请重新下载")
+                    return
+                }
+            } else if let newValue = chunk.validator {
+                expectedValidator = newValue
+                validatorToReport = newValue
+            }
+            chunks[index] = nil
+            completedChunks.insert(index)
+            if let range = ranges[safe: index], range.end >= 0 {
+                received[index] = range.end - range.start + 1
+            }
+            allDone = completedChunks.count >= ranges.count
             if allDone { finished = true }
             lock.unlock()
-            if allDone { mergeChunks() }
+            if let validatorToReport = validatorToReport {
+                onValidator(validatorToReport)
+            }
+            if allDone {
+                mergeChunks()
+            }
 
         case .failure(let error):
             let ns = error as NSError
@@ -1013,36 +1531,82 @@ private final class RangeDownloadJob {
             var permanent = false
             if let ce = error as? RangeChunkDownloader.ChunkError {
                 switch ce {
-                case .unsupportedRange, .badStatus, .badContentRange, .missingValidator:
+                case .badStatus(let code):
+                    permanent = !(code == 408 || code == 429 || code >= 500)
+                case .unsupportedRange, .badContentRange, .missingValidator, .validatorChanged:
                     permanent = true
-                case .wrongLength:
+                case .wrongLength, .emptyFile:
                     permanent = false
                 }
             }
             lock.lock()
-            guard !finished else { lock.unlock(); return }
+            guard !finished else {
+                lock.unlock()
+                return
+            }
             let tries = retries[index, default: 0]
-            if !permanent && tries < 1, let range = ranges[safe: index] {
+            if !permanent, tries < 1 {
                 retries[index] = tries + 1
-                received[index] = 0
                 lock.unlock()
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                    self?.launchChunk(index: index, start: range.start, end: range.end)
+                    self?.retryChunk(index: index)
                 }
                 return
             }
-            finished = true
-            let active = Array(chunks.values)
-            chunks.removeAll()
             lock.unlock()
-            active.forEach { $0.cancel() }
-            cleanup()
-            onFallback("\(error.localizedDescription)，已回退单连接下载")
+            failJob(error.localizedDescription)
         }
+    }
+
+    private func retryChunk(index: Int) {
+        lock.lock()
+        if finished || paused {
+            lock.unlock()
+            return
+        }
+        guard let range = ranges[safe: index] else {
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+        let part = directory.appendingPathComponent("chunk-\(index).part")
+        let existing = DownloadManager.fileSize(part)
+        launchChunk(index: index, range: range, existingBytes: existing)
+    }
+
+    private func failJob(_ message: String) {
+        lock.lock()
+        if finished {
+            lock.unlock()
+            return
+        }
+        finished = true
+        let active = Array(chunks.values)
+        chunks.removeAll()
+        lock.unlock()
+        active.forEach { $0.cancel() }
+        onFailure(message)
     }
 
     private func mergeChunks() {
         let fm = FileManager.default
+        if ranges.count == 1 {
+            let part = directory.appendingPathComponent("chunk-0.part")
+            let size = DownloadManager.fileSize(part)
+            let expected = total > 0 ? total : (runtimeTotal > 0 ? runtimeTotal : size)
+            guard size > 0 else {
+                onFailure("下载到的文件为空")
+                return
+            }
+            if expected > 0, size != expected {
+                onFailure("下载大小不一致（\(size)/\(expected)）")
+                return
+            }
+            publishProgress(sum: size, totalOverride: max(expected, size))
+            onComplete(part)
+            return
+        }
+
         let merged = fm.temporaryDirectory.appendingPathComponent("PackageHub-merged-\(UUID().uuidString).tmp")
         do {
             if fm.fileExists(atPath: merged.path) { try fm.removeItem(at: merged) }
@@ -1061,24 +1625,19 @@ private final class RangeDownloadJob {
                 }
             }
             try out.synchronize()
-            let attrs = try fm.attributesOfItem(atPath: merged.path)
-            let actual = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            let actual = DownloadManager.fileSize(merged)
             guard actual == total else {
                 try? fm.removeItem(at: merged)
-                onError("分段合并后大小不一致（\(actual)/\(total)）")
+                onFailure("分段合并后大小不一致（\(actual)/\(total)）")
                 return
             }
-            cleanup()
-            onProgress(total, total)
+            try? fm.removeItem(at: directory)
+            publishProgress(sum: total, totalOverride: total)
             onComplete(merged)
         } catch {
             try? fm.removeItem(at: merged)
-            onError("分段合并失败：\(error.localizedDescription)")
+            onFailure("分段合并失败：\(error.localizedDescription)")
         }
-    }
-
-    private func cleanup() {
-        try? FileManager.default.removeItem(at: directory)
     }
 }
 

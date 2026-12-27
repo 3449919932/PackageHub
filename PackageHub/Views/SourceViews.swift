@@ -1528,11 +1528,14 @@ struct SourcePackageRow: View {
             }
 
             if !hidesActions {
-                if let st = state, st.phase == .downloading {
-                    ProgressView(value: st.progress)
-                    Text("下载中 \(Int(st.progress * 100))%")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
+                if let st = state, st.phase == .downloading || st.phase == .paused {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ProgressView(value: st.progress)
+                        Text("\(st.phase == .paused ? "已暂停" : "下载中") \(Int(st.progress * 100))% · \(Fmt.bytes(st.receivedBytes)) / \(st.totalBytes > 0 ? Fmt.bytes(st.totalBytes) : "?")")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        DownloadControlBar(dm: dm, key: key)
+                    }
                 } else if let st = state, case .failed(let msg) = st.phase {
                     Label("失败: \(msg)", systemImage: "exclamationmark.triangle")
                         .font(.caption)
