@@ -19,6 +19,8 @@ struct PackageHubApp: App {
             ud.set(true, forKey: "packagehub_launched_before")
         }
         _ = DownloadManager.shared
+        // 启动时重连后台上传会话，处理上次进程退出后仍在后台完成的 Release 上传任务。
+        _ = BackgroundReleaseUploader.shared
 
         // Apple 支持风格：不透明系统 Tab / 导航栏，保持干净、耐看的系统外观。
         let titleColor = UIColor.label

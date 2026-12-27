@@ -697,7 +697,11 @@ struct SettingsView: View {
         fmt.dateFormat = "yyyyMMdd-HHmm"
         let fileName = "PackageHub-配置备份-\(fmt.string(from: Date())).json"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
-        let payload = PackageHubConfigBackup(
+        let rawPrefix = settings.githubProxyPrefix
+        let normalizedPrefix = GitHubDownloadProxyConfig.normalizedPrefix(rawPrefix) ?? GitHubDownloadProxyConfig.defaultPrefix
+        // 无效前缀在下载时会被忽略并直连；导出时同步写成关闭+合法默认前缀，避免生成无法再次导入的备份。
+        let exportProxyEnabled = settings.githubProxyEnabled && GitHubDownloadProxyConfig.normalizedPrefix(rawPrefix) != nil
+        let rawPayload = PackageHubConfigBackup(
             schemaVersion: PackageHubBackupValidator.currentSchemaVersion,
             exportedAt: Date(),
             sources: SourcesStore.shared.sources,
@@ -711,12 +715,14 @@ struct SettingsView: View {
                 autoShareDeb: settings.autoShareDeb,
                 loggingEnabled: settings.loggingEnabled,
                 netdiskRepo: UserDefaults.standard.string(forKey: "netdisk_repo"),
-                githubProxyEnabled: settings.githubProxyEnabled,
-                githubProxyPrefix: settings.githubProxyPrefix,
+                githubProxyEnabled: exportProxyEnabled,
+                githubProxyPrefix: normalizedPrefix,
                 appLockEnabled: settings.appLockEnabled
             )
         )
         do {
+            // 导出前跑与导入相同的校验器：宁可明确报错，也不生成一份自己都导入不了的备份。
+            let payload = try PackageHubBackupValidator.validate(rawPayload)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

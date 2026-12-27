@@ -600,7 +600,14 @@ struct GitHubAPI {
                 return existing
             }
             do {
-                let (data, http) = try await BackgroundReleaseUploader.shared.upload(req, fromFile: fileURL)
+                let (data, http) = try await BackgroundReleaseUploader.shared.upload(
+                    req,
+                    fromFile: fileURL,
+                    owner: owner,
+                    repo: repo,
+                    releaseId: releaseId,
+                    fileName: fileName
+                )
                 await RateLimitCenter.shared.update(from: http)
                 if (200...299).contains(http.statusCode) {
                     if !data.isEmpty, let asset = try? decode(ReleaseAsset.self, from: data) {
@@ -749,8 +756,29 @@ struct GitHubAPI {
 
 // MARK: - 网盘大文件后台上传
 
+struct BackgroundUploadNotice: Codable {
+    let message: String
+    let isError: Bool
+}
+
+extension Notification.Name {
+    static let backgroundReleaseUploadDidComplete = Notification.Name("PackageHub.backgroundReleaseUploadDidComplete")
+}
+
+/// 后台上传任务与 Release 资产名的持久化映射。进程被杀后重新拉起时，
+/// URLSession 仍可能继续投递完成回调；靠这份映射回填通知，避免结果静默丢失。
+private struct BackgroundUploadTaskRecord: Codable {
+    let taskIdentifier: Int
+    let owner: String
+    let repo: String
+    let releaseId: Int64
+    let fileName: String
+    let createdAt: Date
+}
+
 /// 用后台 URLSession 从文件流式上传 Release 资产：退到后台后上传任务继续执行，
-/// 网络抖动由 GitHubAPI.uploadReleaseAsset 自动重试；完成后回调回到前台状态。
+/// 网络抖动由 GitHubAPI.uploadReleaseAsset 自动重试；任务与资产映射持久化到磁盘，
+/// 即使 App 被系统终止后重新启动也能把完成结果写入待确认通知，而不是只依赖内存 continuation。
 final class BackgroundReleaseUploader: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
     static let shared = BackgroundReleaseUploader()
 
@@ -758,11 +786,18 @@ final class BackgroundReleaseUploader: NSObject, URLSessionDataDelegate, URLSess
     private let lock = NSLock()
     private var continuations: [Int: CheckedContinuation<(Data, HTTPURLResponse), Error>] = [:]
     private var buffers: [Int: Data] = [:]
-    private var backgroundCompletionHandler: (() -> Void)?
+    private var taskRecords: [Int: BackgroundUploadTaskRecord] = [:]
+    private var backgroundCompletionHandlers: [() -> Void] = []
     static let sessionIdentifier = "com.dafeiyu.packagehub.release-upload"
+    private static let noticeKey = "background_upload_pending_notices"
+
+    private var recordsURL: URL {
+        CacheStore.shared.appSupport.appendingPathComponent("background_upload_tasks.json")
+    }
 
     private override init() {
         super.init()
+        loadTaskRecords()
         let config = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         config.sessionSendsLaunchEvents = true
         config.isDiscretionary = false
@@ -772,6 +807,23 @@ final class BackgroundReleaseUploader: NSObject, URLSessionDataDelegate, URLSess
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
 
+    private func loadTaskRecords() {
+        guard let data = try? Data(contentsOf: recordsURL),
+              let list = try? JSONDecoder().decode([BackgroundUploadTaskRecord].self, from: data) else { return }
+        // 后台任务最长 4 小时；超过 24 小时的旧映射视为过期，避免残留记录无限增长。
+        let cutoff = Date().addingTimeInterval(-24 * 60 * 60)
+        for record in list where record.createdAt >= cutoff {
+            taskRecords[record.taskIdentifier] = record
+        }
+        persistTaskRecordsLocked()
+    }
+
+    /// 调用方必须已持有 lock。
+    private func persistTaskRecordsLocked() {
+        guard let data = try? JSONEncoder().encode(Array(taskRecords.values)) else { return }
+        try? data.write(to: recordsURL, options: .atomic)
+    }
+
     /// AppDelegate 收到后台 URLSession 事件时调用；记录系统 completionHandler，等所有后台事件处理完后在主线程回调。
     func handleBackgroundEvents(identifier: String, completionHandler: @escaping () -> Void) {
         guard identifier == Self.sessionIdentifier else {
@@ -779,26 +831,43 @@ final class BackgroundReleaseUploader: NSObject, URLSessionDataDelegate, URLSess
             return
         }
         lock.lock()
-        backgroundCompletionHandler = completionHandler
+        backgroundCompletionHandlers.append(completionHandler)
         lock.unlock()
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         lock.lock()
-        let handler = backgroundCompletionHandler
-        backgroundCompletionHandler = nil
+        let handlers = backgroundCompletionHandlers
+        backgroundCompletionHandlers.removeAll()
         lock.unlock()
-        guard let handler = handler else { return }
+        guard !handlers.isEmpty else { return }
         DispatchQueue.main.async {
-            handler()
+            handlers.forEach { $0() }
         }
     }
 
-    func upload(_ request: URLRequest, fromFile fileURL: URL) async throws -> (Data, HTTPURLResponse) {
+    func upload(
+        _ request: URLRequest,
+        fromFile fileURL: URL,
+        owner: String,
+        repo: String,
+        releaseId: Int64,
+        fileName: String
+    ) async throws -> (Data, HTTPURLResponse) {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) in
             let task = session.uploadTask(with: request, fromFile: fileURL)
+            let record = BackgroundUploadTaskRecord(
+                taskIdentifier: task.taskIdentifier,
+                owner: owner,
+                repo: repo,
+                releaseId: releaseId,
+                fileName: fileName,
+                createdAt: Date()
+            )
             lock.lock()
             continuations[task.taskIdentifier] = continuation
+            taskRecords[task.taskIdentifier] = record
+            persistTaskRecordsLocked()
             lock.unlock()
             task.resume()
         }
@@ -815,14 +884,82 @@ final class BackgroundReleaseUploader: NSObject, URLSessionDataDelegate, URLSess
         lock.lock()
         let continuation = continuations.removeValue(forKey: id)
         let data = buffers.removeValue(forKey: id) ?? Data()
-        lock.unlock()
-        guard let continuation = continuation else { return }
-        if let error = error {
-            continuation.resume(throwing: error)
-        } else if let http = task.response as? HTTPURLResponse {
-            continuation.resume(returning: (data, http))
-        } else {
-            continuation.resume(throwing: APIError.invalidResponse)
+        let record = taskRecords.removeValue(forKey: id)
+        if record != nil {
+            persistTaskRecordsLocked()
         }
+        lock.unlock()
+
+        if let continuation = continuation {
+            if let error = error {
+                continuation.resume(throwing: error)
+            } else if let http = task.response as? HTTPURLResponse {
+                continuation.resume(returning: (data, http))
+            } else {
+                continuation.resume(throwing: APIError.invalidResponse)
+            }
+            return
+        }
+
+        // 进程重启后 continuation 已不存在，但持久化映射仍在：写入待确认通知，下一次进入网盘页时提示并刷新列表。
+        guard let record = record else { return }
+        let status = (task.response as? HTTPURLResponse)?.statusCode ?? -1
+        let ok: Bool
+        let message: String
+        if let error = error {
+            ok = false
+            message = "后台上传失败：\(record.fileName)：\(error.localizedDescription)"
+        } else if (200...299).contains(status) {
+            ok = true
+            message = "后台上传已完成：\(record.fileName)（\(record.owner)/\(record.repo)），请刷新网盘列表确认资产。"
+        } else {
+            ok = false
+            message = "后台上传失败：\(record.fileName)（HTTP \(status)）"
+        }
+        if ok {
+            LogStore.shared.info(message)
+        } else {
+            LogStore.shared.error(message)
+        }
+        publishNotice(BackgroundUploadNotice(message: message, isError: !ok))
+    }
+
+    private func loadNoticesLocked() -> [BackgroundUploadNotice] {
+        guard let data = UserDefaults.standard.data(forKey: Self.noticeKey),
+              let list = try? JSONDecoder().decode([BackgroundUploadNotice].self, from: data) else {
+            return []
+        }
+        return list
+    }
+
+    private func saveNoticesLocked(_ list: [BackgroundUploadNotice]) {
+        if list.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.noticeKey)
+        } else if let data = try? JSONEncoder().encode(list) {
+            UserDefaults.standard.set(data, forKey: Self.noticeKey)
+        }
+    }
+
+    private func publishNotice(_ notice: BackgroundUploadNotice) {
+        lock.lock()
+        var list = loadNoticesLocked()
+        list.append(notice)
+        if list.count > 10 { list = Array(list.suffix(10)) }
+        saveNoticesLocked(list)
+        lock.unlock()
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .backgroundReleaseUploadDidComplete, object: nil)
+        }
+    }
+
+    /// 网盘页消费一条后台完成通知（先到先显示），返回后从持久化队列移除。
+    func consumePendingNotice() -> BackgroundUploadNotice? {
+        lock.lock()
+        defer { lock.unlock() }
+        var list = loadNoticesLocked()
+        guard !list.isEmpty else { return nil }
+        let first = list.removeFirst()
+        saveNoticesLocked(list)
+        return first
     }
 }

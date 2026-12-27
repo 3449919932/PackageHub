@@ -827,7 +827,7 @@ struct SourceDetailView: View {
                                 deleting: deleting,
                                 manageMessage: manageMessage ?? uploadStatus,
                                 manageError: manageError ?? uploadError,
-                                onDelete: { pkgs in performDelete(pkgs) },
+                                onDelete: { pkgs in requestDelete(pkgs) },
                                 onShare: { url in shareItem = ShareSheetItem(url: url) }
                             )) {
                                 PackageGroupRow(source: source, name: group.name, items: group.items)
@@ -942,7 +942,7 @@ struct SourceDetailView: View {
                 pendingDeleteTargets = []
                 selectingGroups = false
                 selectedGroupNames.removeAll()
-                performDelete(targets)
+                requestDelete(targets)
             }
             Button("取消", role: .cancel) { pendingDeleteTargets = [] }
         } message: {
@@ -1132,6 +1132,27 @@ struct SourceDetailView: View {
     }
 
     // MARK: - Delete
+
+    /// 删除远端软件源文件属于不可撤销的高风险操作：系统确认弹窗后再要求一次设备本地鉴权。
+    private func requestDelete(_ targets: [SourcePackage]) {
+        guard !targets.isEmpty else { return }
+        guard AppLockAuth.canAuthenticate() else {
+            manageError = "删除软件源包需要先验证设备锁屏密码 / Face ID，但当前设备未设置锁屏密码，已取消操作。"
+            return
+        }
+        let singleName = aliasStore.alias(for: source, packageName: targets[0].name) ?? targets[0].name
+        let reason = targets.count > 1
+            ? "验证身份以从软件源删除 \(targets.count) 个包"
+            : "验证身份以从软件源删除 \(singleName)"
+        Task { @MainActor in
+            let (success, message) = await AppLockAuth.authenticateAsync(reason: reason)
+            if success {
+                performDelete(targets)
+            } else if let message = message {
+                manageError = message
+            }
+        }
+    }
 
     /// 批量删除：先在仓库确认每个文件是否存在，存在的文件用 Git Data API 合并在一个 commit 删除，
     /// 成功（或文件本来就不存在）后立即从本地列表移除并写入删除历史，同时把文件名加入 pending，

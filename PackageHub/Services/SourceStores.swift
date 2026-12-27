@@ -20,9 +20,16 @@ final class SourcesStore: ObservableObject {
             LogStore.shared.error("拒绝添加不安全的软件源地址（仅支持 HTTPS）")
             return nil
         }
-        let cleanLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 避免同一源重复加入：否则备份导出时会被导入校验器判定为重复源而无法恢复。
+        let normalized = SourceService.normalizedBase(url).lowercased()
+        if sources.contains(where: { SourceService.normalizedBase($0.baseUrl).lowercased() == normalized }) {
+            return nil
+        }
+        let cleaned = label.components(separatedBy: .controlCharacters).joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         let fallback = URL(string: url)?.host ?? url
-        let source = RepoSource(label: cleanLabel.isEmpty ? fallback : cleanLabel, baseUrl: url)
+        let clipped = String((cleaned.isEmpty ? fallback : cleaned).prefix(120))
+        let source = RepoSource(label: clipped.isEmpty ? fallback : clipped, baseUrl: url)
         sources.append(source)
         persist()
         LogStore.shared.info("添加软件源: \(source.label) → \(source.baseUrl)")

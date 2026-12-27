@@ -872,7 +872,16 @@ struct NetdiskView: View {
                     .disabled(loadingAssets || loadingRepos)
                 }
             }
-            .task { await initialLoad() }
+            .task {
+                consumeBackgroundUploadNotices()
+                await initialLoad()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .backgroundReleaseUploadDidComplete)) { _ in
+                consumeBackgroundUploadNotices()
+                if selectedRepo != nil {
+                    Task { await loadAssets(silent: true) }
+                }
+            }
             .onChange(of: uploading) { newValue in
                 UIApplication.shared.isIdleTimerDisabled = newValue
             }
@@ -933,7 +942,7 @@ struct NetdiskView: View {
                 Button("删除", role: .destructive) {
                     if let asset = deleteTarget {
                         deleteTarget = nil
-                        deleteAssetFromNetdisk(asset)
+                        requestDeleteAssetFromNetdisk(asset)
                     }
                 }
                 Button("取消", role: .cancel) { deleteTarget = nil }
@@ -1410,6 +1419,26 @@ struct NetdiskView: View {
 
     // MARK: - Load
 
+    /// 消费进程重启后由 BackgroundReleaseUploader 写入的后台上传完成/失败通知。
+    @MainActor
+    private func consumeBackgroundUploadNotices() {
+        var messages: [String] = []
+        var hasError = false
+        while let notice = BackgroundReleaseUploader.shared.consumePendingNotice() {
+            messages.append(notice.message)
+            if notice.isError { hasError = true }
+        }
+        guard !messages.isEmpty else { return }
+        let text = messages.joined(separator: "\n")
+        if hasError {
+            uploadError = text
+            statusMessage = nil
+        } else {
+            statusMessage = text
+            uploadError = nil
+        }
+    }
+
     private func initialLoad() async {
         await fetchRepos(force: false)
         if selectedRepo == nil {
@@ -1600,19 +1629,38 @@ struct NetdiskView: View {
                     fileSize: size
                 )
 
-                // 2) 临时文件上传成功后再删旧资产；删除失败则回滚临时资产并保留旧文件。
+                // 2) 临时文件上传成功后再删旧资产。
+                // DELETE 可能超时但服务端已删除，或旧资产已被其他设备删除（404）。
+                // 因此失败后必须先回查旧资产是否仍在：确认旧资产存在才回滚临时文件；
+                // 确认已不存在则视为删除成功并继续改名；无法确认时保留临时文件，绝不贸然删掉新内容。
                 do {
                     try await api.deleteAsset(owner: repo.ownerName, repo: repo.name, assetId: existing.id)
-                } catch {
+                } catch let deleteError {
+                    let oldStillExists: Bool
                     do {
-                        try await api.deleteAsset(owner: repo.ownerName, repo: repo.name, assetId: tempAsset.id)
+                        let latest = try await api.releaseAssets(owner: repo.ownerName, repo: repo.name, releaseId: release.id)
+                        oldStillExists = latest.contains(where: { $0.id == existing.id })
+                    } catch let checkError {
                         await loadAssets(silent: true)
-                        throw NSError(domain: "PackageHub.Netdisk", code: 3, userInfo: [NSLocalizedDescriptionKey: "替换已取消：旧文件保留，临时文件已清理（\(error.localizedDescription)）"])
-                    } catch let rollbackError as NSError where rollbackError.domain == "PackageHub.Netdisk" {
-                        throw rollbackError
-                    } catch {
-                        await loadAssets(silent: true)
-                        throw NSError(domain: "PackageHub.Netdisk", code: 4, userInfo: [NSLocalizedDescriptionKey: "删除旧文件失败，旧文件仍在；临时文件 \(tempName) 清理失败，请刷新后手动确认（\(error.localizedDescription)）"])
+                        throw NSError(
+                            domain: "PackageHub.Netdisk",
+                            code: 5,
+                            userInfo: [NSLocalizedDescriptionKey: "删除旧文件的结果未确认（\(deleteError.localizedDescription)），已保留临时文件 \(tempName) 和新文件内容；旧文件可能仍在。请刷新列表核对后再手动处理（状态回查失败：\(checkError.localizedDescription)）"]
+                        )
+                    }
+                    if oldStillExists {
+                        do {
+                            try await api.deleteAsset(owner: repo.ownerName, repo: repo.name, assetId: tempAsset.id)
+                            await loadAssets(silent: true)
+                            throw NSError(domain: "PackageHub.Netdisk", code: 3, userInfo: [NSLocalizedDescriptionKey: "替换已取消：旧文件保留，临时文件已清理（\(deleteError.localizedDescription)）"])
+                        } catch let rollbackError as NSError where rollbackError.domain == "PackageHub.Netdisk" {
+                            throw rollbackError
+                        } catch {
+                            await loadAssets(silent: true)
+                            throw NSError(domain: "PackageHub.Netdisk", code: 4, userInfo: [NSLocalizedDescriptionKey: "删除旧文件失败，旧文件仍在；临时文件 \(tempName) 清理失败，请刷新后手动确认（\(error.localizedDescription)）"])
+                        }
+                    } else {
+                        LogStore.shared.info("删除旧资产返回错误但回查确认旧资产已不存在，继续完成覆盖: \(deleteError.localizedDescription)")
                     }
                 }
 
@@ -1653,7 +1701,10 @@ struct NetdiskView: View {
                 await MainActor.run {
                     uploading = false
                     uploadingName = nil
-                    uploadError = "覆盖上传失败（旧文件未动）: \(error.localizedDescription)"
+                    let ns = error as NSError
+                    uploadError = ns.domain == "PackageHub.Netdisk"
+                        ? ns.localizedDescription
+                        : "覆盖上传失败（旧文件未动）: \(error.localizedDescription)"
                     processNextUpload()
                 }
             }
@@ -1765,6 +1816,21 @@ struct NetdiskView: View {
     }
 
     // MARK: - Delete
+
+    private func requestDeleteAssetFromNetdisk(_ asset: ReleaseAsset) {
+        guard AppLockAuth.canAuthenticate() else {
+            uploadError = "删除 Release 资产需要先验证设备锁屏密码 / Face ID，但当前设备未设置锁屏密码，已取消操作。"
+            return
+        }
+        Task { @MainActor in
+            let (success, message) = await AppLockAuth.authenticateAsync(reason: "验证身份以永久删除 GitHub Release 资产 \(asset.name)")
+            if success {
+                deleteAssetFromNetdisk(asset)
+            } else if let message = message {
+                uploadError = message
+            }
+        }
+    }
 
     private func deleteAssetFromNetdisk(_ asset: ReleaseAsset) {
         guard let token = auth.token, let repo = selectedRepo else { return }
@@ -2271,6 +2337,7 @@ struct NetdiskCategoryView: View {
     @State private var showBatchDeleteConfirm = false
     @State private var batchDeleting = false
     @State private var batchDownloading = false
+    @State private var batchCancelRequested = false
     @State private var batchProgress: String?
 
     @State private var pendingPreviewKey: String?
@@ -2343,7 +2410,7 @@ struct NetdiskCategoryView: View {
                 Button("删除", role: .destructive) {
                     if let asset = deleteTarget {
                         deleteTarget = nil
-                        delete(asset)
+                        requestDelete(asset)
                     }
                 }
                 Button("取消", role: .cancel) { deleteTarget = nil }
@@ -2358,7 +2425,7 @@ struct NetdiskCategoryView: View {
                 titleVisibility: .visible
             ) {
                 Button("删除 \(selectedIDs.count) 个", role: .destructive) {
-                    batchDelete()
+                    requestBatchDelete()
                 }
                 Button("取消", role: .cancel) {}
             } message: {
@@ -2372,6 +2439,22 @@ struct NetdiskCategoryView: View {
     private var mainList: some View {
         List {
             headerSection
+            if batchDownloading {
+                Section {
+                    HStack(spacing: 10) {
+                        Label(bannerMessage ?? "正在串行批量下载…", systemImage: "arrow.down.circle")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Spacer(minLength: 8)
+                        Button("停止队列") {
+                            batchCancelRequested = true
+                            bannerMessage = "正在停止批量下载队列（当前文件会继续完成）…"
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+            }
             if let msg = bannerMessage {
                 Section {
                     Label(msg, systemImage: "info.circle")
@@ -2651,13 +2734,20 @@ struct NetdiskCategoryView: View {
         isSelecting = false
         selectedIDs.removeAll()
         batchDownloading = true
+        batchCancelRequested = false
         bannerMessage = "准备串行下载 \(pending.count) 个文件（逐个下载，避免占满网络和内存）…"
 
         Task { @MainActor in
             var completed = 0
             var failed = 0
+            var cancelled = false
             var lastError: String?
-            for (idx, asset) in pending.enumerated() {
+            var stoppedByMissingTask = false
+            downloadLoop: for (idx, asset) in pending.enumerated() {
+                if Task.isCancelled || batchCancelRequested {
+                    cancelled = true
+                    break downloadLoop
+                }
                 let key = "asset-\(asset.id)"
                 if dm.localURL(for: key) != nil {
                     completed += 1
@@ -2670,29 +2760,55 @@ struct NetdiskCategoryView: View {
                     continue
                 }
                 var settledChecks = 0
+                var missingChecks = 0
                 while true {
-                    if let st = dm.states[startedKey], case .failed(let msg) = st.phase {
-                        failed += 1
-                        lastError = "\(asset.displayName): \(msg)"
-                        break
+                    if Task.isCancelled || batchCancelRequested {
+                        cancelled = true
+                        break downloadLoop
                     }
                     if dm.localURL(for: startedKey) != nil {
                         completed += 1
                         break
                     }
-                    if let st = dm.states[startedKey], st.phase == .completed {
-                        settledChecks += 1
-                        if settledChecks >= 20 {
+                    if let st = dm.states[startedKey] {
+                        missingChecks = 0
+                        if case .failed(let msg) = st.phase {
                             failed += 1
-                            lastError = "\(asset.displayName): 下载状态已完成但未生成本地文件"
+                            lastError = "\(asset.displayName): \(msg)"
                             break
+                        }
+                        if st.phase == .completed {
+                            settledChecks += 1
+                            if settledChecks >= 20 {
+                                failed += 1
+                                lastError = "\(asset.displayName): 下载状态已完成但未生成本地文件"
+                                break
+                            }
+                        } else {
+                            settledChecks = 0
+                        }
+                    } else {
+                        // startReleaseAsset 会同步写入 states；这里变成 nil 说明下载被取消，
+                        // 或用户在清理本地文件/清空下载时把状态清掉了，必须退出而不是无限轮询。
+                        missingChecks += 1
+                        if missingChecks >= 4 {
+                            cancelled = true
+                            stoppedByMissingTask = true
+                            lastError = "\(asset.displayName): 下载任务已被取消，或本地下载状态已被清空"
+                            break downloadLoop
                         }
                     }
                     try? await Task.sleep(nanoseconds: 250_000_000)
                 }
             }
             batchDownloading = false
-            if failed == 0 {
+            batchCancelRequested = false
+            if cancelled {
+                bannerMessage = "批量下载队列已停止：成功 \(completed) 个，失败 \(failed) 个" + (skipped > 0 ? "（\(skipped) 个已在本地）" : "")
+                if stoppedByMissingTask {
+                    deleteError = "批量下载已停止：\(lastError ?? "下载任务状态已消失")"
+                }
+            } else if failed == 0 {
                 bannerMessage = "批量下载完成：\(completed) 个文件" + (skipped > 0 ? "（\(skipped) 个已在本地）" : "")
             } else {
                 bannerMessage = "批量下载结束：成功 \(completed) 个，失败 \(failed) 个" + (skipped > 0 ? "（\(skipped) 个已在本地）" : "")
@@ -2760,6 +2876,38 @@ struct NetdiskCategoryView: View {
     }
 
     // MARK: - Single delete
+
+    private func requestDelete(_ asset: ReleaseAsset) {
+        guard AppLockAuth.canAuthenticate() else {
+            deleteError = "删除 Release 资产需要先验证设备锁屏密码 / Face ID，但当前设备未设置锁屏密码，已取消操作。"
+            return
+        }
+        Task { @MainActor in
+            let (success, message) = await AppLockAuth.authenticateAsync(reason: "验证身份以永久删除 GitHub Release 资产 \(asset.name)")
+            if success {
+                delete(asset)
+            } else if let message = message {
+                deleteError = message
+            }
+        }
+    }
+
+    private func requestBatchDelete() {
+        guard !selectedIDs.isEmpty else { return }
+        guard AppLockAuth.canAuthenticate() else {
+            deleteError = "批量删除 Release 资产需要先验证设备锁屏密码 / Face ID，但当前设备未设置锁屏密码，已取消操作。"
+            return
+        }
+        let count = selectedIDs.count
+        Task { @MainActor in
+            let (success, message) = await AppLockAuth.authenticateAsync(reason: "验证身份以永久删除 \(count) 个 GitHub Release 资产")
+            if success {
+                batchDelete()
+            } else if let message = message {
+                deleteError = message
+            }
+        }
+    }
 
     private func delete(_ asset: ReleaseAsset) {
         guard let token = auth.token else { return }

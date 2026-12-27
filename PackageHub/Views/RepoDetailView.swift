@@ -146,9 +146,13 @@ struct RepoDetailView: View {
             ) {
                 Button("删除资产", role: .destructive) {
                     if let a = assetToDelete {
-                        Task { await deleteAsset(a) }
+                        assetToDelete = nil
+                        authenticateForDangerousAction(reason: "验证身份以永久删除 GitHub Release 资产 \(a.name)") {
+                            await deleteAsset(a)
+                        }
+                    } else {
+                        assetToDelete = nil
                     }
-                    assetToDelete = nil
                 }
                 Button("取消", role: .cancel) { assetToDelete = nil }
             } message: {
