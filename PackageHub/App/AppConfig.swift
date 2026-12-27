@@ -136,6 +136,8 @@ enum GitHubDownloadProxyConfig {
         // 只允许 HTTPS：明文 HTTP 会暴露下载内容并允许中间人篡改，不能作为加速前缀。
         if lower.hasPrefix("http://") { return nil }
         if !lower.hasPrefix("https://") {
+            // 任何显式写出的其他协议（ftp://、file:// 等）都直接拒绝，避免拼成 https://ftp://... 钻过校验。
+            if lower.contains("://") { return nil }
             value = "https://" + value
         }
         guard !value.contains("?"), !value.contains("#"),

@@ -109,7 +109,7 @@ final class BackupValidationTests: XCTestCase {
             autoOpenIPA: true,
             autoShareDeb: true,
             loggingEnabled: true,
-            netdiskRepo: "Files",
+            netdiskRepo: "3449919932/Files",
             githubProxyEnabled: proxyEnabled,
             githubProxyPrefix: proxyPrefix,
             appLockEnabled: appLock
@@ -130,7 +130,7 @@ final class BackupValidationTests: XCTestCase {
         XCTAssertEqual(validated.settings.githubProxyEnabled, true)
         XCTAssertEqual(validated.settings.appLockEnabled, true)
         XCTAssertEqual(validated.aliases["k"], "v")
-        XCTAssertEqual(validated.settings.netdiskRepo, "Files")
+        XCTAssertEqual(validated.settings.netdiskRepo, "3449919932/Files")
     }
 
     func testV1BackupDecodesWithoutNewFieldsAndUpgrades() throws {
