@@ -187,7 +187,7 @@ struct RepoDetailView: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("会永久删除 GitHub 上的 \(repo.fullName) 整个仓库（含源码、Release 和全部文件），不能恢复。确认后会再次要求 Face ID / 触控 ID / 锁屏密码验证。")
+                Text("会永久删除 GitHub 上的 \(repo.fullName) 整个仓库（含源码、Release 和全部文件），不能恢复。" + (settings.dangerousActionAuthEnabled ? "确认后会再次要求 Face ID / 触控 ID / 锁屏密码验证。" : "当前已关闭「危险操作验证」，确认后会直接执行。"))
             }
             .confirmationDialog(
                 visibilityTarget == true ? "设为私有项目？" : "设为公开项目？",
@@ -208,9 +208,10 @@ struct RepoDetailView: View {
                 }
                 Button("取消", role: .cancel) { visibilityTarget = nil }
             } message: {
-                Text(visibilityTarget == true
-                     ? "设为私有后，只有你自己（以及被邀请的协作者）能看到这个仓库。确认后会要求本地身份验证。"
-                     : "设为公开后，仓库代码、Release 和网盘文件将对所有人可见，请确认没有敏感内容。确认后会要求本地身份验证。")
+                Text((visibilityTarget == true
+                     ? "设为私有后，只有你自己（以及被邀请的协作者）能看到这个仓库。"
+                     : "设为公开后，仓库代码、Release 和网盘文件将对所有人可见，请确认没有敏感内容。")
+                     + (settings.dangerousActionAuthEnabled ? "确认后会要求本地身份验证。" : "当前已关闭「危险操作验证」，确认后会直接执行。"))
             }
             .alert("分享校验提示", isPresented: Binding(
                 get: { sourceZipShareWarning != nil },
@@ -526,8 +527,13 @@ struct RepoDetailView: View {
         }
     }
 
-    /// 高风险操作（删除仓库、修改可见性）在系统确认弹窗之外，再要求一次本地设备鉴权（Face ID / 触控 ID / 锁屏密码）。
+    /// 高风险操作（删除仓库 / Release 资产、修改可见性）在系统确认弹窗之外，再要求一次本地设备鉴权（Face ID / 触控 ID / 锁屏密码）。
+    /// 用户可在「设置 → 安全」关闭「危险操作需要再次验证身份」；关闭后仅保留确认弹窗。
     private func authenticateForDangerousAction(reason: String, action: @escaping () async -> Void) {
+        guard settings.dangerousActionAuthEnabled else {
+            Task { @MainActor in await action() }
+            return
+        }
         guard AppLockAuth.canAuthenticate() else {
             manageError = "此操作需要先验证设备锁屏密码 / Face ID，但当前设备未设置锁屏密码，已取消操作。"
             return
