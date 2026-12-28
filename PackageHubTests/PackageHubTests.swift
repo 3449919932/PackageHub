@@ -149,6 +149,22 @@ final class BackupValidationTests: XCTestCase {
         XCTAssertEqual(validated.sources.count, 0)
     }
 
+    func testDangerousActionAuthSettingDecodesAndRoundTrips() throws {
+        let json = """
+        {"schemaVersion":2,"exportedAt":"2026-12-28T00:00:00Z","sources":[],"aliases":{},"settings":{"appearanceMode":"dark","showRateLimit":true,"cacheTTLMinutes":30,"autoVerify":true,"autoOpenIPA":true,"autoShareDeb":true,"loggingEnabled":true,"netdiskRepo":null,"githubProxyEnabled":false,"githubProxyPrefix":null,"appLockEnabled":false,"dangerousActionAuthEnabled":false}}
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let backup = try decoder.decode(PackageHubConfigBackup.self, from: Data(json.utf8))
+        XCTAssertEqual(backup.settings.dangerousActionAuthEnabled, false)
+        let validated = try PackageHubBackupValidator.validate(backup)
+        XCTAssertEqual(validated.settings.dangerousActionAuthEnabled, false)
+        let old = try decoder.decode(PackageHubConfigBackup.self, from: Data("""
+        {"schemaVersion":2,"exportedAt":"2026-12-28T00:00:00Z","sources":[],"aliases":{},"settings":{"appearanceMode":"dark","showRateLimit":true,"cacheTTLMinutes":30,"autoVerify":true,"autoOpenIPA":true,"autoShareDeb":true,"loggingEnabled":true,"netdiskRepo":null}}
+        """.utf8))
+        XCTAssertNil(old.settings.dangerousActionAuthEnabled)
+    }
+
     func testRejectsInsecureSourceURL() {
         let source = RepoSource(label: "bad", baseUrl: "http://example.com/repo")
         let backup = PackageHubConfigBackup(
