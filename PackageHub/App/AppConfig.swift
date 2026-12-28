@@ -103,6 +103,12 @@ final class AppSettings: ObservableObject {
         set { objectWillChange.send(); ud.set(newValue, forKey: "appLockEnabled") }
     }
 
+    /// 危险操作二次验证：删除仓库 / Release 资产、切换仓库可见性前再次验证身份。默认开启。
+    var dangerousActionAuthEnabled: Bool {
+        get { (ud.object(forKey: "dangerousActionAuthEnabled") as? Bool) ?? true }
+        set { objectWillChange.send(); ud.set(newValue, forKey: "dangerousActionAuthEnabled") }
+    }
+
     /// 公开仓库下载是否优先走 GitHub 加速前缀（失败会自动回退直连）。默认关闭，由用户主动开启。
     var githubProxyEnabled: Bool {
         get { (ud.object(forKey: GitHubDownloadProxyConfig.enabledKey) as? Bool) ?? false }
@@ -183,6 +189,8 @@ struct PackageHubBackupSettings: Codable {
     var githubProxyEnabled: Bool?
     var githubProxyPrefix: String?
     var appLockEnabled: Bool?
+    // schemaVersion 2 后续补充的可选字段；旧备份缺失时为 nil，保持默认值。
+    var dangerousActionAuthEnabled: Bool? = nil
 }
 
 struct PackageHubConfigBackup: Codable {

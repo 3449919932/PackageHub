@@ -275,7 +275,7 @@ private struct SettingsAccountSecurityPage: View {
     private var securityCard: some View {
         settingsCard(
             "安全",
-            footer: "开启后，每次重新进入 App 或从后台回来都需要通过 Face ID / 触控 ID 或锁屏密码解锁；关闭应用锁同样需要先验证。"
+            footer: "应用锁：每次重新进入 App 或从后台回来都需要通过 Face ID / 触控 ID 或锁屏密码解锁，关闭应用锁同样需要先验证。危险操作验证：删除仓库、删除 Release 资产、切换仓库公开/私有前再次验证身份，默认开启；关闭后这些操作只保留确认弹窗。"
         ) {
             HStack(spacing: 11) {
                 iconTitle("faceid", "应用锁")
@@ -290,6 +290,9 @@ private struct SettingsAccountSecurityPage: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
+
+            rowDivider()
+            toggleRow(icon: "lock.shield", title: "危险操作需要再次验证身份", isOn: $settings.dangerousActionAuthEnabled)
 
             if let msg = lockStatus {
                 rowDivider()
@@ -677,7 +680,7 @@ private struct SettingsBackupPage: View {
     private var backupCard: some View {
         settingsCard(
             "备份与恢复",
-            footer: "备份文件是 JSON（schemaVersion 2），包含软件源列表（仅 HTTPS、最多 100 个）、包别名（最多 5000 条）以及外观/缓存/下载/日志/加速前缀/应用锁设置，不包含 GitHub 登录令牌。导入同时兼容 v1/v2：先校验文件大小（≤5 MB）和全部字段，再弹出确认覆盖；修改应用锁设置前还会要求本地身份验证。"
+            footer: "备份文件是 JSON（schemaVersion 2），包含软件源列表（仅 HTTPS、最多 100 个）、包别名（最多 5000 条）以及外观/缓存/下载/日志/加速前缀/应用锁/危险操作验证设置，不包含 GitHub 登录令牌。导入同时兼容 v1/v2：先校验文件大小（≤5 MB）和全部字段，再弹出确认覆盖；修改应用锁设置前还会要求本地身份验证。"
         ) {
             actionRow(icon: "square.and.arrow.up", title: "导出配置备份", trailingText: "JSON") {
                 exportConfig()
@@ -727,7 +730,8 @@ private struct SettingsBackupPage: View {
             proxyDesc = "关闭"
         }
         let lockDesc = b.settings.appLockEnabled == true ? "开启" : "关闭"
-        return "备份包含 \(b.sources.count) 个软件源、\(b.aliases.count) 条包别名；加速前缀：\(proxyDesc)，应用锁：\(lockDesc)。将覆盖当前软件源列表、包别名和本地设置（schema v\(b.schemaVersion)），不会退出 GitHub 登录。"
+        let dangerDesc = (b.settings.dangerousActionAuthEnabled ?? true) ? "开启" : "关闭"
+        return "备份包含 \(b.sources.count) 个软件源、\(b.aliases.count) 条包别名；加速前缀：\(proxyDesc)，应用锁：\(lockDesc)，危险操作验证：\(dangerDesc)。将覆盖当前软件源列表、包别名和本地设置（schema v\(b.schemaVersion)），不会退出 GitHub 登录。"
     }
 
     private func exportConfig() {
@@ -757,7 +761,8 @@ private struct SettingsBackupPage: View {
                 netdiskRepo: UserDefaults.standard.string(forKey: "netdisk_repo"),
                 githubProxyEnabled: exportProxyEnabled,
                 githubProxyPrefix: normalizedPrefix,
-                appLockEnabled: settings.appLockEnabled
+                appLockEnabled: settings.appLockEnabled,
+                dangerousActionAuthEnabled: settings.dangerousActionAuthEnabled
             )
         )
         do {
@@ -849,6 +854,9 @@ private struct SettingsBackupPage: View {
         }
         if let prefix = backup.settings.githubProxyPrefix, !prefix.isEmpty {
             settings.githubProxyPrefix = prefix
+        }
+        if let dangerous = backup.settings.dangerousActionAuthEnabled {
+            settings.dangerousActionAuthEnabled = dangerous
         }
         if let lock = backup.settings.appLockEnabled {
             if !lock {
