@@ -1,15 +1,15 @@
 outcome: success
-run: https://github.com/3449919932/PackageHub/actions/runs/52706008028
+run: https://github.com/3449919932/PackageHub/actions/runs/52708381185
 
-get-triple x86_64-apple-ios15.0-simulator --binary-file /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHubShare.appex/PackageHubShare --dependency-file /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/Objects-normal/x86_64/PackageHubShare_dependency_info.dat --stringsdata-file /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/Objects-normal/x86_64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/Objects-normal/x86_64/PackageHubShare.SwiftFileList --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/PackageHubShare.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/PackageHubShare.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/Objects-normal/x86_64/PackageHubShare.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
-2026-12-30 07:49:31.310 appintentsmetadataprocessor[2306:10187] Starting appintentsmetadataprocessor export
-2026-12-30 07:49:31.316 appintentsmetadataprocessor[2306:10187] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/Objects-normal/x86_64/PackageHubShare_dependency_info.dat --stringsdata-file /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/Objects-normal/x86_64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/Objects-normal/x86_64/PackageHubShare.SwiftFileList --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/PackageHubShare.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/PackageHubShare.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/Objects-normal/x86_64/PackageHubShare.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
+2026-12-30 08:06:09.902 appintentsmetadataprocessor[2451:10494] Starting appintentsmetadataprocessor export
+2026-12-30 08:06:09.910 appintentsmetadataprocessor[2451:10494] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
 
 AppIntentsSSUTraining (in target 'PackageHubShare' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHubShare.appex/Info.plist --temp-dir-path /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/ssu --bundle-id com.packagehub.app.share --product-path /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHubShare.appex --extracted-metadata-path /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHubShare.appex/Metadata.appintents --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubShare.build/PackageHubShare.DependencyMetadataFileList --archive-ssu-assets
-2026-12-30 07:49:31.361 appintentsnltrainingprocessor[2307:10190] Parsing options for appintentsnltrainingprocessor
-2026-12-30 07:49:31.362 appintentsnltrainingprocessor[2307:10190] No AppShortcuts found - Skipping.
+2026-12-30 08:06:09.955 appintentsnltrainingprocessor[2457:10507] Parsing options for appintentsnltrainingprocessor
+2026-12-30 08:06:09.957 appintentsnltrainingprocessor[2457:10507] No AppShortcuts found - Skipping.
 
 SwiftDriver PackageHubTests normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'PackageHubTests' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
@@ -154,18 +154,19 @@ Ignoring --strip-bitcode because --sign was not passed
 ExtractAppIntentsMetadata (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --module-name PackageHub --sdk-root /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator18.5.sdk --xcode-version 16F6 --platform-family iOS --deployment-target 15.0 --bundle-identifier com.packagehub.app --output /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app --target-triple x86_64-apple-ios15.0-simulator --binary-file /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PackageHub --dependency-file /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHub.build/Objects-normal/x86_64/PackageHub_dependency_info.dat --stringsdata-file /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHub.build/Objects-normal/x86_64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHub.build/Objects-normal/x86_64/PackageHub.SwiftFileList --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHub.build/PackageHub.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHub.build/PackageHub.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHub.build/Objects-normal/x86_64/PackageHub.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
-2026-12-30 07:50:07.358 appintentsmetadataprocessor[3295:12797] Starting appintentsmetadataprocessor export
-2026-12-30 07:50:07.362 appintentsmetadataprocessor[3295:12797] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+2026-12-30 08:06:56.756 appintentsmetadataprocessor[3617:13561] Starting appintentsmetadataprocessor export
+2026-12-30 08:06:56.760 appintentsmetadataprocessor[3617:13561] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
 
 ValidateEmbeddedBinary /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubShare.appex (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/embeddedBinaryValidationUtility /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubShare.appex -info-plist-path /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/Info.plist
+warning: The CFBundleVersion of an app extension ('20') must match that of its containing parent app ('21').
 
 AppIntentsSSUTraining (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/Info.plist --temp-dir-path /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHub.build/ssu --bundle-id com.packagehub.app --product-path /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app --extracted-metadata-path /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/Metadata.appintents --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHub.build/PackageHub.DependencyMetadataFileList --archive-ssu-assets
-2026-12-30 07:50:07.394 appintentsnltrainingprocessor[3297:12799] Parsing options for appintentsnltrainingprocessor
-2026-12-30 07:50:07.395 appintentsnltrainingprocessor[3297:12799] No AppShortcuts found - Skipping.
+2026-12-30 08:06:56.794 appintentsnltrainingprocessor[3619:13563] Parsing options for appintentsnltrainingprocessor
+2026-12-30 08:06:56.797 appintentsnltrainingprocessor[3619:13563] No AppShortcuts found - Skipping.
 
 ProcessInfoPlistFile /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest/Info.plist /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/empty-PackageHubTests.plist (in target 'PackageHubTests' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
@@ -175,22 +176,22 @@ Ld /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products
     cd /Users/runner/work/PackageHub/PackageHub
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target x86_64-apple-ios15.0-simulator -bundle -isysroot /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator18.5.sdk -O0 -L/Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator -L/Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator -L/Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F/Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator -F/Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator -iframework /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -iframework /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator18.5.sdk/Developer/Library/Frameworks -filelist /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/Objects-normal/x86_64/PackageHubTests.LinkFileList -Xlinker -rpath -Xlinker @loader_path/Frameworks -Xlinker -rpath -Xlinker @executable_path/Frameworks -dead_strip -bundle_loader /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PackageHub -Xlinker -object_path_lto -Xlinker /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/Objects-normal/x86_64/PackageHubTests_lto.o -rdynamic -Xlinker -no_deduplicate -Xlinker -objc_abi_version -Xlinker 2 -Xlinker -dependency_info -Xlinker /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/Objects-normal/x86_64/PackageHubTests_dependency_info.dat -fobjc-link-runtime -L/Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphonesimulator -L/usr/lib/swift -Xlinker -add_ast_path -Xlinker /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/Objects-normal/x86_64/PackageHubTests.swiftmodule -framework XCTest -lXCTestSwiftSupport /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PackageHub.debug.dylib -o /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest/PackageHubTests
 
+ExtractAppIntentsMetadata (in target 'PackageHubTests' from project 'PackageHub')
+    cd /Users/runner/work/PackageHub/PackageHub
+    /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --module-name PackageHubTests --sdk-root /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator18.5.sdk --xcode-version 16F6 --platform-family iOS --deployment-target 15.0 --bundle-identifier com.packagehub.app.tests --output /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest --target-triple x86_64-apple-ios15.0-simulator --binary-file /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest/PackageHubTests --dependency-file /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/Objects-normal/x86_64/PackageHubTests_dependency_info.dat --stringsdata-file /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/Objects-normal/x86_64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/Objects-normal/x86_64/PackageHubTests.SwiftFileList --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/PackageHubTests.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/PackageHubTests.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/Objects-normal/x86_64/PackageHubTests.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
+2026-12-30 08:06:57.457 appintentsmetadataprocessor[3625:13584] Starting appintentsmetadataprocessor export
+2026-12-30 08:06:57.461 appintentsmetadataprocessor[3625:13584] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+
 CopySwiftLibs /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest (in target 'PackageHubTests' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     builtin-swiftStdLibTool --copy --verbose --scan-executable /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest/PackageHubTests --scan-folder /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest/Frameworks --scan-folder /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest/PlugIns --scan-folder /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest/SystemExtensions --scan-folder /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest/Extensions --platform iphonesimulator --toolchain /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --destination /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest/Frameworks --strip-bitcode --scan-executable /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib/libXCTestSwiftSupport.dylib --strip-bitcode-tool /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/bitcode_strip --emit-dependency-info /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/SwiftStdLibToolInputDependencies.dep --filter-for-swift-os
 Ignoring --strip-bitcode because --sign was not passed
 
-ExtractAppIntentsMetadata (in target 'PackageHubTests' from project 'PackageHub')
-    cd /Users/runner/work/PackageHub/PackageHub
-    /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --module-name PackageHubTests --sdk-root /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator18.5.sdk --xcode-version 16F6 --platform-family iOS --deployment-target 15.0 --bundle-identifier com.packagehub.app.tests --output /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest --target-triple x86_64-apple-ios15.0-simulator --binary-file /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest/PackageHubTests --dependency-file /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/Objects-normal/x86_64/PackageHubTests_dependency_info.dat --stringsdata-file /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/Objects-normal/x86_64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/Objects-normal/x86_64/PackageHubTests.SwiftFileList --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/PackageHubTests.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/PackageHubTests.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/Objects-normal/x86_64/PackageHubTests.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
-2026-12-30 07:50:08.166 appintentsmetadataprocessor[3303:12819] Starting appintentsmetadataprocessor export
-2026-12-30 07:50:08.172 appintentsmetadataprocessor[3303:12819] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
-
 AppIntentsSSUTraining (in target 'PackageHubTests' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest/Info.plist --temp-dir-path /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/ssu --bundle-id com.packagehub.app.tests --product-path /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest --extracted-metadata-path /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest/Metadata.appintents --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Intermediates.noindex/PackageHub.build/Debug-iphonesimulator/PackageHubTests.build/PackageHubTests.DependencyMetadataFileList --archive-ssu-assets
-2026-12-30 07:50:08.209 appintentsnltrainingprocessor[3304:12820] Parsing options for appintentsnltrainingprocessor
-2026-12-30 07:50:08.210 appintentsnltrainingprocessor[3304:12820] No AppShortcuts found - Skipping.
+2026-12-30 08:06:57.485 appintentsnltrainingprocessor[3626:13585] Parsing options for appintentsnltrainingprocessor
+2026-12-30 08:06:57.486 appintentsnltrainingprocessor[3626:13585] No AppShortcuts found - Skipping.
 
 RegisterExecutionPolicyException /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app/PlugIns/PackageHubTests.xctest (in target 'PackageHubTests' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
@@ -212,101 +213,101 @@ Touch /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Produ
     cd /Users/runner/work/PackageHub/PackageHub
     /usr/bin/touch -c /Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Build/Products/Debug-iphonesimulator/PackageHub.app
 
-2026-12-30 07:55:17.814258+0000 PackageHub[8247:28353] SecTaskLoadEntitlements failed error=22 cs_flags=200, pid=8247
-2026-12-30 07:55:17.814726+0000 PackageHub[8247:28353] SecTaskCopyDebugDescription: PackageHub[8247]/0#-1 LF=22
-2026-12-30 07:55:17.951454+0000 PackageHub[8247:28353] [Default] BackgroundSession <19DB0318-ADF8-4283-87F6-49167BBAE649> an error occurred on the xpc connection to setup the background session: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.nsurlsessiond" UserInfo={NSDebugDescription=connection to service named com.apple.nsurlsessiond}
-2026-12-30 07:55:17.952306+0000 PackageHub[8247:28353] SecTaskLoadEntitlements failed error=22 cs_flags=200, pid=8247
-2026-12-30 07:55:17.952751+0000 PackageHub[8247:28353] SecTaskCopyDebugDescription: PackageHub[8247]/0#-1 LF=22
-2026-12-30 07:55:17.996433+0000 PackageHub[8247:28353] SecTaskLoadEntitlements failed error=22 cs_flags=200, pid=8247
-2026-12-30 07:55:17.997019+0000 PackageHub[8247:28353] SecTaskCopyDebugDescription: PackageHub[8247]/0#-1 LF=22
-2026-12-30 07:55:18.073817+0000 PackageHub[8247:28353] SecTaskLoadEntitlements failed error=22 cs_flags=200, pid=8247
-2026-12-30 07:55:18.074435+0000 PackageHub[8247:28353] SecTaskCopyDebugDescription: PackageHub[8247]/0#-1 LF=22
-2026-12-30 07:55:18.103523+0000 PackageHub[8247:29368] SecTaskLoadEntitlements failed error=22 cs_flags=200, pid=8247
-2026-12-30 07:55:18.104372+0000 PackageHub[8247:29368] SecTaskCopyDebugDescription: PackageHub[8247]/0#-1 LF=22
-2026-12-30 07:55:18.198929+0000 PackageHub[8247:28353] [library] load_eligibility_plist: Failed to open /Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Data/Application/618B567D-49D4-4381-9ABB-5F90C0D82B7A/private/var/db/eligibilityd/eligibility.plist: No such file or directory(2)
-2026-12-30 07:55:18.285101+0000 PackageHub[8247:29369] [Default] BackgroundSession <19DB0318-ADF8-4283-87F6-49167BBAE649> an error occurred on the xpc connection to setup the background session: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.nsurlsessiond" UserInfo={NSDebugDescription=connection to service named com.apple.nsurlsessiond}
-Test Suite 'All tests' started at 2026-12-30 07:55:25.450.
-Test Suite 'PackageHubTests.xctest' started at 2026-12-30 07:55:25.456.
-Test Suite 'BackupValidationTests' started at 2026-12-30 07:55:25.457.
+2026-12-30 08:11:14.754391+0000 PackageHub[6060:23109] SecTaskLoadEntitlements failed error=22 cs_flags=200, pid=6060
+2026-12-30 08:11:14.755096+0000 PackageHub[6060:23109] SecTaskCopyDebugDescription: PackageHub[6060]/0#-1 LF=22
+2026-12-30 08:11:14.784566+0000 PackageHub[6060:23109] [Default] BackgroundSession <00A2A52A-D452-4F5F-B03D-8F372D7ACA14> an error occurred on the xpc connection to setup the background session: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.nsurlsessiond" UserInfo={NSDebugDescription=connection to service named com.apple.nsurlsessiond}
+2026-12-30 08:11:14.785811+0000 PackageHub[6060:23109] SecTaskLoadEntitlements failed error=22 cs_flags=200, pid=6060
+2026-12-30 08:11:14.786397+0000 PackageHub[6060:23109] SecTaskCopyDebugDescription: PackageHub[6060]/0#-1 LF=22
+2026-12-30 08:11:14.839567+0000 PackageHub[6060:23109] SecTaskLoadEntitlements failed error=22 cs_flags=200, pid=6060
+2026-12-30 08:11:14.840185+0000 PackageHub[6060:23109] SecTaskCopyDebugDescription: PackageHub[6060]/0#-1 LF=22
+2026-12-30 08:11:14.849602+0000 PackageHub[6060:23109] SecTaskLoadEntitlements failed error=22 cs_flags=200, pid=6060
+2026-12-30 08:11:14.850174+0000 PackageHub[6060:23109] SecTaskCopyDebugDescription: PackageHub[6060]/0#-1 LF=22
+2026-12-30 08:11:14.871814+0000 PackageHub[6060:24093] SecTaskLoadEntitlements failed error=22 cs_flags=200, pid=6060
+2026-12-30 08:11:14.872380+0000 PackageHub[6060:24093] SecTaskCopyDebugDescription: PackageHub[6060]/0#-1 LF=22
+2026-12-30 08:11:15.383135+0000 PackageHub[6060:23109] [library] load_eligibility_plist: Failed to open /Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Data/Application/1F1CF3FD-4324-4926-9AE7-4B0A85CA8F4E/private/var/db/eligibilityd/eligibility.plist: No such file or directory(2)
+2026-12-30 08:11:15.619559+0000 PackageHub[6060:24099] [Default] BackgroundSession <00A2A52A-D452-4F5F-B03D-8F372D7ACA14> an error occurred on the xpc connection to setup the background session: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.nsurlsessiond" UserInfo={NSDebugDescription=connection to service named com.apple.nsurlsessiond}
+Test Suite 'All tests' started at 2026-12-30 08:12:01.093.
+Test Suite 'PackageHubTests.xctest' started at 2026-12-30 08:12:01.099.
+Test Suite 'BackupValidationTests' started at 2026-12-30 08:12:01.099.
 Test Case '-[PackageHubTests.BackupValidationTests testDangerousActionAuthSettingDecodesAndRoundTrips]' started.
-Test Case '-[PackageHubTests.BackupValidationTests testDangerousActionAuthSettingDecodesAndRoundTrips]' passed (0.029 seconds).
+Test Case '-[PackageHubTests.BackupValidationTests testDangerousActionAuthSettingDecodesAndRoundTrips]' passed (0.030 seconds).
 Test Case '-[PackageHubTests.BackupValidationTests testRejectsInsecureSourceURL]' started.
-Test Case '-[PackageHubTests.BackupValidationTests testRejectsInsecureSourceURL]' passed (0.010 seconds).
+Test Case '-[PackageHubTests.BackupValidationTests testRejectsInsecureSourceURL]' passed (0.016 seconds).
 Test Case '-[PackageHubTests.BackupValidationTests testRejectsInvalidProxyPrefixAndSchema]' started.
-Test Case '-[PackageHubTests.BackupValidationTests testRejectsInvalidProxyPrefixAndSchema]' passed (0.005 seconds).
+Test Case '-[PackageHubTests.BackupValidationTests testRejectsInvalidProxyPrefixAndSchema]' passed (0.006 seconds).
 Test Case '-[PackageHubTests.BackupValidationTests testRejectsTooManyAliasesAndInvalidAppearance]' started.
-Test Case '-[PackageHubTests.BackupValidationTests testRejectsTooManyAliasesAndInvalidAppearance]' passed (0.015 seconds).
+Test Case '-[PackageHubTests.BackupValidationTests testRejectsTooManyAliasesAndInvalidAppearance]' passed (1.610 seconds).
 Test Case '-[PackageHubTests.BackupValidationTests testV1BackupDecodesWithoutNewFieldsAndUpgrades]' started.
-Test Case '-[PackageHubTests.BackupValidationTests testV1BackupDecodesWithoutNewFieldsAndUpgrades]' passed (0.211 seconds).
+Test Case '-[PackageHubTests.BackupValidationTests testV1BackupDecodesWithoutNewFieldsAndUpgrades]' passed (0.003 seconds).
 Test Case '-[PackageHubTests.BackupValidationTests testValidBackupV2RoundTrip]' started.
-Test Case '-[PackageHubTests.BackupValidationTests testValidBackupV2RoundTrip]' passed (0.002 seconds).
-Test Suite 'BackupValidationTests' passed at 2026-12-30 07:55:25.736.
-	 Executed 6 tests, with 0 failures (0 unexpected) in 0.272 (0.278) seconds
-Test Suite 'DownloadQueueTests' started at 2026-12-30 07:55:25.736.
+Test Case '-[PackageHubTests.BackupValidationTests testValidBackupV2RoundTrip]' passed (0.030 seconds).
+Test Suite 'BackupValidationTests' passed at 2026-12-30 08:12:02.801.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 1.695 (1.702) seconds
+Test Suite 'DownloadQueueTests' started at 2026-12-30 08:12:02.802.
 Test Case '-[PackageHubTests.DownloadQueueTests testDiskEstimateAndOverflowGuard]' started.
-Test Case '-[PackageHubTests.DownloadQueueTests testDiskEstimateAndOverflowGuard]' passed (0.003 seconds).
+Test Case '-[PackageHubTests.DownloadQueueTests testDiskEstimateAndOverflowGuard]' passed (0.562 seconds).
 Test Case '-[PackageHubTests.DownloadQueueTests testQueueIsFIFOAndDropsOverflow]' started.
-Test Case '-[PackageHubTests.DownloadQueueTests testQueueIsFIFOAndDropsOverflow]' passed (0.005 seconds).
+Test Case '-[PackageHubTests.DownloadQueueTests testQueueIsFIFOAndDropsOverflow]' passed (0.006 seconds).
 Test Case '-[PackageHubTests.DownloadQueueTests testQueueRemovesConsumedEvent]' started.
-Test Case '-[PackageHubTests.DownloadQueueTests testQueueRemovesConsumedEvent]' passed (0.002 seconds).
-Test Suite 'DownloadQueueTests' passed at 2026-12-30 07:55:26.220.
-	 Executed 3 tests, with 0 failures (0 unexpected) in 0.009 (0.483) seconds
-Test Suite 'DownloadResumePersistenceTests' started at 2026-12-30 07:55:26.220.
+Test Case '-[PackageHubTests.DownloadQueueTests testQueueRemovesConsumedEvent]' passed (0.003 seconds).
+Test Suite 'DownloadQueueTests' passed at 2026-12-30 08:12:03.375.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.571 (0.573) seconds
+Test Suite 'DownloadResumePersistenceTests' started at 2026-12-30 08:12:03.376.
 Test Case '-[PackageHubTests.DownloadResumePersistenceTests testDownloadPhasePausedIsDistinctFromFailed]' started.
-Test Case '-[PackageHubTests.DownloadResumePersistenceTests testDownloadPhasePausedIsDistinctFromFailed]' passed (0.003 seconds).
+Test Case '-[PackageHubTests.DownloadResumePersistenceTests testDownloadPhasePausedIsDistinctFromFailed]' passed (0.004 seconds).
 Test Case '-[PackageHubTests.DownloadResumePersistenceTests testFailedDownloadTaskPreservesRetryManifestAndMessage]' started.
-Test Case '-[PackageHubTests.DownloadResumePersistenceTests testFailedDownloadTaskPreservesRetryManifestAndMessage]' passed (0.013 seconds).
+Test Case '-[PackageHubTests.DownloadResumePersistenceTests testFailedDownloadTaskPreservesRetryManifestAndMessage]' passed (0.026 seconds).
 Test Case '-[PackageHubTests.DownloadResumePersistenceTests testFreshNonZeroChunkStartsAtZeroLocalBytes]' started.
-Test Case '-[PackageHubTests.DownloadResumePersistenceTests testFreshNonZeroChunkStartsAtZeroLocalBytes]' passed (0.002 seconds).
+Test Case '-[PackageHubTests.DownloadResumePersistenceTests testFreshNonZeroChunkStartsAtZeroLocalBytes]' passed (0.003 seconds).
 Test Case '-[PackageHubTests.DownloadResumePersistenceTests testPersistedPublicRequestRebuildsWithoutAuthorization]' started.
-Test Case '-[PackageHubTests.DownloadResumePersistenceTests testPersistedPublicRequestRebuildsWithoutAuthorization]' passed (0.003 seconds).
+Test Case '-[PackageHubTests.DownloadResumePersistenceTests testPersistedPublicRequestRebuildsWithoutAuthorization]' passed (0.023 seconds).
 Test Case '-[PackageHubTests.DownloadResumePersistenceTests testPersistedRequestStripsAuthorizationBeforeSerialization]' started.
-Test Case '-[PackageHubTests.DownloadResumePersistenceTests testPersistedRequestStripsAuthorizationBeforeSerialization]' passed (0.004 seconds).
+Test Case '-[PackageHubTests.DownloadResumePersistenceTests testPersistedRequestStripsAuthorizationBeforeSerialization]' passed (0.015 seconds).
 Test Case '-[PackageHubTests.DownloadResumePersistenceTests testResumeManifestRoundTripPreservesChunkAndValidatorData]' started.
-Test Case '-[PackageHubTests.DownloadResumePersistenceTests testResumeManifestRoundTripPreservesChunkAndValidatorData]' passed (2.828 seconds).
+Test Case '-[PackageHubTests.DownloadResumePersistenceTests testResumeManifestRoundTripPreservesChunkAndValidatorData]' passed (0.014 seconds).
 Test Case '-[PackageHubTests.DownloadResumePersistenceTests testRetryManifestClearsStaleValidator]' started.
-Test Case '-[PackageHubTests.DownloadResumePersistenceTests testRetryManifestClearsStaleValidator]' passed (0.003 seconds).
-Test Suite 'DownloadResumePersistenceTests' passed at 2026-12-30 07:55:29.082.
-	 Executed 7 tests, with 0 failures (0 unexpected) in 2.857 (2.862) seconds
-Test Suite 'GunzipTests' started at 2026-12-30 07:55:29.083.
+Test Case '-[PackageHubTests.DownloadResumePersistenceTests testRetryManifestClearsStaleValidator]' passed (0.008 seconds).
+Test Suite 'DownloadResumePersistenceTests' passed at 2026-12-30 08:12:06.697.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.093 (3.321) seconds
+Test Suite 'GunzipTests' started at 2026-12-30 08:12:06.698.
 Test Case '-[PackageHubTests.GunzipTests testGzipRoundTrip]' started.
-Test Case '-[PackageHubTests.GunzipTests testGzipRoundTrip]' passed (0.007 seconds).
+Test Case '-[PackageHubTests.GunzipTests testGzipRoundTrip]' passed (0.008 seconds).
 Test Case '-[PackageHubTests.GunzipTests testRejectsInvalidInput]' started.
 Test Case '-[PackageHubTests.GunzipTests testRejectsInvalidInput]' passed (0.004 seconds).
 Test Case '-[PackageHubTests.GunzipTests testRejectsOutputBeyondLimit]' started.
-Test Case '-[PackageHubTests.GunzipTests testRejectsOutputBeyondLimit]' passed (0.004 seconds).
-Test Suite 'GunzipTests' passed at 2026-12-30 07:55:29.112.
-	 Executed 3 tests, with 0 failures (0 unexpected) in 0.015 (0.029) seconds
-Test Suite 'ProxyAndSourceValidationTests' started at 2026-12-30 07:55:29.114.
+Test Case '-[PackageHubTests.GunzipTests testRejectsOutputBeyondLimit]' passed (0.005 seconds).
+Test Suite 'GunzipTests' passed at 2026-12-30 08:12:06.717.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.016 (0.019) seconds
+Test Suite 'ProxyAndSourceValidationTests' started at 2026-12-30 08:12:06.718.
 Test Case '-[PackageHubTests.ProxyAndSourceValidationTests testOAuthScopeDeclared]' started.
-Test Case '-[PackageHubTests.ProxyAndSourceValidationTests testOAuthScopeDeclared]' passed (0.004 seconds).
+Test Case '-[PackageHubTests.ProxyAndSourceValidationTests testOAuthScopeDeclared]' passed (0.003 seconds).
 Test Case '-[PackageHubTests.ProxyAndSourceValidationTests testProxyOnlyWrapsGitHubHosts]' started.
-Test Case '-[PackageHubTests.ProxyAndSourceValidationTests testProxyOnlyWrapsGitHubHosts]' passed (0.002 seconds).
+Test Case '-[PackageHubTests.ProxyAndSourceValidationTests testProxyOnlyWrapsGitHubHosts]' passed (0.202 seconds).
 Test Case '-[PackageHubTests.ProxyAndSourceValidationTests testProxyPrefixNormalizationAndHTTPSOnly]' started.
 Test Case '-[PackageHubTests.ProxyAndSourceValidationTests testProxyPrefixNormalizationAndHTTPSOnly]' passed (0.004 seconds).
 Test Case '-[PackageHubTests.ProxyAndSourceValidationTests testSourceBaseURLRequiresHTTPS]' started.
 Test Case '-[PackageHubTests.ProxyAndSourceValidationTests testSourceBaseURLRequiresHTTPS]' passed (0.003 seconds).
-Test Suite 'ProxyAndSourceValidationTests' passed at 2026-12-30 07:55:29.130.
-	 Executed 4 tests, with 0 failures (0 unexpected) in 0.013 (0.017) seconds
-Test Suite 'ReadmeMarkdownParserTests' started at 2026-12-30 07:55:29.131.
+Test Suite 'ProxyAndSourceValidationTests' passed at 2026-12-30 08:12:06.933.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.212 (0.215) seconds
+Test Suite 'ReadmeMarkdownParserTests' started at 2026-12-30 08:12:06.934.
 Test Case '-[PackageHubTests.ReadmeMarkdownParserTests testParsesAlignmentAndEscapedPipesInFourColumnTable]' started.
-Test Case '-[PackageHubTests.ReadmeMarkdownParserTests testParsesAlignmentAndEscapedPipesInFourColumnTable]' passed (0.257 seconds).
+Test Case '-[PackageHubTests.ReadmeMarkdownParserTests testParsesAlignmentAndEscapedPipesInFourColumnTable]' passed (1.187 seconds).
 Test Case '-[PackageHubTests.ReadmeMarkdownParserTests testParsesTwoColumnMarkdownTableAsSingleBlock]' started.
-Test Case '-[PackageHubTests.ReadmeMarkdownParserTests testParsesTwoColumnMarkdownTableAsSingleBlock]' passed (0.004 seconds).
+Test Case '-[PackageHubTests.ReadmeMarkdownParserTests testParsesTwoColumnMarkdownTableAsSingleBlock]' passed (0.005 seconds).
 Test Case '-[PackageHubTests.ReadmeMarkdownParserTests testPreviewStripsTablePipes]' started.
 Test Case '-[PackageHubTests.ReadmeMarkdownParserTests testPreviewStripsTablePipes]' passed (0.003 seconds).
 Test Case '-[PackageHubTests.ReadmeMarkdownParserTests testTableRenderingDoesNotCrash]' started.
-Test Case '-[PackageHubTests.ReadmeMarkdownParserTests testTableRenderingDoesNotCrash]' passed (0.013 seconds).
-Test Suite 'ReadmeMarkdownParserTests' passed at 2026-12-30 07:55:29.412.
-	 Executed 4 tests, with 0 failures (0 unexpected) in 0.278 (0.281) seconds
-Test Suite 'ReadmeTranslationProtectionTests' started at 2026-12-30 07:55:29.413.
+Test Case '-[PackageHubTests.ReadmeMarkdownParserTests testTableRenderingDoesNotCrash]' passed (0.019 seconds).
+Test Suite 'ReadmeMarkdownParserTests' passed at 2026-12-30 08:12:08.152.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 1.214 (1.217) seconds
+Test Suite 'ReadmeTranslationProtectionTests' started at 2026-12-30 08:12:08.153.
 Test Case '-[PackageHubTests.ReadmeTranslationProtectionTests testRestoresNestedLinkedBadgesAndHTMLImagesInReverseOrder]' started.
-Test Case '-[PackageHubTests.ReadmeTranslationProtectionTests testRestoresNestedLinkedBadgesAndHTMLImagesInReverseOrder]' passed (0.004 seconds).
+Test Case '-[PackageHubTests.ReadmeTranslationProtectionTests testRestoresNestedLinkedBadgesAndHTMLImagesInReverseOrder]' passed (0.005 seconds).
 Test Case '-[PackageHubTests.ReadmeTranslationProtectionTests testRestoresWhenTranslationKeepsTokens]' started.
-Test Case '-[PackageHubTests.ReadmeTranslationProtectionTests testRestoresWhenTranslationKeepsTokens]' passed (0.002 seconds).
-Test Suite 'ReadmeTranslationProtectionTests' passed at 2026-12-30 07:55:29.420.
-	 Executed 2 tests, with 0 failures (0 unexpected) in 0.006 (0.008) seconds
-Test Suite 'ReleaseAssetDisplayNameTests' started at 2026-12-30 07:55:29.421.
+Test Case '-[PackageHubTests.ReadmeTranslationProtectionTests testRestoresWhenTranslationKeepsTokens]' passed (0.004 seconds).
+Test Suite 'ReadmeTranslationProtectionTests' passed at 2026-12-30 08:12:08.164.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.009 (0.011) seconds
+Test Suite 'ReleaseAssetDisplayNameTests' started at 2026-12-30 08:12:08.203.
 Test Case '-[PackageHubTests.ReleaseAssetDisplayNameTests testExpectedSHA256Parsing]' started.
 Test Case '-[PackageHubTests.ReleaseAssetDisplayNameTests testExpectedSHA256Parsing]' passed (0.004 seconds).
 Test Case '-[PackageHubTests.ReleaseAssetDisplayNameTests testFallsBackToNameWhenLabelLosesExtensionOrIsGarbage]' started.
@@ -314,47 +315,47 @@ Test Case '-[PackageHubTests.ReleaseAssetDisplayNameTests testFallsBackToNameWhe
 Test Case '-[PackageHubTests.ReleaseAssetDisplayNameTests testKeepsOriginalLabelWhenExtensionMatchesOrIsRecognized]' started.
 Test Case '-[PackageHubTests.ReleaseAssetDisplayNameTests testKeepsOriginalLabelWhenExtensionMatchesOrIsRecognized]' passed (0.002 seconds).
 Test Case '-[PackageHubTests.ReleaseAssetDisplayNameTests testReleaseAssetLabelTruncationPreservesExtension]' started.
-Test Case '-[PackageHubTests.ReleaseAssetDisplayNameTests testReleaseAssetLabelTruncationPreservesExtension]' passed (0.002 seconds).
-Test Suite 'ReleaseAssetDisplayNameTests' passed at 2026-12-30 07:55:29.435.
-	 Executed 4 tests, with 0 failures (0 unexpected) in 0.011 (0.014) seconds
-Test Suite 'RepoNameRulesTests' started at 2026-12-30 07:55:29.435.
+Test Case '-[PackageHubTests.ReleaseAssetDisplayNameTests testReleaseAssetLabelTruncationPreservesExtension]' passed (0.003 seconds).
+Test Suite 'ReleaseAssetDisplayNameTests' passed at 2026-12-30 08:12:08.219.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.013 (0.016) seconds
+Test Suite 'RepoNameRulesTests' started at 2026-12-30 08:12:08.220.
 Test Case '-[PackageHubTests.RepoNameRulesTests testAcceptsValidRepositoryNames]' started.
-Test Case '-[PackageHubTests.RepoNameRulesTests testAcceptsValidRepositoryNames]' passed (0.003 seconds).
+Test Case '-[PackageHubTests.RepoNameRulesTests testAcceptsValidRepositoryNames]' passed (0.006 seconds).
 Test Case '-[PackageHubTests.RepoNameRulesTests testRejectsInvalidRepositoryNames]' started.
-Test Case '-[PackageHubTests.RepoNameRulesTests testRejectsInvalidRepositoryNames]' passed (0.002 seconds).
+Test Case '-[PackageHubTests.RepoNameRulesTests testRejectsInvalidRepositoryNames]' passed (0.003 seconds).
 Test Case '-[PackageHubTests.RepoNameRulesTests testUpdateRepositoryTarget]' started.
-Test Case '-[PackageHubTests.RepoNameRulesTests testUpdateRepositoryTarget]' passed (0.001 seconds).
-Test Suite 'RepoNameRulesTests' passed at 2026-12-30 07:55:29.445.
-	 Executed 3 tests, with 0 failures (0 unexpected) in 0.006 (0.010) seconds
-Test Suite 'SettingsRenderTests' started at 2026-12-30 07:55:29.446.
+Test Case '-[PackageHubTests.RepoNameRulesTests testUpdateRepositoryTarget]' passed (0.003 seconds).
+Test Suite 'RepoNameRulesTests' passed at 2026-12-30 08:12:08.235.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.012 (0.015) seconds
+Test Suite 'SettingsRenderTests' started at 2026-12-30 08:12:08.236.
 Test Case '-[PackageHubTests.SettingsRenderTests testSettingsMenuMountsWithoutBuildingAllDestinations]' started.
-Test Case '-[PackageHubTests.SettingsRenderTests testSettingsMenuMountsWithoutBuildingAllDestinations]' passed (0.009 seconds).
-Test Suite 'SettingsRenderTests' passed at 2026-12-30 07:55:29.456.
-	 Executed 1 test, with 0 failures (0 unexpected) in 0.009 (0.011) seconds
-Test Suite 'SourceDeletionPathTests' started at 2026-12-30 07:55:29.457.
+Test Case '-[PackageHubTests.SettingsRenderTests testSettingsMenuMountsWithoutBuildingAllDestinations]' passed (0.015 seconds).
+Test Suite 'SettingsRenderTests' passed at 2026-12-30 08:12:08.252.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.015 (0.017) seconds
+Test Suite 'SourceDeletionPathTests' started at 2026-12-30 08:12:08.619.
 Test Case '-[PackageHubTests.SourceDeletionPathTests testAllowsSingleFileUnderDebs]' started.
-Test Case '-[PackageHubTests.SourceDeletionPathTests testAllowsSingleFileUnderDebs]' passed (0.002 seconds).
+Test Case '-[PackageHubTests.SourceDeletionPathTests testAllowsSingleFileUnderDebs]' passed (0.004 seconds).
 Test Case '-[PackageHubTests.SourceDeletionPathTests testRejectsTraversalHiddenAndNestedPaths]' started.
-Test Case '-[PackageHubTests.SourceDeletionPathTests testRejectsTraversalHiddenAndNestedPaths]' passed (0.002 seconds).
-Test Suite 'SourceDeletionPathTests' passed at 2026-12-30 07:55:29.463.
-	 Executed 2 tests, with 0 failures (0 unexpected) in 0.004 (0.006) seconds
-Test Suite 'SourceParserTests' started at 2026-12-30 07:55:29.468.
+Test Case '-[PackageHubTests.SourceDeletionPathTests testRejectsTraversalHiddenAndNestedPaths]' passed (0.003 seconds).
+Test Suite 'SourceDeletionPathTests' passed at 2026-12-30 08:12:08.628.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.006 (0.008) seconds
+Test Suite 'SourceParserTests' started at 2026-12-30 08:12:08.629.
 Test Case '-[PackageHubTests.SourceParserTests testHonorsMaxPackagesLimit]' started.
-Test Case '-[PackageHubTests.SourceParserTests testHonorsMaxPackagesLimit]' passed (0.002 seconds).
+Test Case '-[PackageHubTests.SourceParserTests testHonorsMaxPackagesLimit]' passed (0.052 seconds).
 Test Case '-[PackageHubTests.SourceParserTests testParsesMultipleBlocksAndContinuationLines]' started.
 Test Case '-[PackageHubTests.SourceParserTests testParsesMultipleBlocksAndContinuationLines]' passed (0.003 seconds).
-Test Suite 'SourceParserTests' passed at 2026-12-30 07:55:29.474.
-	 Executed 2 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
-Test Suite 'PackageHubTests.xctest' passed at 2026-12-30 07:55:29.475.
-	 Executed 41 tests, with 0 failures (0 unexpected) in 3.486 (4.019) seconds
-Test Suite 'All tests' passed at 2026-12-30 07:55:29.476.
-	 Executed 41 tests, with 0 failures (0 unexpected) in 3.486 (4.027) seconds
-2026-12-30 07:55:35.955 xcodebuild[1363:7162] [MT] IDETestOperationsObserverDebug: 326.959 elapsed -- Testing started completed.
-2026-12-30 07:55:35.956 xcodebuild[1363:7162] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
-2026-12-30 07:55:35.956 xcodebuild[1363:7162] [MT] IDETestOperationsObserverDebug: 326.959 sec, +326.959 sec -- end
+Test Suite 'SourceParserTests' passed at 2026-12-30 08:12:08.686.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.055 (0.057) seconds
+Test Suite 'PackageHubTests.xctest' passed at 2026-12-30 08:12:08.687.
+	 Executed 41 tests, with 0 failures (0 unexpected) in 3.912 (7.588) seconds
+Test Suite 'All tests' passed at 2026-12-30 08:12:08.688.
+	 Executed 41 tests, with 0 failures (0 unexpected) in 3.912 (7.595) seconds
+2026-12-30 08:12:11.636 xcodebuild[1381:7269] [MT] IDETestOperationsObserverDebug: 313.307 elapsed -- Testing started completed.
+2026-12-30 08:12:11.641 xcodebuild[1381:7269] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-12-30 08:12:11.641 xcodebuild[1381:7269] [MT] IDETestOperationsObserverDebug: 313.307 sec, +313.306 sec -- end
 
 Test session results, code coverage, and logs:
-	/Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Logs/Test/Test-PackageHub-2026.12.30_07-48-38-+0000.xcresult
+	/Users/runner/work/PackageHub/PackageHub/build/TestDerivedData/Logs/Test/Test-PackageHub-2026.12.30_08-05-06-+0000.xcresult
 
 ** TEST SUCCEEDED **
 
@@ -407,8 +408,8 @@ ExecuteExternalTool /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/X
 
 ExecuteExternalTool /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/actool --version --output-format xml1
 
-Build description signature: 0d5bd18e1eb19076195c332ac18e25fc
-Build description path: /Users/runner/work/PackageHub/PackageHub/build/Intermediates/XCBuildData/0d5bd18e1eb19076195c332ac18e25fc.xcbuilddata
+Build description signature: a6158e7bcc700466799eb7062aec5bc6
+Build description path: /Users/runner/work/PackageHub/PackageHub/build/Intermediates/XCBuildData/a6158e7bcc700466799eb7062aec5bc6.xcbuilddata
 ClangStatCache /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache
     cd /Users/runner/work/PackageHub/PackageHub/PackageHub.xcodeproj
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -o /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache
@@ -433,9 +434,21 @@ WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/
     cd /Users/runner/work/PackageHub/PackageHub/PackageHub.xcodeproj
     write-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub-2b69b991759287353562b6108497377d-VFS-iphoneos/all-product-headers.yaml
 
+WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-all-non-framework-target-headers.hmap (in target 'PackageHubShare' from project 'PackageHub')
+    cd /Users/runner/work/PackageHub/PackageHub
+    write-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-all-non-framework-target-headers.hmap
+
 WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare.hmap (in target 'PackageHubShare' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     write-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare.hmap
+
+MkDir /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex (in target 'PackageHubShare' from project 'PackageHub')
+    cd /Users/runner/work/PackageHub/PackageHub
+    /bin/mkdir -p /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex
+
+WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-project-headers.hmap (in target 'PackageHubShare' from project 'PackageHub')
+    cd /Users/runner/work/PackageHub/PackageHub
+    write-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-project-headers.hmap
 
 WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare.DependencyStaticMetadataFileList (in target 'PackageHubShare' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
@@ -444,10 +457,6 @@ WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/
 WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare.DependencyMetadataFileList (in target 'PackageHubShare' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     write-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare.DependencyMetadataFileList
-
-WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-project-headers.hmap (in target 'PackageHubShare' from project 'PackageHub')
-    cd /Users/runner/work/PackageHub/PackageHub
-    write-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-project-headers.hmap
 
 WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-own-target-headers.hmap (in target 'PackageHubShare' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
@@ -460,10 +469,6 @@ WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/
 WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-all-target-headers.hmap (in target 'PackageHubShare' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     write-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-all-target-headers.hmap
-
-WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-all-non-framework-target-headers.hmap (in target 'PackageHubShare' from project 'PackageHub')
-    cd /Users/runner/work/PackageHub/PackageHub
-    write-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-all-non-framework-target-headers.hmap
 
 WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare_const_extract_protocols.json (in target 'PackageHubShare' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
@@ -537,10 +542,6 @@ WriteAuxiliaryFile /Users/runner/work/PackageHub/PackageHub/build/Intermediates/
     cd /Users/runner/work/PackageHub/PackageHub
     write-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub-OutputFileMap.json
 
-MkDir /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex (in target 'PackageHubShare' from project 'PackageHub')
-    cd /Users/runner/work/PackageHub/PackageHub
-    /bin/mkdir -p /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex
-
 MkDir /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/PlugIns (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     /bin/mkdir -p /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/PlugIns
@@ -557,10 +558,6 @@ SwiftDriver PackageHubShare normal arm64 com.apple.xcode.tools.swift.compiler (i
     cd /Users/runner/work/PackageHub/PackageHub
     builtin-SwiftDriver -- /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name PackageHubShare -O -whole-module-optimization -enforce-exclusivity\=checked @/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.SwiftFileList -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -target arm64-apple-ios15.0 -g -Xfrontend -serialize-debugging-options -application-extension -swift-version 5 -I /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos -F /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos -parse-as-library -c -num-threads 4 -Xcc -ivfsstatcache -Xcc /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache -output-file-map /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/C/org.llvm.clang/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-generated-files.hmap -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-own-target-headers.hmap -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-project-headers.hmap -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/include -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/DerivedSources -emit-objc-header -emit-objc-header-path /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare-Swift.h -working-directory /Users/runner/work/PackageHub/PackageHub -no-emit-module-separately-wmo
 
-SwiftDriver\ Compilation PackageHubShare normal arm64 com.apple.xcode.tools.swift.compiler (in target 'PackageHubShare' from project 'PackageHub')
-    cd /Users/runner/work/PackageHub/PackageHub
-    builtin-Swift-Compilation -- /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name PackageHubShare -O -whole-module-optimization -enforce-exclusivity\=checked @/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.SwiftFileList -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -target arm64-apple-ios15.0 -g -Xfrontend -serialize-debugging-options -application-extension -swift-version 5 -I /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos -F /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos -parse-as-library -c -num-threads 4 -Xcc -ivfsstatcache -Xcc /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache -output-file-map /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/C/org.llvm.clang/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-generated-files.hmap -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-own-target-headers.hmap -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-project-headers.hmap -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/include -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/DerivedSources -emit-objc-header -emit-objc-header-path /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare-Swift.h -working-directory /Users/runner/work/PackageHub/PackageHub -no-emit-module-separately-wmo
-
 SwiftCompile normal arm64 Compiling\ ShareViewController.swift /Users/runner/work/PackageHub/PackageHub/PackageHubShare/ShareViewController.swift (in target 'PackageHubShare' from project 'PackageHub')
 
 SwiftCompile normal arm64 /Users/runner/work/PackageHub/PackageHub/PackageHubShare/ShareViewController.swift (in target 'PackageHubShare' from project 'PackageHub')
@@ -570,6 +567,10 @@ SwiftCompile normal arm64 /Users/runner/work/PackageHub/PackageHub/PackageHubSha
         let selector = Selector(("openURL:"))
                        ^~~~~~~~~~~~~~~~~~~~~~
                        #selector(UIApplication.openURL(_:))
+
+SwiftDriver\ Compilation PackageHubShare normal arm64 com.apple.xcode.tools.swift.compiler (in target 'PackageHubShare' from project 'PackageHub')
+    cd /Users/runner/work/PackageHub/PackageHub
+    builtin-Swift-Compilation -- /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name PackageHubShare -O -whole-module-optimization -enforce-exclusivity\=checked @/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.SwiftFileList -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -target arm64-apple-ios15.0 -g -Xfrontend -serialize-debugging-options -application-extension -swift-version 5 -I /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos -F /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos -parse-as-library -c -num-threads 4 -Xcc -ivfsstatcache -Xcc /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache -output-file-map /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/C/org.llvm.clang/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-generated-files.hmap -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-own-target-headers.hmap -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare-project-headers.hmap -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/include -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/DerivedSources -emit-objc-header -emit-objc-header-path /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare-Swift.h -working-directory /Users/runner/work/PackageHub/PackageHub -no-emit-module-separately-wmo
 
 SwiftDriverJobDiscovery normal arm64 Compiling ShareViewController.swift (in target 'PackageHubShare' from project 'PackageHub')
 
@@ -585,13 +586,13 @@ Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubS
     cd /Users/runner/work/PackageHub/PackageHub
     builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.swiftdoc /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.swiftmodule/arm64-apple-ios.swiftdoc
 
-Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.swiftmodule/arm64-apple-ios.abi.json /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.abi.json (in target 'PackageHubShare' from project 'PackageHub')
-    cd /Users/runner/work/PackageHub/PackageHub
-    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.abi.json /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.swiftmodule/arm64-apple-ios.abi.json
-
 Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.swiftmodule/arm64-apple-ios.swiftmodule /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.swiftmodule (in target 'PackageHubShare' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.swiftmodule /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.swiftmodule/arm64-apple-ios.swiftmodule
+
+Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.swiftmodule/arm64-apple-ios.abi.json /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.abi.json (in target 'PackageHubShare' from project 'PackageHub')
+    cd /Users/runner/work/PackageHub/PackageHub
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.abi.json /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.swiftmodule/arm64-apple-ios.abi.json
 
 Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.swiftmodule/Project/arm64-apple-ios.swiftsourceinfo /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.swiftsourceinfo (in target 'PackageHubShare' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
@@ -641,21 +642,21 @@ SwiftDriver\ Compilation PackageHub normal arm64 com.apple.xcode.tools.swift.com
     cd /Users/runner/work/PackageHub/PackageHub
     builtin-Swift-Compilation -- /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name PackageHub -O -whole-module-optimization -enforce-exclusivity\=checked @/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.SwiftFileList -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -target arm64-apple-ios15.0 -g -Xfrontend -serialize-debugging-options -swift-version 5 -I /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos -F /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos -c -num-threads 4 -Xcc -ivfsstatcache -Xcc /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache -output-file-map /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/C/org.llvm.clang/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub-generated-files.hmap -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub-own-target-headers.hmap -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub-project-headers.hmap -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/include -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/DerivedSources -emit-objc-header -emit-objc-header-path /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub-Swift.h -working-directory /Users/runner/work/PackageHub/PackageHub -no-emit-module-separately-wmo
 
-ExtractAppIntentsMetadata (in target 'PackageHubShare' from project 'PackageHub')
-    cd /Users/runner/work/PackageHub/PackageHub
-    /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --module-name PackageHubShare --sdk-root /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk --xcode-version 16F6 --platform-family iOS --deployment-target 15.0 --bundle-identifier com.packagehub.app.share --output /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex --target-triple arm64-apple-ios15.0 --binary-file /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex/PackageHubShare --dependency-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare_dependency_info.dat --stringsdata-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.SwiftFileList --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
-2026-12-30 07:56:19.125 appintentsmetadataprocessor[9708:33853] Starting appintentsmetadataprocessor export
-2026-12-30 07:56:19.128 appintentsmetadataprocessor[9708:33853] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
-
 GenerateDSYMFile /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex.dSYM /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex/PackageHubShare (in target 'PackageHubShare' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/dsymutil /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex/PackageHubShare -o /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex.dSYM
 
+ExtractAppIntentsMetadata (in target 'PackageHubShare' from project 'PackageHub')
+    cd /Users/runner/work/PackageHub/PackageHub
+    /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --module-name PackageHubShare --sdk-root /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk --xcode-version 16F6 --platform-family iOS --deployment-target 15.0 --bundle-identifier com.packagehub.app.share --output /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex --target-triple arm64-apple-ios15.0 --binary-file /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex/PackageHubShare --dependency-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare_dependency_info.dat --stringsdata-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.SwiftFileList --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/Objects-normal/arm64/PackageHubShare.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
+2026-12-30 08:13:32.524 appintentsmetadataprocessor[8684:30957] Starting appintentsmetadataprocessor export
+2026-12-30 08:13:32.532 appintentsmetadataprocessor[8684:30957] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+
 AppIntentsSSUTraining (in target 'PackageHubShare' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex/Info.plist --temp-dir-path /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/ssu --bundle-id com.packagehub.app.share --product-path /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex --extracted-metadata-path /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex/Metadata.appintents --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHubShare.build/PackageHubShare.DependencyMetadataFileList --archive-ssu-assets
-2026-12-30 07:56:19.184 appintentsnltrainingprocessor[9710:33860] Parsing options for appintentsnltrainingprocessor
-2026-12-30 07:56:19.186 appintentsnltrainingprocessor[9710:33860] No AppShortcuts found - Skipping.
+2026-12-30 08:13:32.596 appintentsnltrainingprocessor[8694:30981] Parsing options for appintentsnltrainingprocessor
+2026-12-30 08:13:32.598 appintentsnltrainingprocessor[8694:30981] No AppShortcuts found - Skipping.
 
 RegisterExecutionPolicyException /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHubShare.appex (in target 'PackageHubShare' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
@@ -676,9 +677,9 @@ CpResource /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/Packa
 LinkAssetCatalog /Users/runner/work/PackageHub/PackageHub/PackageHub/Assets.xcassets (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     builtin-linkAssetCatalog --thinned /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_output/thinned --thinned-dependencies /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_dependencies_thinned --thinned-info-plist-content /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_generated_info.plist_thinned --unthinned /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_output/unthinned --unthinned-dependencies /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_dependencies_unthinned --unthinned-info-plist-content /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_generated_info.plist_unthinned --output /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app --plist-output /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/assetcatalog_generated_info.plist
-note: Emplaced /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/Assets.car (in target 'PackageHub' from project 'PackageHub')
 note: Emplaced /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/AppIcon60x60@2x.png (in target 'PackageHub' from project 'PackageHub')
 note: Emplaced /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/AppIcon76x76@2x~ipad.png (in target 'PackageHub' from project 'PackageHub')
+note: Emplaced /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/Assets.car (in target 'PackageHub' from project 'PackageHub')
 
 SwiftDriverJobDiscovery normal arm64 Compiling AppConfig.swift, PackageHubApp.swift, Models.swift, AuthManager.swift, CacheStore.swift, DownloadManager.swift, GitHubAPI.swift, SourceFetcher.swift, SourceService.swift, Support.swift, SourceStores.swift, FileImportService.swift, DocumentPickerService.swift, Components.swift, LoginView.swift, RepoDetailView.swift, RepoListView.swift, SettingsView.swift, SourceViews.swift, RedirectLinkPreferences.swift, ReadmeTranslationService.swift, FileDropSupport.swift, GeneratedAssetSymbols.swift (in target 'PackageHub' from project 'PackageHub')
 
@@ -694,13 +695,13 @@ Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.
     cd /Users/runner/work/PackageHub/PackageHub
     builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftdoc /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.swiftdoc
 
-Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.swiftmodule /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftmodule (in target 'PackageHub' from project 'PackageHub')
-    cd /Users/runner/work/PackageHub/PackageHub
-    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftmodule /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.swiftmodule
-
 Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.abi.json /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.abi.json (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.abi.json /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.abi.json
+
+Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.swiftmodule /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftmodule (in target 'PackageHub' from project 'PackageHub')
+    cd /Users/runner/work/PackageHub/PackageHub
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftmodule /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/arm64-apple-ios.swiftmodule
 
 Copy /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.swiftmodule/Project/arm64-apple-ios.swiftsourceinfo /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.swiftsourceinfo (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
@@ -726,12 +727,13 @@ Ignoring --strip-bitcode because --sign was not passed
 ExtractAppIntentsMetadata (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --module-name PackageHub --sdk-root /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk --xcode-version 16F6 --platform-family iOS --deployment-target 15.0 --bundle-identifier com.packagehub.app --output /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app --target-triple arm64-apple-ios15.0 --binary-file /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/PackageHub --dependency-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub_dependency_info.dat --stringsdata-file /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.SwiftFileList --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/Objects-normal/arm64/PackageHub.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
-2026-12-30 07:59:13.751 appintentsmetadataprocessor[14370:45374] Starting appintentsmetadataprocessor export
-2026-12-30 07:59:13.754 appintentsmetadataprocessor[14370:45374] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+2026-12-30 08:17:03.539 appintentsmetadataprocessor[14542:45034] Starting appintentsmetadataprocessor export
+2026-12-30 08:17:03.549 appintentsmetadataprocessor[14542:45034] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
 
 ValidateEmbeddedBinary /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/PlugIns/PackageHubShare.appex (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/embeddedBinaryValidationUtility /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/PlugIns/PackageHubShare.appex -info-plist-path /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/Info.plist
+warning: The CFBundleVersion of an app extension ('20') must match that of its containing parent app ('21').
 
 GenerateDSYMFile /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app.dSYM /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/PackageHub (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
@@ -740,8 +742,8 @@ GenerateDSYMFile /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos
 AppIntentsSSUTraining (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
     /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/Info.plist --temp-dir-path /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/ssu --bundle-id com.packagehub.app --product-path /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app --extracted-metadata-path /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app/Metadata.appintents --metadata-file-list /Users/runner/work/PackageHub/PackageHub/build/Intermediates/PackageHub.build/Release-iphoneos/PackageHub.build/PackageHub.DependencyMetadataFileList --archive-ssu-assets
-2026-12-30 07:59:13.793 appintentsnltrainingprocessor[14373:45377] Parsing options for appintentsnltrainingprocessor
-2026-12-30 07:59:13.795 appintentsnltrainingprocessor[14373:45377] No AppShortcuts found - Skipping.
+2026-12-30 08:17:03.607 appintentsnltrainingprocessor[14547:45040] Parsing options for appintentsnltrainingprocessor
+2026-12-30 08:17:03.611 appintentsnltrainingprocessor[14547:45040] No AppShortcuts found - Skipping.
 
 RegisterExecutionPolicyException /Users/runner/work/PackageHub/PackageHub/build/Release-iphoneos/PackageHub.app (in target 'PackageHub' from project 'PackageHub')
     cd /Users/runner/work/PackageHub/PackageHub
