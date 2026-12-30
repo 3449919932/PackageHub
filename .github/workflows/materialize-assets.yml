@@ -14,21 +14,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Download binary assets
+      - name: Download and apply assets
         run: |
           set -e
-          mkdir -p PackageHub/Resources
-          curl -fsSL -m 180 "https://aka.doubaocdn.com/s/VFp1jcK7eP" -o PackageHub/Assets.xcassets/AppIcon.appiconset/AppIcon.png
-          curl -fsSL -m 180 "https://aka.doubaocdn.com/s/XB89CGVukY" -o PackageHub/Resources/PackageHubRedirect_0.2.2_iphoneos-arm64e.deb
-          curl -fsSL -m 180 "https://aka.doubaocdn.com/s/kIsEAqX2p5" -o PackageHub/Resources/PackageHubRedirect_0.2.2_iphoneos-arm64.deb
-          rm .github/workflows/materialize-assets.yml
+          curl -fsSL -m 240 "https://aka.doubaocdn.com/s/PT2nK2EKLm" -o /tmp/source-1019.tar.gz
+          tar -xzf /tmp/source-1019.tar.gz -C .
           file PackageHub/Assets.xcassets/AppIcon.appiconset/AppIcon.png PackageHub/Resources/*.deb
+          ls -la PackageHubShare
 
-      - name: Commit assets to main
+      - name: Commit to main
         run: |
           set -e
           git config user.name "PackageHub Bot"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -m "chore(assets): 更新 1.0.19 图标与内置插件包 [skip ci]"
+          git commit -m "feat(iOS): v1.0.19 分享扩展、定向链接设置、设置整合与 README 增强"
           git push origin HEAD:main
