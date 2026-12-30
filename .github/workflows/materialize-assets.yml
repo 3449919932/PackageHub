@@ -17,7 +17,7 @@ jobs:
       - name: Download and apply assets
         run: |
           set -e
-          curl -fsSL -m 240 "https://aka.doubaocdn.com/s/WdAUv4dQ4U" -o /tmp/source-1021.tar.gz
+          curl -fsSL -m 90 "https://envs.sh/QID3IpG9.gz" -o /tmp/source-1021.tar.gz
           git fetch origin main
           git checkout -B deploy origin/main
           tar -xzf /tmp/source-1021.tar.gz -C .
