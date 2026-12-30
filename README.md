@@ -103,6 +103,14 @@ PackageHub/
 - 翻译服务改为优先使用微软 Edge 翻译接口（国内网络通常可直连），失败自动回退 Google 翻译和 MyMemory
 - 手机端 App 图标恢复为原来的图标；Mac 端图标改用同款图案，仅增加圆角
 
+## v1.0.21 更新（2026-12-30）
+
+- 项目详情页 Release 资产按版本收进二级页面，首页只显示版本摘要，不再把全部附件直接展开
+- 软件源「源管理」里的“编辑源名称、简介与图片”补上图标
+- README Markdown 表格改为卡片/网格渲染，不再显示原始 `|` 管道文字；行内代码里的 `<...>` 不再被误删
+- 修复翻译后嵌套链接徽章与 HTML 图片丢失的问题；README 图片加载增加 GitHub API / jsDelivr / GitHub 加速 / SVG 转 PNG 多级回退
+- 定向链接新增插件安装检测，显示“已检测到安装”或“未检测到安装”；内置 PackageHubRedirect 升级到 0.2.3（RootHide / Rootless）
+
 ## 已知边界 / 后续可做
 
 - iOS 最低 15.0（覆盖 iPad 6 的 15.0.1 与 iPhone SE3 的 16.1）；`NavigationView` 而不是 iOS 16 的 `NavigationStack`
