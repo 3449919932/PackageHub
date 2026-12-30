@@ -88,10 +88,65 @@ extension Bundle {
     }
 }
 
+/// 除普通外链外，PackageHub 支持 packagehub://repo/<owner>/<repo> 深链：
+/// 越狱插件或系统分享入口把 GitHub 仓库地址转成深链后，App 直接弹出开源项目详情页。
+struct DeepLinkTarget: Identifiable, Equatable {
+    let owner: String
+    let repo: String
+    var id: String { "\(owner)/\(repo)" }
+}
+
+final class DeepLinkCenter: ObservableObject {
+    static let shared = DeepLinkCenter()
+
+    @Published var target: DeepLinkTarget?
+
+    private init() {}
+
+    @discardableResult
+    func handle(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "packagehub" else { return false }
+
+        var parsed: GitHubRepoRef?
+        let host = url.host?.lowercased() ?? ""
+        if host == "repo" {
+            let parts = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+            if parts.count >= 2 {
+                let owner = parts[0]
+                var name = parts[1]
+                if name.lowercased().hasSuffix(".git") {
+                    name = String(name.dropLast(4))
+                }
+                parsed = parseGitHubRepoLink("\(owner)/\(name)")
+            }
+        } else if host == "open",
+                  let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  let raw = comps.queryItems?.first(where: { $0.name == "url" })?.value {
+            parsed = parseGitHubRepoLink(raw)
+        }
+
+        guard let ref = parsed else {
+            LogStore.shared.error("无效的深链: \(url.absoluteString)")
+            return false
+        }
+        let target = DeepLinkTarget(owner: ref.owner, repo: ref.repo)
+        DispatchQueue.main.async { [weak self] in
+            self?.target = target
+            LogStore.shared.info("深链打开项目: \(ref.fullName)")
+        }
+        return true
+    }
+
+    func clear() {
+        target = nil
+    }
+}
+
 struct RootView: View {
     @EnvironmentObject var auth: AuthManager
     @EnvironmentObject var settings: AppSettings
     @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var deepLink = DeepLinkCenter.shared
 
     @State private var locked = false
     @State private var didCompleteInitialLockCheck = false
@@ -179,6 +234,23 @@ struct RootView: View {
                 locked = false
                 privacyShieldVisible = false
             }
+        }
+        .onOpenURL { url in
+            _ = deepLink.handle(url)
+        }
+        .fullScreenCover(item: Binding(
+            get: { auth.isLoggedIn && !locked ? deepLink.target : nil },
+            set: { if $0 == nil { deepLink.clear() } }
+        )) { target in
+            NavigationView {
+                PublicRepoDetailView(owner: target.owner, repoName: target.repo)
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarLeading) {
+                            Button("关闭") { deepLink.clear() }
+                        }
+                    }
+            }
+            .navigationViewStyle(StackNavigationViewStyle())
         }
     }
 }
