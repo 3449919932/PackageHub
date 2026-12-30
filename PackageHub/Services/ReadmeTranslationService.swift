@@ -14,11 +14,14 @@ enum ReadmeTranslationError: LocalizedError {
     }
 }
 
-/// README 翻译服务：优先 Google 翻译公开接口，失败时回退 MyMemory。
+/// README 翻译服务：优先使用微软 Edge 翻译公开接口（国内网络通常可直连），
+/// 失败时依次回退 Google 翻译和 MyMemory。
 /// 翻译前保护代码块、Markdown 链接/图片和 HTML 标签，避免翻译把格式改坏。
 enum ReadmeTranslationService {
     private static let tokenPrefix = "ZXQSEG"
     private static let tokenSuffix = "QXZ"
+    private static let edgeEndpoint = "https://edge.microsoft.com/translate/translatetext?to=zh-Hans&isEnterpriseClient=false"
+    private static let edgeUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/113.0.0.0 Safari/537.36 Edg/113.0.1774.35"
 
     static func translateToSimplifiedChinese(_ text: String) async throws -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -26,11 +29,18 @@ enum ReadmeTranslationService {
 
         let (protectedText, replacements) = protectStructure(in: trimmed)
         let chunks = chunkText(protectedText, limit: 1600)
+
         var translatedParts: [String] = []
-        for chunk in chunks {
-            let piece = try await translateChunk(chunk)
-            translatedParts.append(piece)
+        do {
+            translatedParts = try await translateWithEdgeBatch(chunks)
+        } catch {
+            var parts: [String] = []
+            for chunk in chunks {
+                parts.append(try await translateChunkWithFallbacks(chunk))
+            }
+            translatedParts = parts
         }
+
         var result = translatedParts.joined(separator: "\n")
         for (index, original) in replacements.enumerated() {
             result = result.replacingOccurrences(of: "\(tokenPrefix)\(index)\(tokenSuffix)", with: original)
@@ -92,20 +102,73 @@ enum ReadmeTranslationService {
         return chunks
     }
 
-    // MARK: - 翻译接口
+    // MARK: - 翻译接口（多级回退）
 
-    private static func translateChunk(_ chunk: String) async throws -> String {
+    private static func translateChunkWithFallbacks(_ chunk: String) async throws -> String {
+        var lastError: Error?
+        do {
+            let pieces = try await translateWithEdgeBatch([chunk])
+            if let piece = pieces.first, !piece.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return piece
+            }
+            lastError = ReadmeTranslationError.emptyResponse
+        } catch {
+            lastError = error
+        }
         do {
             return try await translateWithGoogle(chunk)
         } catch {
-            // Google 接口不可用时回退 MyMemory；它单次限制较短，按 450 字符拆开。
+            lastError = error
+        }
+        // MyMemory 单次限制较短，按 400 字符拆开。
+        do {
             var output = ""
-            for part in chunkText(chunk, limit: 450) {
+            for part in chunkText(chunk, limit: 400) {
                 let piece = try await translateWithMyMemory(part)
                 output += output.isEmpty ? piece : "\n" + piece
             }
-            return output
+            if !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return output
+            }
+            lastError = ReadmeTranslationError.emptyResponse
+        } catch {
+            lastError = error
         }
+        throw lastError ?? ReadmeTranslationError.network("翻译服务请求失败")
+    }
+
+    /// 微软 Edge 翻译公开接口，支持一次提交多个文本块，返回顺序与输入一致。
+    private static func translateWithEdgeBatch(_ texts: [String]) async throws -> [String] {
+        guard !texts.isEmpty else { return [] }
+        guard let url = URL(string: edgeEndpoint) else {
+            throw ReadmeTranslationError.network("翻译地址无效")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(edgeUserAgent, forHTTPHeaderField: "User-Agent")
+        request.httpBody = try JSONSerialization.data(withJSONObject: texts)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            throw ReadmeTranslationError.network("微软翻译请求失败（HTTP \(code)）")
+        }
+        guard let rows = try JSONSerialization.jsonObject(with: data) as? [Any], rows.count == texts.count else {
+            throw ReadmeTranslationError.emptyResponse
+        }
+        var result: [String] = []
+        for row in rows {
+            guard let dict = row as? [String: Any],
+                  let translations = dict["translations"] as? [[String: Any]],
+                  let text = translations.first?["text"] as? String,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ReadmeTranslationError.emptyResponse
+            }
+            result.append(text)
+        }
+        return result
     }
 
     private static func translateWithGoogle(_ text: String) async throws -> String {
@@ -116,11 +179,13 @@ enum ReadmeTranslationService {
         request.httpMethod = "POST"
         request.timeoutInterval = 30
         request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.setValue(edgeUserAgent, forHTTPHeaderField: "User-Agent")
         request.httpBody = Data("q=\(formEncode(text))".utf8)
 
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw ReadmeTranslationError.network("Google 翻译请求失败")
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            throw ReadmeTranslationError.network("Google 翻译请求失败（HTTP \(code)）")
         }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [Any],
               let sentences = json.first as? [Any] else {
@@ -143,9 +208,14 @@ enum ReadmeTranslationService {
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
+        request.setValue(edgeUserAgent, forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw ReadmeTranslationError.network("备用翻译服务请求失败")
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 429 {
+                throw ReadmeTranslationError.network("备用翻译服务请求过于频繁，请稍后再试")
+            }
+            throw ReadmeTranslationError.network("备用翻译服务请求失败（HTTP \(code)）")
         }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let responseData = json["responseData"] as? [String: Any],

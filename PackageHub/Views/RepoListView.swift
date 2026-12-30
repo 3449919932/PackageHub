@@ -3626,15 +3626,21 @@ struct PublicRepoDetailView: View {
             if loadingReadme && readmeText == nil {
                 HStack { Spacer(); ProgressView(); Spacer() }
             } else if let text = readmeText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let preview = String(text.prefix(1200))
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(preview)
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
-                        .lineLimit(18)
+                let preview = ReadmePreviewFormatter.plainText(from: text, limit: 300)
+                VStack(alignment: .leading, spacing: 10) {
+                    if !preview.isEmpty {
+                        Text(preview)
+                            .font(.system(size: 13))
+                            .lineSpacing(3)
+                            .foregroundColor(.secondary)
+                            .lineLimit(5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Divider()
                     NavigationLink(destination: MarkdownReadmePage(title: readmePath, text: text, owner: owner, repoName: repoName)) {
                         Label("查看 README 全文（渲染版）", systemImage: "doc.richtext")
-                            .font(.footnote)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(GlassTheme.accent)
                     }
                 }
             } else if let err = readmeError {

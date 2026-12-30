@@ -1534,9 +1534,7 @@ struct RepoReadmeSheet: View {
                             .glassCard(cornerRadius: 20, tint: GlassTheme.accent)
                         } else if let text = readmeText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             ReadmeDocumentView(text: text, owner: owner, repoName: repoName, readmePath: readmePath)
-                                .padding(16)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .glassCard(cornerRadius: 20, tint: GlassTheme.accent)
                         } else if let err = errorMessage {
                             VStack(alignment: .leading, spacing: 10) {
                                 Label(err, systemImage: "exclamationmark.triangle.fill")
@@ -1620,6 +1618,26 @@ struct RepoReadmeSheet: View {
 
 // MARK: - README Markdown 渲染
 
+/// 把 README 转成适合列表卡片展示的纯文本摘要。
+enum ReadmePreviewFormatter {
+    static func plainText(from raw: String, limit: Int = 320) -> String {
+        var s = raw
+        s = s.replacingOccurrences(of: "```[\\s\\S]*?```", with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"!\[[^\]]*\]\([^)]+\)"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?m)^\s{0,3}#{1,6}\s*"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?m)^\s*[-*+]\s+"#, with: "• ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?m)^\s*>\s?"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?m)^\s*([-*_])\1{2,}\s*$"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"[`*_~]"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.count > limit { s = String(s.prefix(limit)) + "…" }
+        return s
+    }
+}
+
 /// README 内容 + 翻译开关：翻译结果只保存在当前查看会话中，可随时切回原文。
 struct ReadmeDocumentView: View {
     let text: String
@@ -1633,48 +1651,122 @@ struct ReadmeDocumentView: View {
     @State private var translationError: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Label(readmePath, systemImage: "doc.richtext")
+        VStack(alignment: .leading, spacing: 12) {
+            headerCard
+            if let err = translationError {
+                errorBanner(err)
+            }
+            contentCard
+        }
+    }
+
+    private var headerCard: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(GlassTheme.accent.opacity(0.12))
+                    .frame(width: 38, height: 38)
+                Image(systemName: "book.closed.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(GlassTheme.accent)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(readmePath)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                Text("\(owner)/\(repoName)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if translatedText != nil {
+                Button {
+                    showingTranslation.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: showingTranslation ? "doc.plaintext" : "character.bubble")
+                        Text(showingTranslation ? "显示原文" : "显示翻译")
+                    }
                     .font(.caption.weight(.semibold))
                     .foregroundColor(GlassTheme.accent)
-                Spacer(minLength: 8)
-                if translatedText != nil {
-                    Button(showingTranslation ? "显示原文" : "显示翻译") {
-                        showingTranslation.toggle()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(GlassTheme.accent.opacity(0.10)))
+                }
+                .buttonStyle(.plain)
+            } else {
+                Button {
+                    translate()
+                } label: {
+                    HStack(spacing: 5) {
+                        if translating {
+                            ProgressView().scaleEffect(0.65)
+                        } else {
+                            Image(systemName: "character.bubble")
+                        }
+                        Text(translating ? "正在翻译…" : "翻译为中文")
                     }
                     .font(.caption.weight(.semibold))
-                    .buttonStyle(.borderless)
-                } else {
-                    Button {
-                        translate()
-                    } label: {
-                        HStack(spacing: 5) {
-                            if translating {
-                                ProgressView().scaleEffect(0.65)
-                            } else {
-                                Image(systemName: "character.bubble")
-                            }
-                            Text(translating ? "正在翻译…" : "翻译为中文")
-                        }
-                        .font(.caption.weight(.semibold))
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(translating)
+                    .foregroundColor(translating ? .secondary : GlassTheme.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(GlassTheme.accent.opacity(translating ? 0.06 : 0.10)))
                 }
+                .buttonStyle(.plain)
+                .disabled(translating)
             }
-            if let err = translationError {
-                Label(err, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption2)
-                    .foregroundColor(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            MarkdownReadmeView(
-                text: showingTranslation ? (translatedText ?? text) : text,
-                owner: owner,
-                repoName: repoName
-            )
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(GlassTheme.surfaceColor)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(GlassTheme.separatorColor.opacity(0.55), lineWidth: 0.5)
+        )
+    }
+
+    private var contentCard: some View {
+        MarkdownReadmeView(
+            text: showingTranslation ? (translatedText ?? text) : text,
+            owner: owner,
+            repoName: repoName
+        )
+        .padding(.horizontal, 16)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(GlassTheme.surfaceColor)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(GlassTheme.separatorColor.opacity(0.55), lineWidth: 0.5)
+        )
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundColor(.orange)
+            Text(message)
+                .font(.caption)
+                .foregroundColor(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.orange.opacity(0.10))
+        )
     }
 
     private func translate() {
@@ -1709,15 +1801,15 @@ struct MarkdownReadmeView: View {
         case heading(String, Int)
         case paragraph(String)
         case code(String)
-        case bullet(String)
+        case bullet(Int, String)
         case numbered(String, String)
-        case quote(String)
+        case quote([String])
         case image(String, String)
         case divider
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(parseBlocks(text).enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
@@ -1735,15 +1827,23 @@ struct MarkdownReadmeView: View {
     private func blockView(_ block: Block) -> some View {
         switch block {
         case .heading(let content, let level):
-            Text(inlineMarkdown(content))
-                .font(headingFont(level))
-                .fontWeight(.bold)
-                .foregroundColor(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, level <= 2 ? 4 : 2)
+            VStack(alignment: .leading, spacing: level <= 2 ? 8 : 4) {
+                Text(inlineMarkdown(content))
+                    .font(headingFont(level))
+                    .fontWeight(.bold)
+                    .foregroundColor(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if level <= 2 {
+                    Rectangle()
+                        .fill(GlassTheme.separatorColor.opacity(0.75))
+                        .frame(height: 1)
+                }
+            }
+            .padding(.top, level == 1 ? 0 : 4)
         case .paragraph(let content):
             Text(inlineMarkdown(content))
-                .font(.system(size: 14))
+                .font(.system(size: 14.5))
+                .lineSpacing(4)
                 .foregroundColor(.primary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1753,61 +1853,87 @@ struct MarkdownReadmeView: View {
                 Text(content)
                     .font(.system(size: 12, design: .monospaced))
                     .textSelection(.enabled)
-                    .padding(10)
+                    .padding(12)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(.tertiarySystemFill))
+                    .fill(Color(.secondarySystemBackground))
             )
-        case .bullet(let content):
-            HStack(alignment: .top, spacing: 8) {
-                Text("•")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(GlassTheme.accent)
-                    .frame(width: 10, alignment: .leading)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(GlassTheme.separatorColor.opacity(0.45), lineWidth: 0.5)
+            )
+        case .bullet(let level, let content):
+            HStack(alignment: .top, spacing: 9) {
+                Circle()
+                    .fill(GlassTheme.accent)
+                    .frame(width: 5, height: 5)
+                    .padding(.top, 7)
                 Text(inlineMarkdown(content))
                     .font(.system(size: 14))
+                    .lineSpacing(4)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
+            .padding(.leading, CGFloat(level) * 14)
         case .numbered(let number, let content):
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 9) {
                 Text("\(number).")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(GlassTheme.accent)
-                    .frame(minWidth: 18, alignment: .leading)
+                    .frame(minWidth: 20, alignment: .leading)
                 Text(inlineMarkdown(content))
                     .font(.system(size: 14))
+                    .lineSpacing(4)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
-        case .quote(let content):
+        case .quote(let lines):
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 2)
                     .fill(GlassTheme.accent.opacity(0.55))
                     .frame(width: 3)
-                Text(inlineMarkdown(content))
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        if line.isEmpty {
+                            Spacer().frame(height: 2)
+                        } else {
+                            Text(inlineMarkdown(line))
+                                .font(.system(size: 13.5))
+                                .lineSpacing(3)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(.vertical, 10)
+                .padding(.trailing, 10)
                 Spacer(minLength: 0)
             }
+            .padding(.leading, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(GlassTheme.accent.opacity(0.055))
+            )
         case .image(let alt, let path):
             ReadmeImageView(alt: alt, path: path, owner: owner, repoName: repoName)
         case .divider:
-            Divider().padding(.vertical, 2)
+            Rectangle()
+                .fill(GlassTheme.separatorColor.opacity(0.7))
+                .frame(height: 1)
+                .padding(.vertical, 2)
         }
     }
 
     private func headingFont(_ level: Int) -> Font {
         switch level {
-        case 1: return .system(size: 21, weight: .bold)
-        case 2: return .system(size: 18, weight: .bold)
+        case 1: return .system(size: 23, weight: .bold)
+        case 2: return .system(size: 19, weight: .bold)
         case 3: return .system(size: 16, weight: .semibold)
-        default: return .system(size: 14, weight: .semibold)
+        default: return .system(size: 14.5, weight: .semibold)
         }
     }
 
@@ -1940,6 +2066,7 @@ struct MarkdownReadmeView: View {
         let lines = preprocessMarkdown(normalized).components(separatedBy: "\n")
         var result: [Block] = []
         var paragraph: [String] = []
+        var quoteLines: [String] = []
         var codeLines: [String] = []
         var inCode = false
 
@@ -1947,6 +2074,11 @@ struct MarkdownReadmeView: View {
             guard !paragraph.isEmpty else { return }
             result.append(.paragraph(paragraph.joined(separator: " ")))
             paragraph.removeAll()
+        }
+        func flushQuote() {
+            guard !quoteLines.isEmpty else { return }
+            result.append(.quote(quoteLines))
+            quoteLines.removeAll()
         }
         func flushCode() {
             guard !codeLines.isEmpty || inCode else { return }
@@ -1965,6 +2097,7 @@ struct MarkdownReadmeView: View {
                     flushCode()
                 } else {
                     flushParagraph()
+                    flushQuote()
                     inCode = true
                     codeLines.removeAll()
                 }
@@ -1976,6 +2109,7 @@ struct MarkdownReadmeView: View {
             }
             if trimmed.isEmpty {
                 flushParagraph()
+                flushQuote()
                 continue
             }
             if trimmed.hasPrefix("#") {
@@ -1984,6 +2118,7 @@ struct MarkdownReadmeView: View {
                     let content = trimmed.dropFirst(hashes.count).trimmingCharacters(in: .whitespaces)
                     if !content.isEmpty {
                         flushParagraph()
+                        flushQuote()
                         result.append(.heading(content, hashes.count))
                         continue
                     }
@@ -1991,38 +2126,46 @@ struct MarkdownReadmeView: View {
             }
             if trimmed == "---" || trimmed == "***" || trimmed == "___" {
                 flushParagraph()
+                flushQuote()
                 result.append(.divider)
                 continue
             }
             if trimmed.hasPrefix(">") {
                 flushParagraph()
                 let content = trimmed.dropFirst().trimmingCharacters(in: .whitespaces)
-                if !content.isEmpty { result.append(.quote(content)) }
+                quoteLines.append(content)
                 continue
             }
             if let item = bulletContent(trimmed) {
                 flushParagraph()
-                result.append(.bullet(item))
+                flushQuote()
+                let leading = line.prefix(while: { $0 == " " || $0 == "\t" }).count
+                result.append(.bullet(min(leading / 2, 3), item))
                 continue
             }
             if let (number, item) = numberedContent(trimmed) {
                 flushParagraph()
+                flushQuote()
                 result.append(.numbered(number, item))
                 continue
             }
             if let image = imageLine(trimmed) {
                 flushParagraph()
+                flushQuote()
                 result.append(.image(image.alt, image.path))
                 continue
             }
             if let src = htmlImageSource(trimmed) {
                 flushParagraph()
+                flushQuote()
                 result.append(.image("", src))
                 continue
             }
+            flushQuote()
             paragraph.append(trimmed)
         }
         flushParagraph()
+        flushQuote()
         if inCode { flushCode() }
         return result
     }
@@ -2096,56 +2239,85 @@ struct ReadmeImageView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        Group {
             if let image = loadedImage {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                loadedImageView(image)
             } else if failed {
-                Label("图片加载失败：\(alt.isEmpty ? path : alt)", systemImage: "photo")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .padding(.vertical, 6)
-            } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color(.tertiarySystemFill))
-                    ProgressView()
+                HStack(spacing: 7) {
+                    Image(systemName: "photo")
+                        .font(.caption)
+                    Text(alt.isEmpty ? "图片未能加载" : "图片未能加载：\(alt)")
+                        .font(.caption)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
                 }
-                .frame(height: 120)
-            }
-            if !alt.isEmpty {
-                Text(alt)
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(.tertiarySystemFill).opacity(0.6))
+                )
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().scaleEffect(0.7)
+                    Text("正在加载图片…")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .frame(height: 40)
             }
         }
         .task(id: path) { await loadImage() }
+    }
+
+    @ViewBuilder
+    private func loadedImageView(_ image: UIImage) -> some View {
+        let width = max(image.size.width, 1)
+        let height = max(image.size.height, 1)
+        let isBadge = height <= 30 || (width / height >= 4 && height <= 56)
+        let isSmall = !isBadge && width <= 360 && height <= 240
+        if isBadge {
+            Image(uiImage: image)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(maxHeight: 24, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else if isSmall {
+            Image(uiImage: image)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(maxWidth: min(width, 320), alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        } else {
+            Image(uiImage: image)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
     }
 
     private func loadImage() async {
         if isRemote {
             var urlString = path
             if urlString.hasPrefix("//") { urlString = "https:" + urlString }
-            if GitHubDownloadProxyConfig.isEnabled,
-               let proxied = GitHubDownloadProxyConfig.proxiedURLString(original: urlString, prefix: GitHubDownloadProxyConfig.currentPrefix) {
-                urlString = proxied
+            for url in candidateURLs(for: urlString) {
+                if let image = await fetchImage(url) {
+                    await MainActor.run { loadedImage = image; failed = false }
+                    return
+                }
             }
-            guard let url = URL(string: urlString) else {
-                await MainActor.run { failed = true }
-                return
-            }
-            if let image = await fetchImage(url) {
-                await MainActor.run { loadedImage = image; failed = false }
-            } else {
-                await MainActor.run { failed = true }
-            }
+            await MainActor.run { failed = true }
             return
         }
 
-        var clean = normalizedRelativePath(path)
+        let clean = normalizedRelativePath(path)
         guard !clean.isEmpty else {
             await MainActor.run { failed = true }
             return
@@ -2165,16 +2337,69 @@ struct ReadmeImageView: View {
         let encodedPath = clean.split(separator: "/").map { part -> String in
             String(part).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String(part)
         }.joined(separator: "/")
-        var raw = "https://raw.githubusercontent.com/\(owner)/\(repoName)/HEAD/\(encodedPath)"
+        let raw = "https://raw.githubusercontent.com/\(owner)/\(repoName)/HEAD/\(encodedPath)"
+        for url in candidateURLs(for: raw) {
+            if let image = await fetchImage(url) {
+                await MainActor.run { loadedImage = image; failed = false }
+                return
+            }
+        }
+        await MainActor.run { failed = true }
+    }
+
+    /// 依次返回可尝试的图片地址：GitHub 加速前缀 → 直连 → shields.io 的 PNG 版本 → SVG 转 PNG。
+    private func candidateURLs(for original: String) -> [URL] {
+        var strings: [String] = []
         if GitHubDownloadProxyConfig.isEnabled,
-           let proxied = GitHubDownloadProxyConfig.proxiedURLString(original: raw, prefix: GitHubDownloadProxyConfig.currentPrefix) {
-            raw = proxied
+           let proxied = GitHubDownloadProxyConfig.proxiedURLString(original: original, prefix: GitHubDownloadProxyConfig.currentPrefix) {
+            strings.append(proxied)
         }
-        if let url = URL(string: raw), let image = await fetchImage(url) {
-            await MainActor.run { loadedImage = image; failed = false }
-        } else {
-            await MainActor.run { failed = true }
+        strings.append(original)
+        if let png = shieldsPNGURLString(original) {
+            strings.append(png)
         }
+        if isSVGURLString(original), let raster = rasterizedSVGURLString(original) {
+            strings.append(raster)
+        }
+        var seen = Set<String>()
+        var urls: [URL] = []
+        for string in strings where !seen.contains(string) {
+            seen.insert(string)
+            if let url = URL(string: string) { urls.append(url) }
+        }
+        return urls
+    }
+
+    /// shields.io 默认返回 SVG，UIImage 无法直接解码；把路径改成 .png 再请求。
+    private func shieldsPNGURLString(_ raw: String) -> String? {
+        guard var comps = URLComponents(string: raw),
+              let host = comps.host?.lowercased(),
+              host == "img.shields.io" else { return nil }
+        var path = comps.path
+        if path.hasSuffix(".svg") {
+            path = String(path.dropLast(4)) + ".png"
+        } else if !path.hasSuffix(".png") {
+            path += ".png"
+        }
+        comps.path = path
+        return comps.url?.absoluteString
+    }
+
+    private func isSVGURLString(_ raw: String) -> Bool {
+        guard let url = URL(string: raw) else { return false }
+        let lower = url.path.lowercased()
+        return lower.hasSuffix(".svg") || lower.contains(".svg")
+    }
+
+    /// 其他 SVG 图片用图片代理转成 PNG 再加载。
+    private func rasterizedSVGURLString(_ raw: String) -> String? {
+        guard let comps = URLComponents(string: raw), comps.host != nil else { return nil }
+        let withoutScheme = raw
+            .replacingOccurrences(of: "https://", with: "")
+            .replacingOccurrences(of: "http://", with: "")
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        guard let encoded = withoutScheme.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+        return "https://images.weserv.nl/?output=png&url=\(encoded)"
     }
 
     private func normalizedRelativePath(_ raw: String) -> String {
@@ -2200,7 +2425,10 @@ struct ReadmeImageView: View {
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 20
         let session = URLSession(configuration: config)
-        guard let (data, _) = try? await session.data(from: url), let image = UIImage(data: data) else {
+        guard let (data, response) = try? await session.data(from: url),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let image = UIImage(data: data) else {
             return nil
         }
         return image
@@ -2214,9 +2442,14 @@ struct MarkdownReadmePage: View {
     let repoName: String
 
     var body: some View {
-        ScrollView {
-            ReadmeDocumentView(text: text, owner: owner, repoName: repoName, readmePath: title)
-                .padding(16)
+        ZStack {
+            GlassBackdrop()
+            ScrollView {
+                ReadmeDocumentView(text: text, owner: owner, repoName: repoName, readmePath: title)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .padding(.bottom, 24)
+            }
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
