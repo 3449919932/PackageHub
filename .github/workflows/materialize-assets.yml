@@ -17,12 +17,13 @@ jobs:
       - name: Download and apply assets
         run: |
           set -e
-          curl -fsSL -m 240 "https://aka.doubaocdn.com/s/UoU7ntRtka" -o /tmp/source-1020.tar.gz
+          curl -fsSL -m 240 "https://aka.doubaocdn.com/s/WdAUv4dQ4U" -o /tmp/source-1021.tar.gz
           git fetch origin main
           git checkout -B deploy origin/main
-          tar -xzf /tmp/source-1020.tar.gz -C .
-          file PackageHub/Assets.xcassets/AppIcon.appiconset/AppIcon.png PackageHub/Resources/*.deb
-          ls -la PackageHubShare
+          tar -xzf /tmp/source-1021.tar.gz -C .
+          rm -f PackageHub/Resources/PackageHubRedirect_0.2.2_iphoneos-arm64e.deb PackageHub/Resources/PackageHubRedirect_0.2.2_iphoneos-arm64.deb
+          file PackageHub/Resources/*.deb
+          ls -la PackageHub/Resources
 
       - name: Commit to main
         run: |
@@ -30,5 +31,5 @@ jobs:
           git config user.name "PackageHub Bot"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -m "fix(iOS): v1.0.20 README 排版/图片/翻译修复，恢复手机图标"
+          git commit -m "feat(iOS): v1.0.21 Release 二级页、README 表格排版与图片翻译修复、插件安装检测"
           git push origin HEAD:main
