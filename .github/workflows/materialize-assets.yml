@@ -1,0 +1,34 @@
+name: Materialize Assets
+
+on:
+  push:
+    branches: [ assets-1019 ]
+
+permissions:
+  contents: write
+
+jobs:
+  materialize:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download binary assets
+        run: |
+          set -e
+          mkdir -p PackageHub/Resources
+          curl -fsSL -m 180 "https://aka.doubaocdn.com/s/VFp1jcK7eP" -o PackageHub/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          curl -fsSL -m 180 "https://aka.doubaocdn.com/s/XB89CGVukY" -o PackageHub/Resources/PackageHubRedirect_0.2.2_iphoneos-arm64e.deb
+          curl -fsSL -m 180 "https://aka.doubaocdn.com/s/kIsEAqX2p5" -o PackageHub/Resources/PackageHubRedirect_0.2.2_iphoneos-arm64.deb
+          rm .github/workflows/materialize-assets.yml
+          file PackageHub/Assets.xcassets/AppIcon.appiconset/AppIcon.png PackageHub/Resources/*.deb
+
+      - name: Commit assets to main
+        run: |
+          set -e
+          git config user.name "PackageHub Bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore(assets): 更新 1.0.19 图标与内置插件包 [skip ci]"
+          git push origin HEAD:main
