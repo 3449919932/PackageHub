@@ -86,6 +86,16 @@ PackageHub/
 2. 把 **Client ID** 填到 App 登录页的输入框（保存在本机），或写进 `AppConfig.swift` 的 `defaultClientID`
 3. Client Secret 不要填、不要放进 App（Device Flow 用不到）
 
+## v1.0.19 更新（2026-12-30）
+
+- 新增系统分享扩展：在任意 App 分享 GitHub 仓库链接时，可以选择「PackageHub」直接打开对应项目页
+- 设置页整合：GitHub 账号、安全和外观模式直接放在首页；下载/缓存/存储/备份合并，软件更新与关于合并
+- 新增「定向链接」设置：总开关 + 内置 PackageHubRedirect 0.2.2（RootHide / Rootless）安装包，可直接分享到 Sileo / Filza
+- Mac / iPad 上传区域支持从 Finder 直接拖入文件
+- App 图标改为标准圆角超椭圆 + 四周留白
+- README 修复 HTML 标签原样显示、行内图片和多图加载问题；新增「翻译为中文」按钮
+- App 内点击 GitHub 仓库根链接会直接打开站内项目页，浏览器外跳仍保留在显式按钮中
+
 ## 已知边界 / 后续可做
 
 - iOS 最低 15.0（覆盖 iPad 6 的 15.0.1 与 iPhone SE3 的 16.1）；`NavigationView` 而不是 iOS 16 的 `NavigationStack`
