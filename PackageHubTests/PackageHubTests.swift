@@ -522,3 +522,106 @@ final class SettingsRenderTests: XCTestCase {
         XCTAssertNotNil(host.view)
     }
 }
+final class ReadmeMarkdownParserTests: XCTestCase {
+    func testParsesTwoColumnMarkdownTableAsSingleBlock() {
+        let text = """
+        ## 命令引用
+
+        | 旗帜 | 描述 |
+        | --- | --- |
+        | `-d`, `--device <id>` | 当多个设备连接时，目标锁定 Android 串口或 WDA 地址。 |
+        | `--json` | 在 stdout 上对每个命令和错误都输出严格的 JSON。 |
+
+        普通段落。
+        """
+        let blocks = ReadmeMarkdownParser.parse(text)
+        guard blocks.count == 3 else {
+            return XCTFail("应解析为标题、表格、段落三个块，实际：\(blocks.count)")
+        }
+        if case .heading(let title, let level) = blocks[0] {
+            XCTAssertEqual(title, "命令引用")
+            XCTAssertEqual(level, 2)
+        } else {
+            XCTFail("第一个块应是标题")
+        }
+        guard case .table(let header, let rows, let alignments) = blocks[1] else {
+            return XCTFail("第二个块应是表格")
+        }
+        XCTAssertEqual(header, ["旗帜", "描述"])
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[0][0], "`-d`, `--device <id>`")
+        XCTAssertEqual(rows[0][1], "当多个设备连接时，目标锁定 Android 串口或 WDA 地址。")
+        XCTAssertEqual(alignments, [.leading, .leading])
+        if case .paragraph(let content) = blocks[2] {
+            XCTAssertEqual(content, "普通段落。")
+        } else {
+            XCTFail("第三个块应是段落")
+        }
+    }
+
+    func testParsesAlignmentAndEscapedPipesInFourColumnTable() {
+        let text = """
+        | Metric | TypeScript | Rust | Blood |
+        | :--- | ---: | :---: | --- |
+        | 启动耗时 | 13.24 ms | 1.76 ms | 1.17 ms |
+        | 备注 `a \\| b` | x | y | z |
+        """
+        let blocks = ReadmeMarkdownParser.parse(text)
+        guard blocks.count == 1, case .table(let header, let rows, let alignments) = blocks[0] else {
+            return XCTFail("应解析为一个四列表格")
+        }
+        XCTAssertEqual(header, ["Metric", "TypeScript", "Rust", "Blood"])
+        XCTAssertEqual(alignments, [.leading, .trailing, .center, .leading])
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[0][3], "1.17 ms")
+        XCTAssertEqual(rows[1][0], "备注 `a | b`")
+    }
+
+    @MainActor
+    func testTableRenderingDoesNotCrash() {
+        let text = """
+        | 旗帜 | 描述 |
+        | --- | --- |
+        | `-d` | 锁定设备 |
+        """
+        let view = MarkdownReadmeView(text: text, owner: "lusor-ai", repoName: "blood-phone")
+            .environmentObject(AuthManager())
+        let host = UIHostingController(rootView: view)
+        host.loadViewIfNeeded()
+        host.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        host.view.layoutIfNeeded()
+        XCTAssertNotNil(host.view)
+    }
+
+    func testPreviewStripsTablePipes() {
+        let preview = ReadmePreviewFormatter.plainText(from: "| Flag | Desc |\n| --- | --- |\n| `-d` | 设备 |")
+        XCTAssertFalse(preview.contains("---"))
+        XCTAssertTrue(preview.contains("Flag · Desc"))
+    }
+}
+
+final class ReadmeTranslationProtectionTests: XCTestCase {
+    func testRestoresNestedLinkedBadgesAndHTMLImagesInReverseOrder() {
+        let original = """
+        <img src="https://example.com/banner.png" alt="Banner">
+
+        [![Support Refract on Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?logo=ko-fi)](https://ko-fi.com/mixid_mbb)
+
+        <img src="img/local.png" alt="Local">
+        """
+        let (protected, replacements) = ReadmeTranslationService.protectStructure(in: original)
+        XCTAssertFalse(protected.contains("shields.io"))
+        XCTAssertFalse(protected.contains("example.com"))
+        XCTAssertFalse(protected.contains("<img"))
+        let restored = ReadmeTranslationService.restoreStructure(protected, replacements: replacements)
+        XCTAssertEqual(restored, original)
+    }
+
+    func testRestoresWhenTranslationKeepsTokens() {
+        let original = "[![Badge](https://img.shields.io/badge/a-b?logo=x)](https://example.com/link)"
+        let (protected, replacements) = ReadmeTranslationService.protectStructure(in: original)
+        let translated = "翻译占位：" + protected
+        let restored = ReadmeTranslationService.restoreStructure(translated, replacements: replacements)
+        XCTAssertEqual(restored, "翻译占位：" + original)
+    }
+}

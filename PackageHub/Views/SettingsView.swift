@@ -914,14 +914,23 @@ private struct SettingsDeveloperLogPage: View {
 
 private struct SettingsRedirectLinkPage: View {
     @EnvironmentObject var settings: AppSettings
+    @Environment(\.scenePhase) private var scenePhase
     @State private var shareItem: ShareSheetItem?
     @State private var message: String?
+    @State private var installedVersion: String? = RedirectLinkPreferences.installedVersion
+
+    private var installedText: String {
+        if let version = installedVersion, !version.isEmpty {
+            return "已检测到安装 · v\(version)"
+        }
+        return installedVersion != nil ? "已检测到安装" : "未检测到安装"
+    }
 
     var body: some View {
         SettingsPageScaffold(title: "定向链接") {
             settingsCard(
                 "GitHub 链接跳转",
-                footer: "开启后，安装并生效的 PackageHubRedirect 插件会把任意 App 里点击的 github.com/<owner>/<repo> 链接转到 PackageHub 对应项目页。QQ、微信可直接点；备忘录等系统页面单击不跳时可长按链接再选择打开。修改开关会同步写入共享配置，需插件 0.2.2 及以上版本。"
+                footer: "开启后，安装并生效的 PackageHubRedirect 插件会把任意 App 里点击的 github.com/<owner>/<repo> 链接转到 PackageHub 对应项目页。QQ、微信可直接点；备忘录等系统页面单击不跳时可长按链接再选择打开。修改开关会同步写入共享配置，需插件 0.2.3 及以上版本。"
             ) {
                 toggleRow(
                     icon: "link",
@@ -945,16 +954,28 @@ private struct SettingsRedirectLinkPage: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 11)
                 rowDivider()
+                HStack(spacing: 11) {
+                    iconTitle("puzzlepiece.extension", "插件安装检测")
+                    Spacer()
+                    Text(installedText)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(installedVersion != nil ? .green : .orange)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                rowDivider()
                 statusRow(
-                    icon: "exclamationmark.triangle",
-                    text: "需要安装 PackageHubRedirect 插件才会生效；未安装插件时开关只保存设置，不会影响系统。",
-                    color: .secondary
+                    icon: installedVersion != nil ? "checkmark.seal.fill" : "exclamationmark.triangle",
+                    text: installedVersion != nil
+                        ? "已检测到安装 PackageHubRedirect 插件。"
+                        : "未检测到安装 PackageHubRedirect 插件（需 0.2.3 及以上版本）。请安装下方插件包，装好后回到本页会自动刷新检测结果。",
+                    color: installedVersion != nil ? .green : .orange
                 )
             }
 
             settingsCard(
                 "插件安装包",
-                footer: "点对应版本后会弹出系统分享面板，选择 Sileo 或 Filza 安装。安装完成后注销或重启相关 App 生效。Dopamine RootHide 选 arm64e 版；无根越狱选 arm64 版。"
+                footer: "点对应版本后会弹出系统分享面板，选择 Sileo 或 Filza 安装。安装完成后回到本页会自动显示「已检测到安装」；相关 App 可能需要重新启动才生效。Dopamine RootHide 选 arm64e 版；无根越狱选 arm64 版。"
             ) {
                 ForEach(Array(RedirectPluginPackageKind.allCases.enumerated()), id: \.element.id) { index, kind in
                     if index > 0 { rowDivider() }
@@ -982,6 +1003,14 @@ private struct SettingsRedirectLinkPage: View {
         }
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
+        }
+        .onAppear {
+            installedVersion = RedirectLinkPreferences.installedVersion
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                installedVersion = RedirectLinkPreferences.installedVersion
+            }
         }
     }
 }

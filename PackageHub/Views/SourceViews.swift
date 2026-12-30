@@ -678,7 +678,7 @@ struct SourceDetailView: View {
                     Button {
                         showEditor = true
                     } label: {
-                        Label("编辑源名称、简介与图片", systemImage: "pencil.and.scribble")
+                        Label("编辑源名称、简介与图片", systemImage: "pencil")
                     }
                     .disabled(uploading || deleting)
                     .sheet(isPresented: $showEditor) {

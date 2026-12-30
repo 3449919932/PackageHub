@@ -123,6 +123,7 @@ struct Release: Codable, Identifiable, Equatable, Hashable {
     let id: Int64
     let tagName: String
     let name: String?
+    let body: String?
     let draft: Bool
     let prerelease: Bool
     let createdAt: Date

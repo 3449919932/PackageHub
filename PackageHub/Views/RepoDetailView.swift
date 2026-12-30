@@ -39,9 +39,6 @@ struct RepoDetailView: View {
     @State private var releases: [Release] = []
     @State private var loading = false
     @State private var errorMessage: String?
-    @State private var showOldReleases = false
-    @State private var showOtherAssets = false
-    @State private var assetToDelete: ReleaseAsset?
     @State private var activeSheet: RepoDetailSheet?
 
     @State private var editedDescription: String?
@@ -67,11 +64,6 @@ struct RepoDetailView: View {
 
     private var displayDescription: String? {
         editedDescription ?? repo.description
-    }
-
-    private var visibleReleases: [Release] {
-        if showOldReleases || releases.count <= 3 { return releases }
-        return Array(releases.prefix(3))
     }
 
     var body: some View {
@@ -154,28 +146,6 @@ struct RepoDetailView: View {
                 Text("只修改项目名，不改变可见性和其他设置。重命名后会自动返回项目列表；GitHub 通常会保留旧地址重定向。")
             }
             .confirmationDialog(
-                "删除 GitHub 上的这个资产？",
-                isPresented: Binding(
-                    get: { assetToDelete != nil },
-                    set: { if !$0 { assetToDelete = nil } }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button("删除资产", role: .destructive) {
-                    if let a = assetToDelete {
-                        assetToDelete = nil
-                        authenticateForDangerousAction(reason: "验证身份以永久删除 GitHub Release 资产 \(a.name)") {
-                            await deleteAsset(a)
-                        }
-                    } else {
-                        assetToDelete = nil
-                    }
-                }
-                Button("取消", role: .cancel) { assetToDelete = nil }
-            } message: {
-                Text(assetToDelete?.name ?? "")
-            }
-            .confirmationDialog(
                 "永久删除整个项目？",
                 isPresented: $showDeleteRepoConfirm,
                 titleVisibility: .visible
@@ -246,10 +216,6 @@ struct RepoDetailView: View {
                 }
             }
             releaseSections
-            Section {
-                Toggle("显示其他类型资产（非 deb/ipa）", isOn: $showOtherAssets)
-                    .font(.footnote)
-            }
         }
     }
 
@@ -400,74 +366,22 @@ struct RepoDetailView: View {
                 HStack { Spacer(); ProgressView(); Spacer() }
             }
         } else if releases.isEmpty {
-            Section {
+            Section(header: Text("Release")) {
                 Text("没有 Release").foregroundColor(.secondary)
             }
-        }
-        ForEach(visibleReleases) { release in
-            releaseSection(release)
-        }
-        if releases.count > 3 {
-            Section {
-                Button(showOldReleases ? "收起旧版本" : "显示更早的 \(releases.count - 3) 个版本") {
-                    showOldReleases.toggle()
+        } else {
+            Section(header: Text("Release 版本")) {
+                ForEach(releases) { release in
+                    NavigationLink(destination: ManagedReleaseDetailView(
+                        repo: repo,
+                        release: release,
+                        onChanged: { Task { await loadReleases(force: true) } }
+                    )) {
+                        ReleaseVersionRow(release: release)
+                    }
                 }
             }
         }
-    }
-
-    private func releaseSection(_ release: Release) -> some View {
-        let assets = release.assets.filter { showOtherAssets || $0.packageType != .other }
-        return Section(header: releaseHeader(release)) {
-            if assets.isEmpty {
-                Text("没有 deb / ipa 资产")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            }
-            ForEach(assets) { asset in
-                AssetRowView(
-                    asset: asset,
-                    repo: repo,
-                    release: release,
-                    onShare: { url in activeSheet = .share(url) },
-                    onDeleteAsset: { target in assetToDelete = target }
-                )
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func sheetContent(_ item: RepoDetailSheet) -> some View {
-        switch item {
-        case .share(let url):
-            ShareSheet(items: [url])
-        case .newRelease:
-            NewReleaseSheet(repo: repo, onPublished: {
-                manageStatus = "Release 已发布"
-                Task { await loadReleases(force: true) }
-            })
-        case .sourceZip:
-            SourceZipUploadSheet(repo: repo, onFinished: {
-                manageStatus = "源码上传流程已开始/完成"
-            })
-        case .editReadme:
-            EditReadmeSheet(repo: repo, onSaved: {
-                manageStatus = "README 已更新"
-                onUpdated?()
-            })
-        }
-    }
-
-    private func releaseHeader(_ release: Release) -> some View {
-        let date = release.publishedAt ?? release.createdAt
-        return HStack(spacing: 6) {
-            Text(release.tagName).font(.headline)
-            if release.prerelease { Badge(text: "预发布", color: .orange) }
-            if release.draft { Badge(text: "草稿", color: .gray) }
-            Spacer()
-            Text(Fmt.day(date)).font(.caption).foregroundColor(.secondary)
-        }
-        .textCase(nil)
     }
 
     private func loadReleases(force: Bool) async {
@@ -528,19 +442,6 @@ struct RepoDetailView: View {
             } else if let message = message {
                 manageError = message
             }
-        }
-    }
-
-    private func deleteAsset(_ asset: ReleaseAsset) async {
-        guard let token = auth.token else { return }
-        do {
-            try await GitHubAPI(token: token).deleteAsset(owner: repo.ownerName, repo: repo.name, assetId: asset.id)
-            LogStore.shared.info("已删除 GitHub 资产: \(asset.name)")
-            await loadReleases(force: true)
-        } catch APIError.unauthorized {
-            auth.handleUnauthorized()
-        } catch {
-            errorMessage = "删除失败: \(error.localizedDescription)"
         }
     }
 
@@ -657,6 +558,166 @@ struct RepoDetailView: View {
                 deletingRepo = false
                 manageError = "删除项目失败：" + repoManageErrorText(error)
             }
+        }
+    }
+}
+
+/// 自己仓库里的某个 Release 版本：点进二级页再显示附件，避免项目首页被大量文件撑长。
+struct ManagedReleaseDetailView: View {
+    let repo: Repo
+    let release: Release
+    var onChanged: (() -> Void)? = nil
+
+    @EnvironmentObject var auth: AuthManager
+    @EnvironmentObject var settings: AppSettings
+    @State private var assets: [ReleaseAsset]
+    @State private var showOtherAssets = false
+    @State private var shareItem: ShareSheetItem?
+    @State private var assetToDelete: ReleaseAsset?
+    @State private var errorMessage: String?
+
+    init(repo: Repo, release: Release, onChanged: (() -> Void)? = nil) {
+        self.repo = repo
+        self.release = release
+        self.onChanged = onChanged
+        _assets = State(initialValue: release.assets)
+    }
+
+    private var visibleAssets: [ReleaseAsset] {
+        assets.filter { showOtherAssets || $0.packageType != .other }
+    }
+
+    private var notes: String {
+        (release.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        List {
+            Section {
+                HStack(alignment: .top, spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(GlassTheme.accent.opacity(0.12))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "tag.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(GlassTheme.accent)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text(release.tagName)
+                                .font(.headline)
+                                .lineLimit(2)
+                            if release.prerelease { Badge(text: "预发布", color: .orange) }
+                            if release.draft { Badge(text: "草稿", color: .gray) }
+                        }
+                        if let name = release.name, !name.isEmpty, name != release.tagName {
+                            Text(name)
+                                .font(.subheadline)
+                                .foregroundColor(.primary)
+                        }
+                        Text(Fmt.dateTime(release.publishedAt ?? release.createdAt))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+
+            if !notes.isEmpty {
+                Section(header: Text("更新说明")) {
+                    MarkdownReadmeView(text: notes, owner: repo.ownerName, repoName: repo.name)
+                        .padding(.vertical, 4)
+                }
+            }
+
+            Section(header: Text("附件（\(visibleAssets.count)）")) {
+                Toggle("显示其他类型资产（非 deb/ipa）", isOn: $showOtherAssets)
+                    .font(.footnote)
+                if visibleAssets.isEmpty {
+                    Text(assets.isEmpty ? "这个版本没有附件" : "没有 deb / ipa 资产")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+                ForEach(visibleAssets) { asset in
+                    AssetRowView(
+                        asset: asset,
+                        repo: repo,
+                        release: release,
+                        onShare: { url in shareItem = ShareSheetItem(url: url) },
+                        onDeleteAsset: { target in assetToDelete = target }
+                    )
+                }
+            }
+
+            if let errorMessage = errorMessage {
+                Section {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundColor(.red)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(release.tagName)
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $shareItem) { item in
+            ShareSheet(items: [item.url])
+        }
+        .confirmationDialog(
+            "删除 GitHub 上的这个资产？",
+            isPresented: Binding(
+                get: { assetToDelete != nil },
+                set: { if !$0 { assetToDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除资产", role: .destructive) {
+                if let asset = assetToDelete {
+                    assetToDelete = nil
+                    requestDelete(asset)
+                } else {
+                    assetToDelete = nil
+                }
+            }
+            Button("取消", role: .cancel) { assetToDelete = nil }
+        } message: {
+            Text("会永久删除 GitHub 上 \(assetToDelete?.name ?? "")，不能恢复。")
+        }
+    }
+
+    private func requestDelete(_ asset: ReleaseAsset) {
+        guard settings.dangerousActionAuthEnabled else {
+            Task { await performDelete(asset) }
+            return
+        }
+        guard AppLockAuth.canAuthenticate() else {
+            errorMessage = "删除 Release 资产需要先验证设备锁屏密码 / Face ID，但当前设备未设置锁屏密码，已取消操作。"
+            return
+        }
+        Task { @MainActor in
+            let (success, message) = await AppLockAuth.authenticateAsync(reason: "验证身份以永久删除 GitHub Release 资产 \(asset.name)")
+            if success {
+                await performDelete(asset)
+            } else if let message = message {
+                errorMessage = message
+            }
+        }
+    }
+
+    private func performDelete(_ asset: ReleaseAsset) async {
+        guard let token = auth.token else { return }
+        errorMessage = nil
+        do {
+            try await GitHubAPI(token: token).deleteAsset(owner: repo.ownerName, repo: repo.name, assetId: asset.id)
+            await MainActor.run {
+                assets.removeAll { $0.id == asset.id }
+                onChanged?()
+            }
+            LogStore.shared.info("已删除 GitHub 资产: \(asset.name)")
+        } catch APIError.unauthorized {
+            auth.handleUnauthorized()
+        } catch {
+            errorMessage = "删除失败：\(error.localizedDescription)"
         }
     }
 }
@@ -1619,6 +1680,7 @@ struct RepoReadmeSheet: View {
 // MARK: - README Markdown 渲染
 
 /// 把 README 转成适合列表卡片展示的纯文本摘要。
+/// 把 README 转成适合列表卡片展示的纯文本摘要。
 enum ReadmePreviewFormatter {
     static func plainText(from raw: String, limit: Int = 320) -> String {
         var s = raw
@@ -1626,13 +1688,15 @@ enum ReadmePreviewFormatter {
         s = s.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
         s = s.replacingOccurrences(of: #"!\[[^\]]*\]\([^)]+\)"#, with: " ", options: .regularExpression)
         s = s.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"(?m)^\s{0,3}#{1,6}\s*"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?m)^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?m)^\s*#{1,6}\s*"#, with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: #"(?m)^\s*[-*+]\s+"#, with: "• ", options: .regularExpression)
         s = s.replacingOccurrences(of: #"(?m)^\s*>\s?"#, with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: #"(?m)^\s*([-*_])\1{2,}\s*$"#, with: " ", options: .regularExpression)
         s = s.replacingOccurrences(of: #"[`*_~]"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\s*\|\s*"#, with: " · ", options: .regularExpression)
         s = s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-        s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        s = s.trimmingCharacters(in: CharacterSet(charactersIn: " ·"))
         if s.count > limit { s = String(s.prefix(limit)) + "…" }
         return s
     }
@@ -1792,25 +1856,443 @@ struct ReadmeDocumentView: View {
     }
 }
 
+// MARK: - README Markdown 解析
+
+enum ReadmeTableAlignment: Equatable {
+    case leading
+    case center
+    case trailing
+}
+
+enum ReadmeMarkdownBlock {
+    case heading(String, Int)
+    case paragraph(String)
+    case code(String)
+    case bullet(Int, String)
+    case numbered(String, String)
+    case quote([String])
+    case table(header: [String], rows: [[String]], alignments: [ReadmeTableAlignment])
+    case image(String, String)
+    case divider
+}
+
+enum ReadmeMarkdownParser {
+    static func parse(_ raw: String) -> [ReadmeMarkdownBlock] {
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = preprocessMarkdown(normalized).components(separatedBy: "\n")
+        var result: [ReadmeMarkdownBlock] = []
+        var paragraph: [String] = []
+        var quoteLines: [String] = []
+        var codeLines: [String] = []
+        var inCode = false
+
+        func flushParagraph() {
+            guard !paragraph.isEmpty else { return }
+            result.append(.paragraph(paragraph.joined(separator: " ")))
+            paragraph.removeAll()
+        }
+        func flushQuote() {
+            guard !quoteLines.isEmpty else { return }
+            result.append(.quote(quoteLines))
+            quoteLines.removeAll()
+        }
+        func flushCode() {
+            guard !codeLines.isEmpty || inCode else { return }
+            let code = codeLines.joined(separator: "\n")
+            if !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                result.append(.code(code))
+            }
+            codeLines.removeAll()
+        }
+
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if !inCode, let table = parseTable(lines: lines, start: index) {
+                flushParagraph()
+                flushQuote()
+                result.append(table.block)
+                index = table.nextIndex
+                continue
+            }
+            index += 1
+
+            if trimmed.hasPrefix("```") {
+                if inCode {
+                    inCode = false
+                    flushCode()
+                } else {
+                    flushParagraph()
+                    flushQuote()
+                    inCode = true
+                    codeLines.removeAll()
+                }
+                continue
+            }
+            if inCode {
+                codeLines.append(line)
+                continue
+            }
+            if trimmed.isEmpty {
+                flushParagraph()
+                flushQuote()
+                continue
+            }
+            if trimmed.hasPrefix("#") {
+                let hashes = trimmed.prefix(while: { $0 == "#" })
+                if hashes.count >= 1 && hashes.count <= 6 {
+                    let content = trimmed.dropFirst(hashes.count).trimmingCharacters(in: .whitespaces)
+                    if !content.isEmpty {
+                        flushParagraph()
+                        flushQuote()
+                        result.append(.heading(content, hashes.count))
+                        continue
+                    }
+                }
+            }
+            if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+                flushParagraph()
+                flushQuote()
+                result.append(.divider)
+                continue
+            }
+            if trimmed.hasPrefix(">") {
+                flushParagraph()
+                let content = trimmed.dropFirst().trimmingCharacters(in: .whitespaces)
+                quoteLines.append(content)
+                continue
+            }
+            if let item = bulletContent(trimmed) {
+                flushParagraph()
+                flushQuote()
+                let leading = line.prefix(while: { $0 == " " || $0 == "\t" }).count
+                result.append(.bullet(min(leading / 2, 3), item))
+                continue
+            }
+            if let (number, item) = numberedContent(trimmed) {
+                flushParagraph()
+                flushQuote()
+                result.append(.numbered(number, item))
+                continue
+            }
+            if let image = imageLine(trimmed) {
+                flushParagraph()
+                flushQuote()
+                result.append(.image(image.alt, image.path))
+                continue
+            }
+            if let src = htmlImageSource(trimmed) {
+                flushParagraph()
+                flushQuote()
+                result.append(.image("", src))
+                continue
+            }
+            flushQuote()
+            paragraph.append(trimmed)
+        }
+        flushParagraph()
+        flushQuote()
+        if inCode { flushCode() }
+        return result
+    }
+
+    // MARK: 表格
+
+    private static func parseTable(lines: [String], start: Int) -> (block: ReadmeMarkdownBlock, nextIndex: Int)? {
+        guard start + 1 < lines.count else { return nil }
+        let headerLine = lines[start].trimmingCharacters(in: .whitespaces)
+        let delimiterLine = lines[start + 1].trimmingCharacters(in: .whitespaces)
+        guard headerLine.contains("|"), delimiterLine.contains("|") || delimiterLine.contains("-") else { return nil }
+        let headerCells = splitTableRow(headerLine)
+        let delimiterCells = splitTableRow(delimiterLine)
+        guard !headerCells.isEmpty, delimiterCells.count == headerCells.count,
+              delimiterCells.allSatisfy({ isTableDelimiter($0) }) else { return nil }
+        let alignments = delimiterCells.map(tableAlignment(_:))
+        var rows: [[String]] = []
+        var index = start + 2
+        while index < lines.count {
+            let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || !trimmed.contains("|") { break }
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("#") { break }
+            var cells = splitTableRow(trimmed)
+            guard !cells.isEmpty else { break }
+            if cells.count < headerCells.count {
+                cells.append(contentsOf: Array(repeating: "", count: headerCells.count - cells.count))
+            } else if cells.count > headerCells.count {
+                cells = Array(cells.prefix(headerCells.count))
+            }
+            rows.append(cells)
+            index += 1
+        }
+        return (.table(header: headerCells, rows: rows, alignments: alignments), index)
+    }
+
+    private static func splitTableRow(_ line: String) -> [String] {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        var cells: [String] = []
+        var current = ""
+        var inCode = false
+        var escaped = false
+        for ch in trimmed {
+            if escaped {
+                current.append(ch)
+                escaped = false
+                continue
+            }
+            if ch == "\\" {
+                escaped = true
+                continue
+            }
+            if ch == "`" {
+                inCode.toggle()
+                current.append(ch)
+                continue
+            }
+            if ch == "|" && !inCode {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+                continue
+            }
+            current.append(ch)
+        }
+        if escaped { current.append("\\") }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        if trimmed.hasPrefix("|"), let first = cells.first, first.isEmpty {
+            cells.removeFirst()
+        }
+        if trimmed.hasSuffix("|"), let last = cells.last, last.isEmpty {
+            cells.removeLast()
+        }
+        return cells
+    }
+
+    private static func isTableDelimiter(_ raw: String) -> Bool {
+        let cell = raw.trimmingCharacters(in: .whitespaces)
+        guard !cell.isEmpty else { return false }
+        var dashCount = 0
+        for ch in cell {
+            if ch == "-" {
+                dashCount += 1
+            } else if ch != ":" {
+                return false
+            }
+        }
+        return dashCount >= 3
+    }
+
+    private static func tableAlignment(_ raw: String) -> ReadmeTableAlignment {
+        let cell = raw.trimmingCharacters(in: .whitespaces)
+        let left = cell.hasPrefix(":")
+        let right = cell.hasSuffix(":")
+        if left && right { return .center }
+        if right { return .trailing }
+        return .leading
+    }
+
+    // MARK: 行内块
+
+    private static func bulletContent(_ line: String) -> String? {
+        for prefix in ["- ", "* ", "+ "] {
+            if line.hasPrefix(prefix) {
+                let content = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+                return content.isEmpty ? nil : content
+            }
+        }
+        return nil
+    }
+
+    private static func numberedContent(_ line: String) -> (String, String)? {
+        var digits = ""
+        var idx = line.startIndex
+        while idx < line.endIndex, line[idx].isNumber {
+            digits.append(line[idx])
+            idx = line.index(after: idx)
+        }
+        guard !digits.isEmpty, idx < line.endIndex else { return nil }
+        let marker = line[idx]
+        guard marker == "." || marker == ")" else { return nil }
+        let after = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
+        guard !after.isEmpty else { return nil }
+        return (digits, after)
+    }
+
+    private static func imageLine(_ line: String) -> (alt: String, path: String)? {
+        guard line.hasPrefix("!["), let sep = line.range(of: "](") else { return nil }
+        let alt = String(line[line.index(line.startIndex, offsetBy: 2)..<sep.lowerBound])
+        let rest = line[sep.upperBound...]
+        guard let close = rest.firstIndex(of: ")") else { return nil }
+        var path = String(rest[..<close]).trimmingCharacters(in: .whitespaces)
+        if let space = path.firstIndex(of: " ") { path = String(path[..<space]) }
+        guard !path.isEmpty else { return nil }
+        return (alt, path)
+    }
+
+    private static func htmlImageSource(_ line: String) -> String? {
+        let lower = line.lowercased()
+        guard lower.contains("<img") else { return nil }
+        for quote in ["\"", "'"] {
+            let token = "src=" + quote
+            guard let range = line.range(of: token, options: [.caseInsensitive]) else { continue }
+            let rest = line[range.upperBound...]
+            if let end = rest.firstIndex(of: Character(quote)) {
+                let src = String(rest[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !src.isEmpty { return src }
+            }
+        }
+        return nil
+    }
+
+    // MARK: 预处理
+
+    private static func preprocessMarkdown(_ raw: String) -> String {
+        var s = raw
+        var codeReplacements: [String] = []
+
+        // 0) 先保护代码块与行内代码，避免下面的 HTML/图片预处理破坏代码内容（例如 `--device <id>`）。
+        func protectCode(pattern: String) {
+            s = replacingMatches(in: s, pattern: pattern) { caps in
+                guard let original = caps.first else { return "" }
+                let token = "ZXQMD\(codeReplacements.count)QXZ"
+                codeReplacements.append(original)
+                return token
+            }
+        }
+        protectCode(pattern: "```[\\s\\S]*?```")
+        protectCode(pattern: "`[^`\\n]+`")
+
+        // 1) 链接徽章 [![alt](img)](link) -> 直接保留图片
+        s = replacingMatches(in: s, pattern: #"\[(!\[[^\]]*\]\([^)]+\))\]\([^)]+\)"#) { caps in
+            caps.count > 1 ? caps[1] : caps[0]
+        }
+
+        // 2) 把行内 Markdown 图片拆成独立图片块，保证徽章/段落里的图片也能显示
+        s = replacingMatches(in: s, pattern: #"!\[[^\]]*\]\([^)]+\)"#) { caps in
+            "\n" + caps[0] + "\n"
+        }
+
+        // 3) HTML <img src="..."> -> Markdown 图片
+        s = replacingMatches(in: s, pattern: #"(?i)<img\b[^>]*>"#) { caps in
+            let tag = caps[0]
+            guard let src = attributeValue("src", in: tag), !src.isEmpty else { return "" }
+            let alt = attributeValue("alt", in: tag) ?? ""
+            return "\n![\(alt)](\(src))\n"
+        }
+
+        // 4) HTML 链接 -> Markdown 链接
+        s = replacingMatches(in: s, pattern: #"(?is)<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"#) { caps in
+            guard caps.count > 2 else { return caps[0] }
+            let href = caps[1]
+            let label = strippingHTMLTags(caps[2]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !label.isEmpty else { return "" }
+            return "[\(label)](\(href))"
+        }
+        // 4b) HTML 链接包裹的图片同样直接展开为图片块（不套外链）
+        s = replacingMatches(in: s, pattern: #"\[(!\[[^\]]*\]\([^)]+\))\]\([^)]+\)"#) { caps in
+            caps.count > 1 ? caps[1] : caps[0]
+        }
+
+        // 5) HTML 标题
+        s = replacingMatches(in: s, pattern: #"(?is)<h([1-6])[^>]*>(.*?)</h\1>"#) { caps in
+            guard caps.count > 2, let level = Int(caps[1]) else { return caps[0] }
+            let title = strippingHTMLTags(caps[2]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return "\n" + String(repeating: "#", count: level) + " " + title + "\n"
+        }
+
+        // 6) HTML 块/列表/换行 -> Markdown 段落与列表
+        s = s.replacingOccurrences(of: #"(?i)<li\b[^>]*>"#, with: "\n- ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)</?(p|div|tr|table|ul|ol|li|blockquote)\b[^>]*>"#, with: "\n", options: .regularExpression)
+
+        // 7) 常见行内 HTML 样式 -> Markdown
+        s = s.replacingOccurrences(of: #"(?i)<(strong|b)\b[^>]*>"#, with: "**", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)</(strong|b)>"#, with: "**", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)<(em|i)\b[^>]*>"#, with: "*", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)</(em|i)>"#, with: "*", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)<code\b[^>]*>"#, with: "`", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)</code>"#, with: "`", options: .regularExpression)
+
+        // 8) 去掉剩余 HTML 标签并还原常见实体
+        s = s.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+        s = decodeHTMLEntities(s)
+
+        // 9) 压缩过多空行
+        s = s.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+
+        // 10) 还原代码块与行内代码
+        for (index, original) in codeReplacements.enumerated().reversed() {
+            s = s.replacingOccurrences(of: "ZXQMD\(index)QXZ", with: original)
+        }
+        return s
+    }
+
+    private static func replacingMatches(
+        in text: String,
+        pattern: String,
+        options: NSRegularExpression.Options = [],
+        transform: ([String]) -> String
+    ) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return text }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return text }
+        var result = text
+        for match in matches.reversed() {
+            var captures: [String] = []
+            for index in 0..<match.numberOfRanges {
+                let range = match.range(at: index)
+                captures.append(range.location == NSNotFound ? "" : ns.substring(with: range))
+            }
+            result = (result as NSString).replacingCharacters(in: match.range, with: transform(captures))
+        }
+        return result
+    }
+
+    private static func attributeValue(_ name: String, in tag: String) -> String? {
+        let pattern = "\(name)\\s*=\\s*[\"']([^\"']*)[\"']"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let ns = tag as NSString
+        guard let match = regex.firstMatch(in: tag, range: NSRange(location: 0, length: ns.length)), match.numberOfRanges > 1 else {
+            return nil
+        }
+        return ns.substring(with: match.range(at: 1))
+    }
+
+    private static func strippingHTMLTags(_ text: String) -> String {
+        text.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+
+    private static func decodeHTMLEntities(_ text: String) -> String {
+        var result = text
+        let map = [
+            "&nbsp;": " ",
+            "&quot;": "\"",
+            "&#39;": "'",
+            "&apos;": "'",
+            "&lt;": "<",
+            "&gt;": ">",
+            "&amp;": "&"
+        ]
+        for (key, value) in map {
+            result = result.replacingOccurrences(of: key, with: value)
+        }
+        return result
+    }
+}
+
 struct MarkdownReadmeView: View {
     let text: String
     let owner: String
     let repoName: String
 
-    private enum Block {
-        case heading(String, Int)
-        case paragraph(String)
-        case code(String)
-        case bullet(Int, String)
-        case numbered(String, String)
-        case quote([String])
-        case image(String, String)
-        case divider
-    }
+    private typealias Block = ReadmeMarkdownBlock
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(parseBlocks(text).enumerated()), id: \.offset) { _, block in
+            ForEach(Array(ReadmeMarkdownParser.parse(text).enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
         }
@@ -1918,6 +2400,8 @@ struct MarkdownReadmeView: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(GlassTheme.accent.opacity(0.055))
             )
+        case .table(let header, let rows, let alignments):
+            readmeTable(header: header, rows: rows, alignments: alignments)
         case .image(let alt, let path):
             ReadmeImageView(alt: alt, path: path, owner: owner, repoName: repoName)
         case .divider:
@@ -1925,6 +2409,144 @@ struct MarkdownReadmeView: View {
                 .fill(GlassTheme.separatorColor.opacity(0.7))
                 .frame(height: 1)
                 .padding(.vertical, 2)
+        }
+    }
+
+    @ViewBuilder
+    private func readmeTable(header: [String], rows: [[String]], alignments: [ReadmeTableAlignment]) -> some View {
+        if header.count <= 2 {
+            twoColumnTable(header: header, rows: rows)
+        } else {
+            gridTable(header: header, rows: rows, alignments: alignments)
+        }
+    }
+
+    /// 两列表格按「每行一张卡片」展示，窄屏下比横向挤成一团更易读。
+    private func twoColumnTable(header: [String], rows: [[String]]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Text(inlineMarkdown(header.first ?? ""))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.secondary)
+                Spacer(minLength: 6)
+                Text(inlineMarkdown(header.count > 1 ? header[1] : ""))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 2)
+
+            if rows.isEmpty {
+                Text("表格暂无内容")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    VStack(alignment: .leading, spacing: 5) {
+                        if !(row.first ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
+                            Text(inlineMarkdown(row[0]))
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundColor(GlassTheme.accent)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if row.count > 1 {
+                            Text(inlineMarkdown(row[1]))
+                                .font(.system(size: 14))
+                                .lineSpacing(3.5)
+                                .foregroundColor(.primary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color(.secondarySystemBackground).opacity(0.72))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(GlassTheme.separatorColor.opacity(0.35), lineWidth: 0.5)
+                    )
+                }
+            }
+        }
+    }
+
+    /// 三列及以上表格使用可横向滑动的网格，保留表头、对齐方式和斑马纹。
+    private func gridTable(header: [String], rows: [[String]], alignments: [ReadmeTableAlignment]) -> some View {
+        let columnCount = max(header.count, rows.map { $0.count }.max() ?? 0, 1)
+        let columnWidth: CGFloat = 142
+        return ScrollView(.horizontal, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(0..<columnCount, id: \.self) { column in
+                        gridCell(
+                            column < header.count ? header[column] : "",
+                            alignment: alignment(at: column, in: alignments),
+                            isHeader: true
+                        )
+                        .frame(width: columnWidth)
+                    }
+                }
+                .background(GlassTheme.accent.opacity(0.09))
+
+                Divider().opacity(0.6)
+
+                ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(0..<columnCount, id: \.self) { column in
+                            gridCell(
+                                column < row.count ? row[column] : "",
+                                alignment: alignment(at: column, in: alignments),
+                                isHeader: false
+                            )
+                            .frame(width: columnWidth)
+                        }
+                    }
+                    .background(rowIndex % 2 == 1 ? Color(.secondarySystemBackground).opacity(0.45) : Color.clear)
+                    if rowIndex < rows.count - 1 {
+                        Divider().opacity(0.35)
+                    }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(GlassTheme.separatorColor.opacity(0.45), lineWidth: 0.5)
+            )
+        }
+    }
+
+    private func gridCell(_ content: String, alignment: ReadmeTableAlignment, isHeader: Bool) -> some View {
+        Text(inlineMarkdown(content))
+            .font(.system(size: 12.5, weight: isHeader ? .semibold : .regular))
+            .foregroundColor(.primary)
+            .multilineTextAlignment(textAlignment(alignment))
+            .lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: frameAlignment(alignment))
+    }
+
+    private func alignment(at column: Int, in alignments: [ReadmeTableAlignment]) -> ReadmeTableAlignment {
+        column < alignments.count ? alignments[column] : .leading
+    }
+
+    private func frameAlignment(_ alignment: ReadmeTableAlignment) -> Alignment {
+        switch alignment {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
+
+    private func textAlignment(_ alignment: ReadmeTableAlignment) -> TextAlignment {
+        switch alignment {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
         }
     }
 
@@ -1941,286 +2563,25 @@ struct MarkdownReadmeView: View {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: raw, options: options)) ?? AttributedString(raw)
     }
+}
 
-    private func preprocessMarkdown(_ raw: String) -> String {
-        var s = raw
+// MARK: - README 图片加载
 
-        // 1) 链接徽章 [![alt](img)](link) -> 直接保留图片
-        s = replacingMatches(in: s, pattern: #"\[(!\[[^\]]*\]\([^)]+\))\]\([^)]+\)"#) { caps in
-            caps.count > 1 ? caps[1] : caps[0]
-        }
+private final class ReadmeImageMemoryCache {
+    static let shared = ReadmeImageMemoryCache()
+    private let cache = NSCache<NSString, UIImage>()
 
-        // 2) 把行内 Markdown 图片拆成独立图片块，保证徽章/段落里的图片也能显示
-        s = replacingMatches(in: s, pattern: #"!\[[^\]]*\]\([^)]+\)"#) { caps in
-            "\n" + caps[0] + "\n"
-        }
-
-        // 3) HTML <img src="..."> -> Markdown 图片
-        s = replacingMatches(in: s, pattern: #"(?i)<img\b[^>]*>"#) { caps in
-            let tag = caps[0]
-            guard let src = attributeValue("src", in: tag), !src.isEmpty else { return "" }
-            let alt = attributeValue("alt", in: tag) ?? ""
-            return "\n![\(alt)](\(src))\n"
-        }
-
-        // 4) HTML 链接 -> Markdown 链接
-        s = replacingMatches(in: s, pattern: #"(?is)<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"#) { caps in
-            guard caps.count > 2 else { return caps[0] }
-            let href = caps[1]
-            let label = strippingHTMLTags(caps[2]).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !label.isEmpty else { return "" }
-            return "[\(label)](\(href))"
-        }
-        // 4b) HTML 链接包裹的图片同样直接展开为图片块（不套外链）
-        s = replacingMatches(in: s, pattern: #"\[(!\[[^\]]*\]\([^)]+\))\]\([^)]+\)"#) { caps in
-            caps.count > 1 ? caps[1] : caps[0]
-        }
-
-        // 5) HTML 标题
-        s = replacingMatches(in: s, pattern: #"(?is)<h([1-6])[^>]*>(.*?)</h\1>"#) { caps in
-            guard caps.count > 2, let level = Int(caps[1]) else { return caps[0] }
-            let title = strippingHTMLTags(caps[2]).trimmingCharacters(in: .whitespacesAndNewlines)
-            return "\n" + String(repeating: "#", count: level) + " " + title + "\n"
-        }
-
-        // 6) HTML 块/列表/换行 -> Markdown 段落与列表
-        s = s.replacingOccurrences(of: #"(?i)<li\b[^>]*>"#, with: "\n- ", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"(?i)</?(p|div|tr|table|ul|ol|li|blockquote)\b[^>]*>"#, with: "\n", options: .regularExpression)
-
-        // 7) 常见行内 HTML 样式 -> Markdown
-        s = s.replacingOccurrences(of: #"(?i)<(strong|b)\b[^>]*>"#, with: "**", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"(?i)</(strong|b)>"#, with: "**", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"(?i)<(em|i)\b[^>]*>"#, with: "*", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"(?i)</(em|i)>"#, with: "*", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"(?i)<code\b[^>]*>"#, with: "`", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"(?i)</code>"#, with: "`", options: .regularExpression)
-
-        // 8) 去掉剩余 HTML 标签并还原常见实体
-        s = s.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
-        s = decodeHTMLEntities(s)
-
-        // 9) 压缩过多空行
-        s = s.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
-        return s
+    private init() {
+        cache.countLimit = 80
     }
 
-    private func replacingMatches(
-        in text: String,
-        pattern: String,
-        options: NSRegularExpression.Options = [],
-        transform: ([String]) -> String
-    ) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return text }
-        let ns = text as NSString
-        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return text }
-        var result = text
-        for match in matches.reversed() {
-            var captures: [String] = []
-            for index in 0..<match.numberOfRanges {
-                let range = match.range(at: index)
-                captures.append(range.location == NSNotFound ? "" : ns.substring(with: range))
-            }
-            result = (result as NSString).replacingCharacters(in: match.range, with: transform(captures))
-        }
-        return result
+    func image(for key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
     }
 
-    private func attributeValue(_ name: String, in tag: String) -> String? {
-        let pattern = "\(name)\\s*=\\s*[\"']([^\"']*)[\"']"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
-        let ns = tag as NSString
-        guard let match = regex.firstMatch(in: tag, range: NSRange(location: 0, length: ns.length)), match.numberOfRanges > 1 else {
-            return nil
-        }
-        return ns.substring(with: match.range(at: 1))
+    func store(_ image: UIImage, for key: String) {
+        cache.setObject(image, forKey: key as NSString)
     }
-
-    private func strippingHTMLTags(_ text: String) -> String {
-        text.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: "\n", with: " ")
-    }
-
-    private func decodeHTMLEntities(_ text: String) -> String {
-        var result = text
-        let map = [
-            "&nbsp;": " ",
-            "&quot;": "\"",
-            "&#39;": "'",
-            "&apos;": "'",
-            "&lt;": "<",
-            "&gt;": ">",
-            "&amp;": "&"
-        ]
-        for (key, value) in map {
-            result = result.replacingOccurrences(of: key, with: value)
-        }
-        return result
-    }
-
-    private func parseBlocks(_ raw: String) -> [Block] {
-        let normalized = raw
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-        let lines = preprocessMarkdown(normalized).components(separatedBy: "\n")
-        var result: [Block] = []
-        var paragraph: [String] = []
-        var quoteLines: [String] = []
-        var codeLines: [String] = []
-        var inCode = false
-
-        func flushParagraph() {
-            guard !paragraph.isEmpty else { return }
-            result.append(.paragraph(paragraph.joined(separator: " ")))
-            paragraph.removeAll()
-        }
-        func flushQuote() {
-            guard !quoteLines.isEmpty else { return }
-            result.append(.quote(quoteLines))
-            quoteLines.removeAll()
-        }
-        func flushCode() {
-            guard !codeLines.isEmpty || inCode else { return }
-            let code = codeLines.joined(separator: "\n")
-            if !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                result.append(.code(code))
-            }
-            codeLines.removeAll()
-        }
-
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") {
-                if inCode {
-                    inCode = false
-                    flushCode()
-                } else {
-                    flushParagraph()
-                    flushQuote()
-                    inCode = true
-                    codeLines.removeAll()
-                }
-                continue
-            }
-            if inCode {
-                codeLines.append(line)
-                continue
-            }
-            if trimmed.isEmpty {
-                flushParagraph()
-                flushQuote()
-                continue
-            }
-            if trimmed.hasPrefix("#") {
-                let hashes = trimmed.prefix(while: { $0 == "#" })
-                if hashes.count >= 1 && hashes.count <= 6 {
-                    let content = trimmed.dropFirst(hashes.count).trimmingCharacters(in: .whitespaces)
-                    if !content.isEmpty {
-                        flushParagraph()
-                        flushQuote()
-                        result.append(.heading(content, hashes.count))
-                        continue
-                    }
-                }
-            }
-            if trimmed == "---" || trimmed == "***" || trimmed == "___" {
-                flushParagraph()
-                flushQuote()
-                result.append(.divider)
-                continue
-            }
-            if trimmed.hasPrefix(">") {
-                flushParagraph()
-                let content = trimmed.dropFirst().trimmingCharacters(in: .whitespaces)
-                quoteLines.append(content)
-                continue
-            }
-            if let item = bulletContent(trimmed) {
-                flushParagraph()
-                flushQuote()
-                let leading = line.prefix(while: { $0 == " " || $0 == "\t" }).count
-                result.append(.bullet(min(leading / 2, 3), item))
-                continue
-            }
-            if let (number, item) = numberedContent(trimmed) {
-                flushParagraph()
-                flushQuote()
-                result.append(.numbered(number, item))
-                continue
-            }
-            if let image = imageLine(trimmed) {
-                flushParagraph()
-                flushQuote()
-                result.append(.image(image.alt, image.path))
-                continue
-            }
-            if let src = htmlImageSource(trimmed) {
-                flushParagraph()
-                flushQuote()
-                result.append(.image("", src))
-                continue
-            }
-            flushQuote()
-            paragraph.append(trimmed)
-        }
-        flushParagraph()
-        flushQuote()
-        if inCode { flushCode() }
-        return result
-    }
-
-    private func bulletContent(_ line: String) -> String? {
-        for prefix in ["- ", "* ", "+ "] {
-            if line.hasPrefix(prefix) {
-                let content = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
-                return content.isEmpty ? nil : content
-            }
-        }
-        return nil
-    }
-
-    private func numberedContent(_ line: String) -> (String, String)? {
-        var digits = ""
-        var idx = line.startIndex
-        while idx < line.endIndex, line[idx].isNumber {
-            digits.append(line[idx])
-            idx = line.index(after: idx)
-        }
-        guard !digits.isEmpty, idx < line.endIndex else { return nil }
-        let marker = line[idx]
-        guard marker == "." || marker == ")" else { return nil }
-        let after = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
-        guard !after.isEmpty else { return nil }
-        return (digits, after)
-    }
-
-    private func imageLine(_ line: String) -> (alt: String, path: String)? {
-        guard line.hasPrefix("!["), let sep = line.range(of: "](") else { return nil }
-        let alt = String(line[line.index(line.startIndex, offsetBy: 2)..<sep.lowerBound])
-        let rest = line[sep.upperBound...]
-        guard let close = rest.firstIndex(of: ")") else { return nil }
-        var path = String(rest[..<close]).trimmingCharacters(in: .whitespaces)
-        if let space = path.firstIndex(of: " ") { path = String(path[..<space]) }
-        guard !path.isEmpty else { return nil }
-        return (alt, path)
-    }
-
-    private func htmlImageSource(_ line: String) -> String? {
-        let lower = line.lowercased()
-        guard lower.contains("<img") else { return nil }
-        for quote in ["\"", "'"] {
-            let token = "src=" + quote
-            guard let range = line.range(of: token, options: [.caseInsensitive]) else { continue }
-            let rest = line[range.upperBound...]
-            if let end = rest.firstIndex(of: Character(quote)) {
-                let src = String(rest[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !src.isEmpty { return src }
-            }
-        }
-        return nil
-    }
-
 }
 
 struct ReadmeImageView: View {
@@ -2238,6 +2599,20 @@ struct ReadmeImageView: View {
         return lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("//")
     }
 
+    private var cacheKey: String {
+        "\(owner)/\(repoName)|\(path)"
+    }
+
+    private static let imageSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 18
+        config.timeoutIntervalForResource = 30
+        return URLSession(configuration: config)
+    }()
+
+    private static let browserUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.1 Mobile/15E148 Safari/604.1"
+
     var body: some View {
         Group {
             if let image = loadedImage {
@@ -2246,9 +2621,9 @@ struct ReadmeImageView: View {
                 HStack(spacing: 7) {
                     Image(systemName: "photo")
                         .font(.caption)
-                    Text(alt.isEmpty ? "图片未能加载" : "图片未能加载：\(alt)")
+                    Text("图片未能加载")
                         .font(.caption)
-                        .lineLimit(2)
+                        .lineLimit(1)
                     Spacer(minLength: 0)
                 }
                 .foregroundColor(.secondary)
@@ -2276,14 +2651,14 @@ struct ReadmeImageView: View {
     private func loadedImageView(_ image: UIImage) -> some View {
         let width = max(image.size.width, 1)
         let height = max(image.size.height, 1)
-        let isBadge = height <= 30 || (width / height >= 4 && height <= 56)
+        let isBadge = height <= 30 || (width / height >= 4 && height <= 66)
         let isSmall = !isBadge && width <= 360 && height <= 240
         if isBadge {
             Image(uiImage: image)
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
-                .frame(maxHeight: 24, alignment: .leading)
+                .frame(maxHeight: 26, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if isSmall {
             Image(uiImage: image)
@@ -2304,12 +2679,20 @@ struct ReadmeImageView: View {
     }
 
     private func loadImage() async {
+        if let cached = ReadmeImageMemoryCache.shared.image(for: cacheKey) {
+            await MainActor.run {
+                loadedImage = cached
+                failed = false
+            }
+            return
+        }
+
         if isRemote {
             var urlString = path
             if urlString.hasPrefix("//") { urlString = "https:" + urlString }
             for url in candidateURLs(for: urlString) {
                 if let image = await fetchImage(url) {
-                    await MainActor.run { loadedImage = image; failed = false }
+                    await finish(image)
                     return
                 }
             }
@@ -2322,32 +2705,56 @@ struct ReadmeImageView: View {
             await MainActor.run { failed = true }
             return
         }
+
+        // 私有/公开仓库都优先走 GitHub Contents API，图片直接以 base64 返回，不依赖 raw 域名。
         if let token = auth.token, !token.isEmpty {
             do {
                 if let res = try await GitHubAPI(token: token).getFileData(owner: owner, repo: repoName, path: clean),
-                   let image = UIImage(data: res.data) {
-                    await MainActor.run { loadedImage = image; failed = false }
+                   !res.data.isEmpty, let image = UIImage(data: res.data) {
+                    await finish(image)
                     return
                 }
             } catch {
-                // API 读取失败时继续尝试 raw.githubusercontent.com 兜底。
+                // API 读取失败时继续尝试其他公开 CDN / raw 地址。
             }
         }
-        // 公开仓库兜底：raw.githubusercontent.com/<owner>/<repo>/HEAD/<path>
+
+        // 公开仓库兜底：加速前缀 → jsDelivr CDN → raw.githubusercontent.com
         let encodedPath = clean.split(separator: "/").map { part -> String in
             String(part).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String(part)
         }.joined(separator: "/")
         let raw = "https://raw.githubusercontent.com/\(owner)/\(repoName)/HEAD/\(encodedPath)"
-        for url in candidateURLs(for: raw) {
+        let jsdelivr = "https://cdn.jsdelivr.net/gh/\(owner)/\(repoName)@HEAD/\(encodedPath)"
+
+        var relativeCandidates: [String] = []
+        if GitHubDownloadProxyConfig.isEnabled,
+           let proxied = GitHubDownloadProxyConfig.proxiedURLString(original: raw, prefix: GitHubDownloadProxyConfig.currentPrefix) {
+            relativeCandidates.append(proxied)
+        }
+        relativeCandidates.append(jsdelivr)
+        relativeCandidates.append(raw)
+
+        var seen = Set<String>()
+        for string in relativeCandidates where !seen.contains(string) {
+            seen.insert(string)
+            guard let url = URL(string: string) else { continue }
             if let image = await fetchImage(url) {
-                await MainActor.run { loadedImage = image; failed = false }
+                await finish(image)
                 return
             }
         }
         await MainActor.run { failed = true }
     }
 
-    /// 依次返回可尝试的图片地址：GitHub 加速前缀 → 直连 → shields.io 的 PNG 版本 → SVG 转 PNG。
+    private func finish(_ image: UIImage) async {
+        ReadmeImageMemoryCache.shared.store(image, for: cacheKey)
+        await MainActor.run {
+            loadedImage = image
+            failed = false
+        }
+    }
+
+    /// 依次返回可尝试的图片地址：GitHub 加速前缀 → 直连 → shields.io 的 PNG 版本 → SVG/其他图片代理转 PNG。
     private func candidateURLs(for original: String) -> [URL] {
         var strings: [String] = []
         if GitHubDownloadProxyConfig.isEnabled,
@@ -2358,8 +2765,11 @@ struct ReadmeImageView: View {
         if let png = shieldsPNGURLString(original) {
             strings.append(png)
         }
-        if isSVGURLString(original), let raster = rasterizedSVGURLString(original) {
+        if isSVGURLString(original), let raster = rasterizedImageURLString(original) {
             strings.append(raster)
+        }
+        if let proxyRaster = rasterizedImageURLString(original) {
+            strings.append(proxyRaster)
         }
         var seen = Set<String>()
         var urls: [URL] = []
@@ -2391,8 +2801,8 @@ struct ReadmeImageView: View {
         return lower.hasSuffix(".svg") || lower.contains(".svg")
     }
 
-    /// 其他 SVG 图片用图片代理转成 PNG 再加载。
-    private func rasterizedSVGURLString(_ raw: String) -> String? {
+    /// 把任意图片交给 images.weserv.nl 转成 PNG；既用于 SVG，也作为原站不可达时的最后兜底。
+    private func rasterizedImageURLString(_ raw: String) -> String? {
         guard let comps = URLComponents(string: raw), comps.host != nil else { return nil }
         let withoutScheme = raw
             .replacingOccurrences(of: "https://", with: "")
@@ -2421,17 +2831,38 @@ struct ReadmeImageView: View {
     }
 
     private func fetchImage(_ url: URL) async -> UIImage? {
-        let config = URLSessionConfiguration.ephemeral
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.timeoutIntervalForRequest = 20
-        let session = URLSession(configuration: config)
-        guard let (data, response) = try? await session.data(from: url),
+        await fetchImage(url, allowSVGRasterFallback: true)
+    }
+
+    private func fetchImage(_ url: URL, allowSVGRasterFallback: Bool) async -> UIImage? {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 18
+        request.setValue(Self.browserUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await Self.imageSession.data(for: request),
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
-              let image = UIImage(data: data) else {
+              !data.isEmpty else {
             return nil
         }
-        return image
+        if let image = UIImage(data: data) {
+            return image
+        }
+        if allowSVGRasterFallback,
+           looksLikeSVG(data, contentType: http.value(forHTTPHeaderField: "Content-Type")),
+           let rasterString = rasterizedImageURLString(url.absoluteString),
+           rasterString != url.absoluteString,
+           let rasterURL = URL(string: rasterString) {
+            return await fetchImage(rasterURL, allowSVGRasterFallback: false)
+        }
+        return nil
+    }
+
+    private func looksLikeSVG(_ data: Data, contentType: String?) -> Bool {
+        if let ct = contentType?.lowercased(), ct.contains("svg") { return true }
+        guard let prefix = String(data: data.prefix(600), encoding: .utf8)?.lowercased() else { return false }
+        return prefix.contains("<svg")
     }
 }
 

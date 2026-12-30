@@ -44,8 +44,11 @@ struct GitHubAPI {
         guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         if !query.isEmpty { comps.queryItems = query }
         guard let finalURL = comps.url else { return nil }
+        return makeRequest(url: finalURL, method: method, etag: etag)
+    }
 
-        var req = URLRequest(url: finalURL)
+    private func makeRequest(url: URL, method: String = "GET", etag: String? = nil) -> URLRequest {
+        var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = 30
         // 始终向 GitHub 取最新内容，避免 URLSession 用旧缓存导致索引/Release 延迟刷新
@@ -60,6 +63,19 @@ struct GitHubAPI {
         return req
     }
 
+    /// 仓库文件路径可能包含空格或中文，逐段编码后再拼成 Contents API 地址。
+    private func contentRequest(owner: String, repo: String, path: String) -> URLRequest? {
+        guard var comps = URLComponents(url: AppConfig.apiBase, resolvingAgainstBaseURL: false) else { return nil }
+        let cleanPath = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let pathSegments = cleanPath.split(separator: "/").map { String($0) }
+        let segments = ["repos", owner, repo, "contents"] + pathSegments
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        comps.percentEncodedPath = "/" + segments.map { segment in
+            segment.addingPercentEncoding(withAllowedCharacters: allowed) ?? segment
+        }.joined(separator: "/")
+        guard let url = comps.url else { return nil }
+        return makeRequest(url: url)
+    }
     private func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await URLSession.shared.data(for: request)
         return try await validate(data, response: response)
@@ -484,7 +500,7 @@ struct GitHubAPI {
 
     /// 读取仓库文本文件内容（base64 解码）；不存在返回 nil。
     func getFileText(owner: String, repo: String, path: String) async throws -> (sha: String, text: String)? {
-        guard let req = makeRequest("repos/\(owner)/\(repo)/contents/\(path)") else {
+        guard let req = contentRequest(owner: owner, repo: repo, path: path) else {
             throw APIError.invalidResponse
         }
         do {
@@ -506,7 +522,7 @@ struct GitHubAPI {
 
     /// 读取仓库二进制文件内容（base64 解码）；不存在返回 nil。
     func getFileData(owner: String, repo: String, path: String) async throws -> (sha: String, data: Data)? {
-        guard let req = makeRequest("repos/\(owner)/\(repo)/contents/\(path)") else {
+        guard let req = contentRequest(owner: owner, repo: repo, path: path) else {
             throw APIError.invalidResponse
         }
         do {

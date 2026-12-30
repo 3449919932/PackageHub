@@ -41,21 +41,22 @@ enum ReadmeTranslationService {
             translatedParts = parts
         }
 
-        var result = translatedParts.joined(separator: "\n")
-        for (index, original) in replacements.enumerated() {
-            result = result.replacingOccurrences(of: "\(tokenPrefix)\(index)\(tokenSuffix)", with: original)
-        }
+        let result = restoreStructure(translatedParts.joined(separator: "\n"), replacements: replacements)
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - 格式保护
 
-    private static func protectStructure(in text: String) -> (String, [String]) {
+    /// 把代码块、图片、链接和 HTML 标签替换成不会被翻译的占位符。
+    /// 嵌套结构（例如 [![徽章](图片)](链接) 或 <img src="URL">）会生成多层占位符，
+    /// 还原时必须按逆序展开，避免外层先展开后内层占位符残留。
+    static func protectStructure(in text: String) -> (String, [String]) {
         var current = text
         var replacements: [String] = []
         let patterns = [
             "```[\\s\\S]*?```",
             "`[^`\\n]+`",
+            "\\[!\\[[^\\]]*\\]\\([^\\)]+\\)\\]\\([^\\)]+\\)",
             "!\\[[^\\]]*\\]\\([^\\)]+\\)",
             "\\[[^\\]]+\\]\\([^\\)]+\\)",
             "https?://[^\\s)\\]>]+",
@@ -73,6 +74,15 @@ enum ReadmeTranslationService {
             }
         }
         return (current, replacements)
+    }
+
+    /// 把占位符换回原始 Markdown / HTML。按逆序展开可正确还原嵌套占位符。
+    static func restoreStructure(_ text: String, replacements: [String]) -> String {
+        var result = text
+        for (index, original) in replacements.enumerated().reversed() {
+            result = result.replacingOccurrences(of: "\(tokenPrefix)\(index)\(tokenSuffix)", with: original)
+        }
+        return result
     }
 
     private static func chunkText(_ text: String, limit: Int) -> [String] {

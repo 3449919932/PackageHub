@@ -3464,18 +3464,11 @@ struct PublicRepoDetailView: View {
     @State private var errorMessage: String?
     @State private var readmeError: String?
     @State private var releaseError: String?
-    @State private var showAllReleases = false
     @State private var copiedLink = false
-    @State private var shareItem: ShareSheetItem?
     @State private var isRepoStarred = false
     @State private var starStateLoaded = false
     @State private var starWorking = false
     @State private var starError: String?
-
-    private var visibleReleases: [Release] {
-        if showAllReleases || releases.count <= 4 { return releases }
-        return Array(releases.prefix(4))
-    }
 
     var body: some View {
         List {
@@ -3519,9 +3512,6 @@ struct PublicRepoDetailView: View {
         .refreshable { await loadAll() }
         .task {
             if repo == nil { await loadAll() }
-        }
-        .sheet(item: $shareItem) { item in
-            ShareSheet(items: [item.url])
         }
         .alert("GitHub Star 操作失败", isPresented: Binding(
             get: { starError != nil },
@@ -3677,50 +3667,22 @@ struct PublicRepoDetailView: View {
                     .foregroundColor(.secondary)
             }
         }
-        if let repo = repo {
-            ForEach(visibleReleases) { release in
-                Section(header: releaseHeader(release)) {
-                    if release.assets.isEmpty {
-                        Text("这个版本没有可下载附件")
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    }
-                    ForEach(release.assets) { asset in
-                        PublicAssetRowView(
-                            asset: asset,
-                            repo: repo,
-                            release: release,
-                            onShare: { url in shareItem = ShareSheetItem(url: url) }
-                        )
+        if let repo = repo, !releases.isEmpty {
+            Section(header: Text("Release 版本")) {
+                ForEach(releases) { release in
+                    NavigationLink(destination: PublicReleaseDetailView(repo: repo, release: release)) {
+                        ReleaseVersionRow(release: release)
                     }
                 }
             }
-            if releases.count > 4 {
+            if !repo.isPrivate {
                 Section {
-                    Button(showAllReleases ? "收起旧版本" : "显示更早的 \(releases.count - 4) 个版本") {
-                        showAllReleases.toggle()
-                    }
-                }
-            }
-            if !repo.isPrivate, !releases.isEmpty {
-                Section {
-                    Label("公开仓库附件和源码 ZIP 下载会优先走 GitHub 加速前缀，失败自动回退直连；可在「设置 → 下载行为」关闭或更换前缀。", systemImage: "bolt.horizontal.circle")
+                    Label("点进版本查看附件；公开仓库附件会优先走 GitHub 加速前缀，失败自动回退直连。", systemImage: "shippingbox.circle")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
             }
         }
-    }
-
-    private func releaseHeader(_ release: Release) -> some View {
-        let date = release.publishedAt ?? release.createdAt
-        return HStack(spacing: 6) {
-            Text(release.tagName).font(.headline)
-            if release.prerelease { Badge(text: "预发布", color: .orange) }
-            Spacer()
-            Text(Fmt.day(date)).font(.caption).foregroundColor(.secondary)
-        }
-        .textCase(nil)
     }
 
     private func loadAll() async {
@@ -3817,6 +3779,123 @@ struct PublicRepoDetailView: View {
             auth.handleUnauthorized()
         } catch {
             releaseError = error.localizedDescription
+        }
+    }
+}
+
+/// 项目详情页里统一的版本条目：只显示版本、时间和附件数量，点进二级页再看附件。
+struct ReleaseVersionRow: View {
+    let release: Release
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(GlassTheme.accent.opacity(0.12))
+                    .frame(width: 34, height: 34)
+                Image(systemName: "tag.fill")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(GlassTheme.accent)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(release.tagName)
+                        .font(.headline)
+                        .lineLimit(1)
+                    if release.prerelease { Badge(text: "预发布", color: .orange) }
+                    if release.draft { Badge(text: "草稿", color: .gray) }
+                }
+                HStack(spacing: 8) {
+                    Text(Fmt.day(release.publishedAt ?? release.createdAt))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Text("·")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Text(release.assets.isEmpty ? "无附件" : "\(release.assets.count) 个附件")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// 公开仓库的单个 Release 版本二级页：版本信息 + 更新说明 + 附件列表。
+struct PublicReleaseDetailView: View {
+    let repo: Repo
+    let release: Release
+
+    @State private var shareItem: ShareSheetItem?
+
+    private var notes: String {
+        (release.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        List {
+            Section {
+                HStack(alignment: .top, spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(GlassTheme.accent.opacity(0.12))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "tag.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(GlassTheme.accent)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text(release.tagName)
+                                .font(.headline)
+                                .lineLimit(2)
+                            if release.prerelease { Badge(text: "预发布", color: .orange) }
+                            if release.draft { Badge(text: "草稿", color: .gray) }
+                        }
+                        if let name = release.name, !name.isEmpty, name != release.tagName {
+                            Text(name)
+                                .font(.subheadline)
+                        }
+                        Text(repo.fullName)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Text("发布于 \(Fmt.dateTime(release.publishedAt ?? release.createdAt))")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+
+            if !notes.isEmpty {
+                Section(header: Text("更新说明")) {
+                    MarkdownReadmeView(text: notes, owner: repo.ownerName, repoName: repo.name)
+                        .padding(.vertical, 4)
+                }
+            }
+
+            Section(header: Text("附件（\(release.assets.count)）")) {
+                if release.assets.isEmpty {
+                    Text("这个版本没有可下载附件")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+                ForEach(release.assets) { asset in
+                    PublicAssetRowView(
+                        asset: asset,
+                        repo: repo,
+                        release: release,
+                        onShare: { url in shareItem = ShareSheetItem(url: url) }
+                    )
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(release.tagName)
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $shareItem) { item in
+            ShareSheet(items: [item.url])
         }
     }
 }
