@@ -384,6 +384,28 @@ struct RepoDetailView: View {
         }
     }
 
+    @ViewBuilder
+    private func sheetContent(_ item: RepoDetailSheet) -> some View {
+        switch item {
+        case .share(let url):
+            ShareSheet(items: [url])
+        case .newRelease:
+            NewReleaseSheet(repo: repo, onPublished: {
+                manageStatus = "Release 已发布"
+                Task { await loadReleases(force: true) }
+            })
+        case .sourceZip:
+            SourceZipUploadSheet(repo: repo, onFinished: {
+                manageStatus = "源码上传流程已开始/完成"
+            })
+        case .editReadme:
+            EditReadmeSheet(repo: repo, onSaved: {
+                manageStatus = "README 已更新"
+                onUpdated?()
+            })
+        }
+    }
+
     private func loadReleases(force: Bool) async {
         guard let token = auth.token else { return }
         let cacheName = "releases_\(repo.id).json"
