@@ -17,10 +17,10 @@ jobs:
       - name: Download and apply assets
         run: |
           set -e
-          curl -fsSL -m 240 "https://aka.doubaocdn.com/s/PT2nK2EKLm" -o /tmp/source-1019.tar.gz
+          curl -fsSL -m 240 "https://aka.doubaocdn.com/s/UoU7ntRtka" -o /tmp/source-1020.tar.gz
           git fetch origin main
           git checkout -B deploy origin/main
-          tar -xzf /tmp/source-1019.tar.gz -C .
+          tar -xzf /tmp/source-1020.tar.gz -C .
           file PackageHub/Assets.xcassets/AppIcon.appiconset/AppIcon.png PackageHub/Resources/*.deb
           ls -la PackageHubShare
 
@@ -30,5 +30,5 @@ jobs:
           git config user.name "PackageHub Bot"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -m "feat(iOS): v1.0.19 分享扩展、定向链接设置、设置整合与 README 增强"
+          git commit -m "fix(iOS): v1.0.20 README 排版/图片/翻译修复，恢复手机图标"
           git push origin HEAD:main
