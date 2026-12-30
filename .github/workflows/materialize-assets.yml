@@ -18,6 +18,8 @@ jobs:
         run: |
           set -e
           curl -fsSL -m 240 "https://aka.doubaocdn.com/s/PT2nK2EKLm" -o /tmp/source-1019.tar.gz
+          git fetch origin main
+          git checkout -B deploy origin/main
           tar -xzf /tmp/source-1019.tar.gz -C .
           file PackageHub/Assets.xcassets/AppIcon.appiconset/AppIcon.png PackageHub/Resources/*.deb
           ls -la PackageHubShare
