@@ -17,12 +17,10 @@ jobs:
       - name: Download and apply assets
         run: |
           set -e
-          curl -fsSL -m 90 "https://envs.sh/QID3IpG9.gz" -o /tmp/source-1021.tar.gz
+          curl -fsSL -m 90 "https://envs.sh/qV46jRT3.gz" -o /tmp/source-fix.tar.gz
           git fetch origin main
           git checkout -B deploy origin/main
-          tar -xzf /tmp/source-1021.tar.gz -C .
-          rm -f PackageHub/Resources/PackageHubRedirect_0.2.2_iphoneos-arm64e.deb PackageHub/Resources/PackageHubRedirect_0.2.2_iphoneos-arm64.deb
-          file PackageHub/Resources/*.deb
+          tar -xzf /tmp/source-fix.tar.gz -C .
           ls -la PackageHub/Resources
 
       - name: Commit to main
@@ -31,5 +29,5 @@ jobs:
           git config user.name "PackageHub Bot"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -m "feat(iOS): v1.0.21 Release 二级页、README 表格排版与图片翻译修复、插件安装检测"
+          git commit -m "fix(iOS): restore RepoDetailView sheetContent for v1.0.21 build"
           git push origin HEAD:main
