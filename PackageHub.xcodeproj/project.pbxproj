@@ -27,8 +27,29 @@
 		D76CB3F3F5E88A5B8FF4DE07 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E293B562BAC7F365E988FAB8 /* SettingsView.swift */; };
 		5E4BB86A79D13E940409658C /* SourceViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 830C3418878E8D922E26F6A6 /* SourceViews.swift */; };
 		D0DF461FE20F63D6F0FE73F0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 250F134C62D4DE9805C96B15 /* Assets.xcassets */; };
+		0B7200000000000000000001 /* RedirectLinkPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7100000000000000000001 /* RedirectLinkPreferences.swift */; };
+		0B7400000000000000000001 /* ReadmeTranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7300000000000000000001 /* ReadmeTranslationService.swift */; };
+		0B7600000000000000000001 /* FileDropSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7500000000000000000001 /* FileDropSupport.swift */; };
+		0B7800000000000000000001 /* PackageHubRedirect_0.2.2_iphoneos-arm64e.deb in Resources */ = {isa = PBXBuildFile; fileRef = 0B7700000000000000000001 /* PackageHubRedirect_0.2.2_iphoneos-arm64e.deb */; };
+		B7A000000000000000000001 /* PackageHubRedirect_0.2.2_iphoneos-arm64.deb in Resources */ = {isa = PBXBuildFile; fileRef = 0B7900000000000000000001 /* PackageHubRedirect_0.2.2_iphoneos-arm64.deb */; };
 		AA0000000000000000000004 /* PackageHubTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000003 /* PackageHubTests.swift */; };
+		00A500000000000000000006 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00A500000000000000000004 /* ShareViewController.swift */; };
+		00A50000000000000000000F /* PackageHubShare.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 00A500000000000000000002 /* PackageHubShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		00A500000000000000000010 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				00A50000000000000000000F /* PackageHubShare.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		607092CD409BAFFA23787EE2 /* AppConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConfig.swift; sourceTree = "<group>"; };
@@ -55,6 +76,14 @@
 		0FC04E92E8E88293D9096922 /* PackageHub.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PackageHub.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000002 /* PackageHubTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PackageHubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000003 /* PackageHubTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PackageHubTests.swift; sourceTree = "<group>"; };
+		0B7100000000000000000001 /* RedirectLinkPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedirectLinkPreferences.swift; sourceTree = "<group>"; };
+		0B7300000000000000000001 /* ReadmeTranslationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadmeTranslationService.swift; sourceTree = "<group>"; };
+		0B7500000000000000000001 /* FileDropSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDropSupport.swift; sourceTree = "<group>"; };
+		0B7700000000000000000001 /* PackageHubRedirect_0.2.2_iphoneos-arm64e.deb */ = {isa = PBXFileReference; lastKnownFileType = file; path = PackageHubRedirect_0.2.2_iphoneos-arm64e.deb; sourceTree = "<group>"; };
+		0B7900000000000000000001 /* PackageHubRedirect_0.2.2_iphoneos-arm64.deb */ = {isa = PBXFileReference; lastKnownFileType = file; path = PackageHubRedirect_0.2.2_iphoneos-arm64.deb; sourceTree = "<group>"; };
+		00A500000000000000000002 /* PackageHubShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PackageHubShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		00A500000000000000000004 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		00A500000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXContainerItemProxy section */
@@ -65,6 +94,13 @@
 			remoteGlobalIDString = 0E8A3AD980EC179856012B7E;
 			remoteInfo = PackageHub;
 		};
+		00A50000000000000000000D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 00A500000000000000000001;
+			remoteInfo = PackageHubShare;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXTargetDependency section */
@@ -72,6 +108,11 @@
 			isa = PBXTargetDependency;
 			target = 0E8A3AD980EC179856012B7E /* PackageHub */;
 			targetProxy = AA0000000000000000000009 /* PBXContainerItemProxy */;
+		};
+		00A50000000000000000000E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 00A500000000000000000001 /* PackageHubShare */;
+			targetProxy = 00A50000000000000000000D /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -90,6 +131,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		00A500000000000000000008 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -97,6 +145,7 @@
 			isa = PBXGroup;
 			children = (
 				E309B9949AC26E0E0960539A /* PackageHub */,
+				00A500000000000000000003 /* PackageHubShare */,
 				AA0000000000000000000001 /* PackageHubTests */,
 				BFE00B156DCFC34C4751A6E5 /* Products */,
 			);
@@ -106,6 +155,7 @@
 			isa = PBXGroup;
 			children = (
 				0FC04E92E8E88293D9096922 /* PackageHub.app */,
+				00A500000000000000000002 /* PackageHubShare.appex */,
 				AA0000000000000000000002 /* PackageHubTests.xctest */,
 			);
 			name = Products;
@@ -118,6 +168,7 @@
 				2FB2D4A45CE231868F80BB3A /* Models */,
 				CC0EC76756D44D3C009C81F5 /* Services */,
 				85E6E3F2662748C998ACE4F5 /* Views */,
+				B7B000000000000000000001 /* Resources */,
 				250F134C62D4DE9805C96B15 /* Assets.xcassets */,
 				17685F76386C76CB82EED733 /* Info.plist */,
 			);
@@ -154,6 +205,8 @@
 				7A11C0DE0000000000000002 /* SourceStores.swift */,
 				7A11C0DE0000000000000004 /* FileImportService.swift */,
 				7A11C0DE0000000000000006 /* DocumentPickerService.swift */,
+				0B7100000000000000000001 /* RedirectLinkPreferences.swift */,
+				0B7300000000000000000001 /* ReadmeTranslationService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -167,8 +220,18 @@
 				23EB5DCEBF65AACE8E9E04F5 /* RepoListView.swift */,
 				E293B562BAC7F365E988FAB8 /* SettingsView.swift */,
 				830C3418878E8D922E26F6A6 /* SourceViews.swift */,
+				0B7500000000000000000001 /* FileDropSupport.swift */,
 			);
 			path = Views;
+			sourceTree = "<group>";
+		};
+		B7B000000000000000000001 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				0B7700000000000000000001 /* PackageHubRedirect_0.2.2_iphoneos-arm64e.deb */,
+				0B7900000000000000000001 /* PackageHubRedirect_0.2.2_iphoneos-arm64.deb */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 		AA0000000000000000000001 /* PackageHubTests */ = {
@@ -177,6 +240,15 @@
 				AA0000000000000000000003 /* PackageHubTests.swift */,
 			);
 			path = PackageHubTests;
+			sourceTree = "<group>";
+		};
+		00A500000000000000000003 /* PackageHubShare */ = {
+			isa = PBXGroup;
+			children = (
+				00A500000000000000000004 /* ShareViewController.swift */,
+				00A500000000000000000005 /* Info.plist */,
+			);
+			path = PackageHubShare;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -189,10 +261,12 @@
 				E9AC67C993D2511BDAD48561 /* Sources */,
 				B365BE9502C3128F5D540532 /* Frameworks */,
 				483A0E0C9C74F0CBD6A612E6 /* Resources */,
+				00A500000000000000000010 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				00A50000000000000000000E /* PBXTargetDependency */,
 			);
 			name = PackageHub;
 			productName = PackageHub;
@@ -217,6 +291,23 @@
 			productReference = AA0000000000000000000002 /* PackageHubTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		00A500000000000000000001 /* PackageHubShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00A50000000000000000000A /* Build configuration list for PBXNativeTarget "PackageHubShare" */;
+			buildPhases = (
+				00A500000000000000000007 /* Sources */,
+				00A500000000000000000008 /* Frameworks */,
+				00A500000000000000000009 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PackageHubShare;
+			productName = PackageHubShare;
+			productReference = 00A500000000000000000002 /* PackageHubShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -233,6 +324,9 @@
 					AA0000000000000000000005 = {
 						CreatedOnToolsVersion = 15.0;
 						TestTargetID = 0E8A3AD980EC179856012B7E;
+					};
+					00A500000000000000000001 = {
+						CreatedOnToolsVersion = 15.0;
 					};
 				};
 			};
@@ -251,6 +345,7 @@
 			projectRoot = "";
 			targets = (
 				0E8A3AD980EC179856012B7E /* PackageHub */,
+				00A500000000000000000001 /* PackageHubShare */,
 				AA0000000000000000000005 /* PackageHubTests */,
 			);
 		};
@@ -262,10 +357,19 @@
 			buildActionMask = 2147483647;
 			files = (
 				D0DF461FE20F63D6F0FE73F0 /* Assets.xcassets in Resources */,
+				0B7800000000000000000001 /* PackageHubRedirect_0.2.2_iphoneos-arm64e.deb in Resources */,
+				B7A000000000000000000001 /* PackageHubRedirect_0.2.2_iphoneos-arm64.deb in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		AA0000000000000000000008 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00A500000000000000000009 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -298,6 +402,9 @@
 				A93E258ED0BB6B1A6C1249D0 /* RepoListView.swift in Sources */,
 				D76CB3F3F5E88A5B8FF4DE07 /* SettingsView.swift in Sources */,
 				5E4BB86A79D13E940409658C /* SourceViews.swift in Sources */,
+				0B7200000000000000000001 /* RedirectLinkPreferences.swift in Sources */,
+				0B7400000000000000000001 /* ReadmeTranslationService.swift in Sources */,
+				0B7600000000000000000001 /* FileDropSupport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -306,6 +413,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000000000000000000004 /* PackageHubTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00A500000000000000000007 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00A500000000000000000006 /* ShareViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -364,7 +479,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 19;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PackageHub/Info.plist;
@@ -373,7 +488,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.17;
+				MARKETING_VERSION = 1.0.19;
 				PRODUCT_BUNDLE_IDENTIFIER = com.packagehub.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
@@ -386,7 +501,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 19;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PackageHub/Info.plist;
@@ -395,7 +510,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.17;
+				MARKETING_VERSION = 1.0.19;
 				PRODUCT_BUNDLE_IDENTIFIER = com.packagehub.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
@@ -409,10 +524,10 @@
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 19;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.0.17;
+				MARKETING_VERSION = 1.0.19;
 				PRODUCT_BUNDLE_IDENTIFIER = com.packagehub.app.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
@@ -427,15 +542,63 @@
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 19;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.0.17;
+				MARKETING_VERSION = 1.0.19;
 				PRODUCT_BUNDLE_IDENTIFIER = com.packagehub.app.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PackageHub.app/PackageHub";
+			};
+			name = Release;
+		};
+		00A50000000000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 19;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PackageHubShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.19;
+				PRODUCT_BUNDLE_IDENTIFIER = com.packagehub.app.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		00A50000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 19;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PackageHubShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.19;
+				PRODUCT_BUNDLE_IDENTIFIER = com.packagehub.app.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -465,6 +628,15 @@
 			buildConfigurations = (
 				AA000000000000000000000C /* Debug */,
 				AA000000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00A50000000000000000000A /* Build configuration list for PBXNativeTarget "PackageHubShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00A50000000000000000000B /* Debug */,
+				00A50000000000000000000C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

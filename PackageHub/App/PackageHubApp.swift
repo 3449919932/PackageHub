@@ -105,6 +105,11 @@ final class DeepLinkCenter: ObservableObject {
 
     @discardableResult
     func handle(_ url: URL) -> Bool {
+        if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            guard let ref = Self.githubRootRepoRef(from: url) else { return false }
+            publish(ref)
+            return true
+        }
         guard url.scheme?.lowercased() == "packagehub" else { return false }
 
         var parsed: GitHubRepoRef?
@@ -129,12 +134,34 @@ final class DeepLinkCenter: ObservableObject {
             LogStore.shared.error("无效的深链: \(url.absoluteString)")
             return false
         }
+        publish(ref)
+        return true
+    }
+
+    private func publish(_ ref: GitHubRepoRef) {
         let target = DeepLinkTarget(owner: ref.owner, repo: ref.repo)
         DispatchQueue.main.async { [weak self] in
             self?.target = target
             LogStore.shared.info("深链打开项目: \(ref.fullName)")
         }
-        return true
+    }
+
+    /// 只把 GitHub 仓库根链接（github.com/<owner>/<repo>）识别为站内项目页；
+    /// 带 /releases、/issues、/tree 等子路径的链接继续交给系统浏览器。
+    static func githubRootRepoRef(from url: URL) -> GitHubRepoRef? {
+        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let host = comps.host?.lowercased(),
+              host == "github.com" || host == "www.github.com" else { return nil }
+        let parts = comps.path.split(separator: "/").map(String.init)
+        guard parts.count == 2 else { return nil }
+        let reserved: Set<String> = [
+            "settings", "marketplace", "explore", "notifications", "topics", "trending",
+            "login", "signup", "orgs", "users", "pulls", "issues", "search", "enterprise",
+            "sponsors", "features", "about", "pricing", "security", "codespaces",
+            "collections", "events", "apps", "new", "organizations", "account"
+        ]
+        guard !reserved.contains(parts[0].lowercased()) else { return nil }
+        return parseGitHubRepoLink("\(parts[0])/\(parts[1])")
     }
 
     func clear() {

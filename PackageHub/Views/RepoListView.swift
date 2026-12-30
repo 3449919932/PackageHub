@@ -289,29 +289,9 @@ struct RepoListView: View {
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
             }
-            Button {
-                showCreateRepo = true
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "plus")
-                    Text("新建项目")
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(GlassTheme.accent)
-                )
-            }
-            .buttonStyle(NetdiskPressStyle())
-
-            NavigationLink(destination: PublicExploreView()) {
-                Label("发现开源项目", systemImage: "globe")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundColor(.blue)
-            }
+            Text("可直接点上方「新建项目」或「发现开源项目」")
+                .font(.caption)
+                .foregroundColor(.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding(22)
@@ -447,7 +427,6 @@ struct RepoCollectionView: View {
     let onLoadMore: (Int) async -> Void
 
     @State private var query = ""
-    @State private var readmeRepo: Repo?
 
     private var title: String {
         filter == .privateOnly ? "私有项目" : "公开项目"
@@ -494,35 +473,17 @@ struct RepoCollectionView: View {
                         )
                     } else {
                         ForEach(filteredRepos) { repo in
-                            VStack(spacing: 6) {
-                                NavigationLink(destination: RepoDetailView(
-                                    repo: repo,
-                                    onUpdated: { Task { await onRefresh() } },
-                                    onDeleted: {
-                                        repos.removeAll { $0.id == repo.id }
-                                        Task { await onRefresh() }
-                                    }
-                                )) {
-                                    RepoHomeCard(repo: repo)
+                            NavigationLink(destination: RepoDetailView(
+                                repo: repo,
+                                onUpdated: { Task { await onRefresh() } },
+                                onDeleted: {
+                                    repos.removeAll { $0.id == repo.id }
+                                    Task { await onRefresh() }
                                 }
-                                .buttonStyle(NetdiskPressStyle())
-
-                                HStack {
-                                    Spacer(minLength: 0)
-                                    Button {
-                                        readmeRepo = repo
-                                    } label: {
-                                        Label("查看说明", systemImage: "doc.text")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundColor(GlassTheme.accent)
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 6)
-                                            .background(Capsule().fill(GlassTheme.accent.opacity(0.12)))
-                                    }
-                                    .buttonStyle(.borderless)
-                                }
-                                .padding(.trailing, 4)
+                            )) {
+                                RepoHomeCard(repo: repo)
                             }
+                            .buttonStyle(NetdiskPressStyle())
                         }
 
                         if !isSearching, let page = nextPage {
@@ -560,9 +521,6 @@ struct RepoCollectionView: View {
         }
         .navigationTitle(title)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索\(title)")
-        .sheet(item: $readmeRepo) { repo in
-            RepoReadmeSheet(owner: repo.ownerName, repoName: repo.name, description: repo.description)
-        }
     }
 }
 
@@ -1135,6 +1093,12 @@ struct NetdiskView: View {
         .buttonStyle(NetdiskPressStyle())
         .disabled(selectedRepo == nil || creatingRepo)
         .opacity((selectedRepo == nil || creatingRepo) ? 0.55 : 1)
+        .fileDrop { urls in
+            guard selectedRepo != nil, !creatingRepo else { return }
+            uploadError = nil
+            statusMessage = nil
+            handlePicked(urls)
+        }
     }
 
     private var uploadProgressCard: some View {
@@ -1215,21 +1179,9 @@ struct NetdiskView: View {
                 .font(.footnote)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
-            Button {
-                newRepoName = "Files"
-                showNewRepoAlert = true
-            } label: {
-                Label("新建私有仓库", systemImage: "folder.badge.plus")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 12)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.blue)
-                    )
-            }
-            .buttonStyle(NetdiskPressStyle())
+            Text("点上方「新建仓库」即可创建")
+                .font(.caption)
+                .foregroundColor(.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding(22)
@@ -1267,29 +1219,9 @@ struct NetdiskView: View {
                         .background(Capsule().fill(Color(.tertiarySystemFill)))
                 }
             }
-            Button {
-                uploadError = nil
-                statusMessage = nil
-                DocumentPickerService.pickFiles(allowsMultipleSelection: true) { urls in
-                    handlePicked(urls)
-                }
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "square.and.arrow.up")
-                    Text("上传第一个文件")
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(GlassTheme.accent)
-                )
-            }
-            .buttonStyle(NetdiskPressStyle())
-            .disabled(selectedRepo == nil || creatingRepo)
-            .opacity((selectedRepo == nil || creatingRepo) ? 0.5 : 1)
+            Text("点上方「选择文件上传」开始")
+                .font(.caption)
+                .foregroundColor(.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding(22)
@@ -3102,7 +3034,6 @@ struct PublicExploreView: View {
     @State private var searched = false
     @State private var nextPage: Int? = nil
     @State private var totalCount = 0
-    @State private var readmeRepo: Repo?
     @State private var showClearHistoryConfirm = false
 
     private let suggestionKeywords = ["TrollStore", "theos", "Sileo", "SwiftUI"]
@@ -3220,25 +3151,8 @@ struct PublicExploreView: View {
                             .foregroundColor(.secondary)
                     }
                     ForEach(results) { repo in
-                        VStack(alignment: .leading, spacing: 2) {
-                            NavigationLink(destination: PublicRepoDetailView(owner: repo.ownerName, repoName: repo.name)) {
-                                PublicRepoRow(repo: repo)
-                            }
-                            HStack(spacing: 8) {
-                                Spacer(minLength: 0)
-                                Button {
-                                    readmeRepo = repo
-                                } label: {
-                                    Label("查看说明", systemImage: "doc.text")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundColor(GlassTheme.accent)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Capsule().fill(GlassTheme.accent.opacity(0.12)))
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                            .padding(.bottom, 2)
+                        NavigationLink(destination: PublicRepoDetailView(owner: repo.ownerName, repoName: repo.name)) {
+                            PublicRepoRow(repo: repo)
                         }
                     }
                     if let page = nextPage {
@@ -3271,9 +3185,6 @@ struct PublicExploreView: View {
                 }
                 .accessibilityLabel("我的 GitHub Star")
             }
-        }
-        .sheet(item: $readmeRepo) { repo in
-            RepoReadmeSheet(owner: repo.ownerName, repoName: repo.name, description: repo.description)
         }
         .confirmationDialog("清空全部搜索历史？", isPresented: $showClearHistoryConfirm, titleVisibility: .visible) {
             Button("清空", role: .destructive) { openSourceStore.clearSearchHistory() }
@@ -3556,7 +3467,6 @@ struct PublicRepoDetailView: View {
     @State private var showAllReleases = false
     @State private var copiedLink = false
     @State private var shareItem: ShareSheetItem?
-    @State private var showReadme = false
     @State private var isRepoStarred = false
     @State private var starStateLoaded = false
     @State private var starWorking = false
@@ -3666,24 +3576,6 @@ struct PublicRepoDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(starWorking)
-            }
-            Button {
-                showReadme = true
-            } label: {
-                HStack {
-                    Label("查看说明", systemImage: "doc.text")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.accentColor)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundColor(.secondary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .sheet(isPresented: $showReadme) {
-                RepoReadmeSheet(owner: repo.ownerName, repoName: repo.name, description: repo.description)
             }
             HStack(spacing: 14) {
                 if let stars = repo.stargazersCount {

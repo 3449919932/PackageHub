@@ -267,16 +267,6 @@ struct RepoDetailView: View {
                 Label("浏览全部源码和文件", systemImage: "folder")
             }
             sourceZipRow
-            Button {
-                activeSheet = .editReadme
-            } label: {
-                Label("编辑 README 说明", systemImage: "doc.richtext")
-            }
-            Button {
-                activeSheet = .sourceZip
-            } label: {
-                Label("上传源码 zip（自动解压）", systemImage: "doc.zipper")
-            }
         }
     }
 
@@ -363,13 +353,6 @@ struct RepoDetailView: View {
                 Spacer()
                 if changingVisibility {
                     ProgressView()
-                } else {
-                    Button(currentIsPrivate ? "设为公开" : "设为私有") {
-                        visibilityTarget = !currentIsPrivate
-                    }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.borderless)
-                    .disabled(deletingRepo)
                 }
             }
             HStack {
@@ -1043,6 +1026,11 @@ struct SourceZipUploadSheet: View {
                 }
             }
             .interactiveDismissDisabled(working || importing)
+            .fileDrop { urls in
+                guard !working, !importing else { return }
+                errorText = nil
+                handlePickedZip(urls)
+            }
         }
     }
 
@@ -1270,6 +1258,10 @@ struct NewReleaseSheet: View {
                 }
             }
             .interactiveDismissDisabled(publishing || importingFiles)
+            .fileDrop { urls in
+                guard !publishing, !importingFiles else { return }
+                handlePickedReleaseFiles(urls)
+            }
         }
     }
 
@@ -1541,15 +1533,10 @@ struct RepoReadmeSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .glassCard(cornerRadius: 20, tint: GlassTheme.accent)
                         } else if let text = readmeText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Label(readmePath, systemImage: "doc.richtext")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundColor(GlassTheme.accent)
-                                MarkdownReadmeView(text: text, owner: owner, repoName: repoName)
-                            }
-                            .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .glassCard(cornerRadius: 20, tint: GlassTheme.accent)
+                            ReadmeDocumentView(text: text, owner: owner, repoName: repoName, readmePath: readmePath)
+                                .padding(16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .glassCard(cornerRadius: 20, tint: GlassTheme.accent)
                         } else if let err = errorMessage {
                             VStack(alignment: .leading, spacing: 10) {
                                 Label(err, systemImage: "exclamationmark.triangle.fill")
@@ -1633,6 +1620,86 @@ struct RepoReadmeSheet: View {
 
 // MARK: - README Markdown 渲染
 
+/// README 内容 + 翻译开关：翻译结果只保存在当前查看会话中，可随时切回原文。
+struct ReadmeDocumentView: View {
+    let text: String
+    let owner: String
+    let repoName: String
+    let readmePath: String
+
+    @State private var translatedText: String?
+    @State private var showingTranslation = false
+    @State private var translating = false
+    @State private var translationError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Label(readmePath, systemImage: "doc.richtext")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(GlassTheme.accent)
+                Spacer(minLength: 8)
+                if translatedText != nil {
+                    Button(showingTranslation ? "显示原文" : "显示翻译") {
+                        showingTranslation.toggle()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
+                } else {
+                    Button {
+                        translate()
+                    } label: {
+                        HStack(spacing: 5) {
+                            if translating {
+                                ProgressView().scaleEffect(0.65)
+                            } else {
+                                Image(systemName: "character.bubble")
+                            }
+                            Text(translating ? "正在翻译…" : "翻译为中文")
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(translating)
+                }
+            }
+            if let err = translationError {
+                Label(err, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            MarkdownReadmeView(
+                text: showingTranslation ? (translatedText ?? text) : text,
+                owner: owner,
+                repoName: repoName
+            )
+        }
+    }
+
+    private func translate() {
+        guard !translating else { return }
+        translating = true
+        translationError = nil
+        let source = text
+        Task {
+            do {
+                let translated = try await ReadmeTranslationService.translateToSimplifiedChinese(source)
+                await MainActor.run {
+                    translatedText = translated
+                    showingTranslation = true
+                    translating = false
+                }
+            } catch {
+                await MainActor.run {
+                    translationError = "翻译失败：\(error.localizedDescription)"
+                    translating = false
+                }
+            }
+        }
+    }
+}
+
 struct MarkdownReadmeView: View {
     let text: String
     let owner: String
@@ -1656,6 +1723,12 @@ struct MarkdownReadmeView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.openURL, OpenURLAction { url in
+            if DeepLinkCenter.shared.handle(url) {
+                return .handled
+            }
+            return .systemAction
+        })
     }
 
     @ViewBuilder
@@ -1743,11 +1816,128 @@ struct MarkdownReadmeView: View {
         return (try? AttributedString(markdown: raw, options: options)) ?? AttributedString(raw)
     }
 
+    private func preprocessMarkdown(_ raw: String) -> String {
+        var s = raw
+
+        // 1) 链接徽章 [![alt](img)](link) -> 直接保留图片
+        s = replacingMatches(in: s, pattern: #"\[(!\[[^\]]*\]\([^)]+\))\]\([^)]+\)"#) { caps in
+            caps.count > 1 ? caps[1] : caps[0]
+        }
+
+        // 2) 把行内 Markdown 图片拆成独立图片块，保证徽章/段落里的图片也能显示
+        s = replacingMatches(in: s, pattern: #"!\[[^\]]*\]\([^)]+\)"#) { caps in
+            "\n" + caps[0] + "\n"
+        }
+
+        // 3) HTML <img src="..."> -> Markdown 图片
+        s = replacingMatches(in: s, pattern: #"(?i)<img\b[^>]*>"#) { caps in
+            let tag = caps[0]
+            guard let src = attributeValue("src", in: tag), !src.isEmpty else { return "" }
+            let alt = attributeValue("alt", in: tag) ?? ""
+            return "\n![\(alt)](\(src))\n"
+        }
+
+        // 4) HTML 链接 -> Markdown 链接
+        s = replacingMatches(in: s, pattern: #"(?is)<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"#) { caps in
+            guard caps.count > 2 else { return caps[0] }
+            let href = caps[1]
+            let label = strippingHTMLTags(caps[2]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !label.isEmpty else { return "" }
+            return "[\(label)](\(href))"
+        }
+        // 4b) HTML 链接包裹的图片同样直接展开为图片块（不套外链）
+        s = replacingMatches(in: s, pattern: #"\[(!\[[^\]]*\]\([^)]+\))\]\([^)]+\)"#) { caps in
+            caps.count > 1 ? caps[1] : caps[0]
+        }
+
+        // 5) HTML 标题
+        s = replacingMatches(in: s, pattern: #"(?is)<h([1-6])[^>]*>(.*?)</h\1>"#) { caps in
+            guard caps.count > 2, let level = Int(caps[1]) else { return caps[0] }
+            let title = strippingHTMLTags(caps[2]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return "\n" + String(repeating: "#", count: level) + " " + title + "\n"
+        }
+
+        // 6) HTML 块/列表/换行 -> Markdown 段落与列表
+        s = s.replacingOccurrences(of: #"(?i)<li\b[^>]*>"#, with: "\n- ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)</?(p|div|tr|table|ul|ol|li|blockquote)\b[^>]*>"#, with: "\n", options: .regularExpression)
+
+        // 7) 常见行内 HTML 样式 -> Markdown
+        s = s.replacingOccurrences(of: #"(?i)<(strong|b)\b[^>]*>"#, with: "**", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)</(strong|b)>"#, with: "**", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)<(em|i)\b[^>]*>"#, with: "*", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)</(em|i)>"#, with: "*", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)<code\b[^>]*>"#, with: "`", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)</code>"#, with: "`", options: .regularExpression)
+
+        // 8) 去掉剩余 HTML 标签并还原常见实体
+        s = s.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+        s = decodeHTMLEntities(s)
+
+        // 9) 压缩过多空行
+        s = s.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+        return s
+    }
+
+    private func replacingMatches(
+        in text: String,
+        pattern: String,
+        options: NSRegularExpression.Options = [],
+        transform: ([String]) -> String
+    ) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return text }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return text }
+        var result = text
+        for match in matches.reversed() {
+            var captures: [String] = []
+            for index in 0..<match.numberOfRanges {
+                let range = match.range(at: index)
+                captures.append(range.location == NSNotFound ? "" : ns.substring(with: range))
+            }
+            result = (result as NSString).replacingCharacters(in: match.range, with: transform(captures))
+        }
+        return result
+    }
+
+    private func attributeValue(_ name: String, in tag: String) -> String? {
+        let pattern = "\(name)\\s*=\\s*[\"']([^\"']*)[\"']"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let ns = tag as NSString
+        guard let match = regex.firstMatch(in: tag, range: NSRange(location: 0, length: ns.length)), match.numberOfRanges > 1 else {
+            return nil
+        }
+        return ns.substring(with: match.range(at: 1))
+    }
+
+    private func strippingHTMLTags(_ text: String) -> String {
+        text.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+
+    private func decodeHTMLEntities(_ text: String) -> String {
+        var result = text
+        let map = [
+            "&nbsp;": " ",
+            "&quot;": "\"",
+            "&#39;": "'",
+            "&apos;": "'",
+            "&lt;": "<",
+            "&gt;": ">",
+            "&amp;": "&"
+        ]
+        for (key, value) in map {
+            result = result.replacingOccurrences(of: key, with: value)
+        }
+        return result
+    }
+
     private func parseBlocks(_ raw: String) -> [Block] {
         let normalized = raw
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
-        let lines = normalized.components(separatedBy: "\n")
+        let lines = preprocessMarkdown(normalized).components(separatedBy: "\n")
         var result: [Block] = []
         var paragraph: [String] = []
         var codeLines: [String] = []
@@ -1939,15 +2129,15 @@ struct ReadmeImageView: View {
         if isRemote {
             var urlString = path
             if urlString.hasPrefix("//") { urlString = "https:" + urlString }
+            if GitHubDownloadProxyConfig.isEnabled,
+               let proxied = GitHubDownloadProxyConfig.proxiedURLString(original: urlString, prefix: GitHubDownloadProxyConfig.currentPrefix) {
+                urlString = proxied
+            }
             guard let url = URL(string: urlString) else {
                 await MainActor.run { failed = true }
                 return
             }
-            let config = URLSessionConfiguration.ephemeral
-            config.requestCachePolicy = .reloadIgnoringLocalCacheData
-            config.timeoutIntervalForRequest = 20
-            let session = URLSession(configuration: config)
-            if let (data, _) = try? await session.data(from: url), let image = UIImage(data: data) {
+            if let image = await fetchImage(url) {
                 await MainActor.run { loadedImage = image; failed = false }
             } else {
                 await MainActor.run { failed = true }
@@ -1955,27 +2145,65 @@ struct ReadmeImageView: View {
             return
         }
 
-        guard let token = auth.token, !token.isEmpty else {
-            await MainActor.run { failed = true }
-            return
-        }
-        var clean = path.removingPercentEncoding ?? path
-        while clean.hasPrefix("./") { clean.removeFirst(2) }
-        while clean.hasPrefix("/") { clean.removeFirst() }
+        var clean = normalizedRelativePath(path)
         guard !clean.isEmpty else {
             await MainActor.run { failed = true }
             return
         }
-        do {
-            if let res = try await GitHubAPI(token: token).getFileData(owner: owner, repo: repoName, path: clean),
-               let image = UIImage(data: res.data) {
-                await MainActor.run { loadedImage = image; failed = false }
-            } else {
-                await MainActor.run { failed = true }
+        if let token = auth.token, !token.isEmpty {
+            do {
+                if let res = try await GitHubAPI(token: token).getFileData(owner: owner, repo: repoName, path: clean),
+                   let image = UIImage(data: res.data) {
+                    await MainActor.run { loadedImage = image; failed = false }
+                    return
+                }
+            } catch {
+                // API 读取失败时继续尝试 raw.githubusercontent.com 兜底。
             }
-        } catch {
+        }
+        // 公开仓库兜底：raw.githubusercontent.com/<owner>/<repo>/HEAD/<path>
+        let encodedPath = clean.split(separator: "/").map { part -> String in
+            String(part).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String(part)
+        }.joined(separator: "/")
+        var raw = "https://raw.githubusercontent.com/\(owner)/\(repoName)/HEAD/\(encodedPath)"
+        if GitHubDownloadProxyConfig.isEnabled,
+           let proxied = GitHubDownloadProxyConfig.proxiedURLString(original: raw, prefix: GitHubDownloadProxyConfig.currentPrefix) {
+            raw = proxied
+        }
+        if let url = URL(string: raw), let image = await fetchImage(url) {
+            await MainActor.run { loadedImage = image; failed = false }
+        } else {
             await MainActor.run { failed = true }
         }
+    }
+
+    private func normalizedRelativePath(_ raw: String) -> String {
+        var clean = raw.removingPercentEncoding ?? raw
+        if let hash = clean.firstIndex(of: "#") { clean = String(clean[..<hash]) }
+        if let query = clean.firstIndex(of: "?") { clean = String(clean[..<query]) }
+        while clean.hasPrefix("./") { clean.removeFirst(2) }
+        while clean.hasPrefix("/") { clean.removeFirst() }
+        var parts: [String] = []
+        for part in clean.split(separator: "/") {
+            if part == "." { continue }
+            if part == ".." {
+                if !parts.isEmpty { parts.removeLast() }
+                continue
+            }
+            parts.append(String(part))
+        }
+        return parts.joined(separator: "/")
+    }
+
+    private func fetchImage(_ url: URL) async -> UIImage? {
+        let config = URLSessionConfiguration.ephemeral
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 20
+        let session = URLSession(configuration: config)
+        guard let (data, _) = try? await session.data(from: url), let image = UIImage(data: data) else {
+            return nil
+        }
+        return image
     }
 }
 
@@ -1987,7 +2215,7 @@ struct MarkdownReadmePage: View {
 
     var body: some View {
         ScrollView {
-            MarkdownReadmeView(text: text, owner: owner, repoName: repoName)
+            ReadmeDocumentView(text: text, owner: owner, repoName: repoName, readmePath: title)
                 .padding(16)
         }
         .navigationTitle(title)

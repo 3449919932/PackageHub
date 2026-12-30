@@ -109,6 +109,22 @@ final class AppSettings: ObservableObject {
         set { objectWillChange.send(); ud.set(newValue, forKey: "dangerousActionAuthEnabled") }
     }
 
+    /// 定向链接总开关：关闭后 PackageHubRedirect 插件不再把 GitHub 仓库链接映射到 PackageHub。
+    /// 默认开启；同时写入共享配置供越狱插件读取。
+    var redirectLinkEnabled: Bool {
+        get {
+            if let stored = ud.object(forKey: "redirectLinkEnabled") as? Bool {
+                return stored
+            }
+            return RedirectLinkPreferences.enabled
+        }
+        set {
+            objectWillChange.send()
+            ud.set(newValue, forKey: "redirectLinkEnabled")
+            RedirectLinkPreferences.setEnabled(newValue)
+        }
+    }
+
     /// 公开仓库下载是否优先走 GitHub 加速前缀（失败会自动回退直连）。默认关闭，由用户主动开启。
     var githubProxyEnabled: Bool {
         get { (ud.object(forKey: GitHubDownloadProxyConfig.enabledKey) as? Bool) ?? false }

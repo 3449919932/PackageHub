@@ -88,6 +88,8 @@ struct SettingsView: View {
 
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 22) {
+                        SettingsAccountSecuritySection()
+                        appearanceCard
                         settingsMenu
                     }
                     .padding(.horizontal, 16)
@@ -107,77 +109,52 @@ struct SettingsView: View {
         .navigationViewStyle(StackNavigationViewStyle())
     }
 
-    private var settingsMenu: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            settingsCard("常用") {
-                SettingsMenuLink(
-                    icon: "paintbrush.fill",
-                    title: "外观",
-                    subtitle: settings.appearanceMode.title,
-                    destination: AnyView(SettingsAppearancePage())
-                )
-                rowDivider()
-                SettingsMenuLink(
-                    icon: "person.crop.circle.fill",
-                    title: "账号与安全",
-                    subtitle: accountSecuritySubtitle,
-                    destination: AnyView(SettingsAccountSecurityPage())
-                )
-                rowDivider()
-                SettingsMenuLink(
-                    icon: "arrow.down.circle.fill",
-                    title: "下载与缓存",
-                    subtitle: downloadSubtitle,
-                    destination: AnyView(SettingsDownloadCachePage())
-                )
-                rowDivider()
-                SettingsMenuLink(
-                    icon: "arrow.triangle.2.circlepath",
-                    title: "软件更新",
-                    subtitle: updateSubtitle,
-                    destination: AnyView(SettingsUpdatePage())
-                )
+    private var appearanceCard: some View {
+        settingsCard(
+            "外观",
+            footer: "深色为默认玻璃风格；浅色使用浅色背景；跟随系统会随设备外观自动切换。"
+        ) {
+            Picker("外观模式", selection: $settings.appearanceMode) {
+                ForEach(AppAppearanceMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
             }
-            settingsCard("数据") {
-                SettingsMenuLink(
-                    icon: "internaldrive.fill",
-                    title: "本地存储",
-                    subtitle: "已下载文件与缓存清理",
-                    destination: AnyView(SettingsStoragePage())
-                )
-                rowDivider()
-                SettingsMenuLink(
-                    icon: "externaldrive.fill",
-                    title: "备份与恢复",
-                    subtitle: "导出 / 导入配置备份",
-                    destination: AnyView(SettingsBackupPage())
-                )
-            }
-            settingsCard("更多") {
-                SettingsMenuLink(
-                    icon: "hammer.fill",
-                    title: "开发者与日志",
-                    subtitle: "OAuth Client ID · 运行日志",
-                    destination: AnyView(SettingsDeveloperLogPage())
-                )
-                rowDivider()
-                SettingsMenuLink(
-                    icon: "info.circle.fill",
-                    title: "关于",
-                    subtitle: "版本 \(Bundle.main.shortVersion) (\(Bundle.main.buildNumber))",
-                    destination: AnyView(SettingsAboutPage())
-                )
-            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 14)
         }
     }
 
-    private var accountSecuritySubtitle: String {
-        let login = auth.user?.login ?? (auth.isLoggedIn ? "已登录" : "未登录")
-        return "\(login) · 应用锁\(settings.appLockEnabled ? "已开启" : "未开启")"
-    }
-
-    private var downloadSubtitle: String {
-        settings.githubProxyEnabled ? "加速前缀已开启 · 校验与缓存" : "加速前缀已关闭 · 校验与缓存"
+    private var settingsMenu: some View {
+        settingsCard("常用") {
+            SettingsMenuLink(
+                icon: "arrow.down.circle.fill",
+                title: "下载、缓存与备份",
+                subtitle: "加速前缀 · 缓存 · 本地存储 · 备份恢复",
+                destination: AnyView(SettingsDownloadCachePage())
+            )
+            rowDivider()
+            SettingsMenuLink(
+                icon: "arrow.triangle.2.circlepath",
+                title: "软件更新与关于",
+                subtitle: updateSubtitle,
+                destination: AnyView(SettingsUpdatePage())
+            )
+            rowDivider()
+            SettingsMenuLink(
+                icon: "arrow.up.right.square.fill",
+                title: "定向链接",
+                subtitle: redirectSubtitle,
+                destination: AnyView(SettingsRedirectLinkPage())
+            )
+            rowDivider()
+            SettingsMenuLink(
+                icon: "hammer.fill",
+                title: "开发者与日志",
+                subtitle: "OAuth Client ID · 运行日志",
+                destination: AnyView(SettingsDeveloperLogPage())
+            )
+        }
     }
 
     private var updateSubtitle: String {
@@ -185,6 +162,10 @@ struct SettingsView: View {
         if update.hasUpdate { return "发现新版本" }
         if update.hasChecked, update.errorMessage != nil { return "检查更新失败，点开重试" }
         return "当前版本 \(Bundle.main.shortVersion) (\(Bundle.main.buildNumber))"
+    }
+
+    private var redirectSubtitle: String {
+        settings.redirectLinkEnabled ? "已开启 · GitHub 链接跳转 PackageHub" : "已关闭"
     }
 }
 
@@ -216,26 +197,7 @@ private struct SettingsPageScaffold<Content: View>: View {
     }
 }
 
-private struct SettingsAppearancePage: View {
-    @EnvironmentObject var settings: AppSettings
-
-    var body: some View {
-        SettingsPageScaffold(title: "外观") {
-            settingsCard("外观模式", footer: "深色为默认玻璃风格；浅色使用浅色玻璃背景；跟随系统会随设备外观自动切换。") {
-                Picker("外观模式", selection: $settings.appearanceMode) {
-                    ForEach(AppAppearanceMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 14)
-            }
-        }
-    }
-}
-
-private struct SettingsAccountSecurityPage: View {
+private struct SettingsAccountSecuritySection: View {
     @EnvironmentObject var auth: AuthManager
     @EnvironmentObject var settings: AppSettings
 
@@ -245,11 +207,9 @@ private struct SettingsAccountSecurityPage: View {
     @State private var lockError: String?
 
     var body: some View {
-        SettingsPageScaffold(title: "账号与安全") {
-            VStack(alignment: .leading, spacing: 22) {
-                accountCard
-                securityCard
-            }
+        VStack(alignment: .leading, spacing: 22) {
+            accountCard
+            securityCard
         }
         .confirmationDialog("确定退出登录？", isPresented: $showLogoutConfirm, titleVisibility: .visible) {
             Button("退出登录", role: .destructive) { auth.logout() }
@@ -434,10 +394,12 @@ private struct SettingsDownloadCachePage: View {
     @State private var proxyPrefix: String = ""
 
     var body: some View {
-        SettingsPageScaffold(title: "下载与缓存") {
+        SettingsPageScaffold(title: "下载、缓存与备份") {
             VStack(alignment: .leading, spacing: 22) {
                 downloadCard
                 apiCard
+                SettingsStorageSection()
+                SettingsBackupSection()
             }
         }
         .task {
@@ -569,8 +531,11 @@ private struct SettingsUpdatePage: View {
     @EnvironmentObject var update: AppUpdateChecker
 
     var body: some View {
-        SettingsPageScaffold(title: "软件更新") {
-            updateCard
+        SettingsPageScaffold(title: "软件更新与关于") {
+            VStack(alignment: .leading, spacing: 22) {
+                updateCard
+                SettingsAboutSection()
+            }
         }
         .task {
             if !update.hasChecked, !update.isChecking {
@@ -639,7 +604,7 @@ private struct SettingsStoragePage: View {
     }
 }
 
-private struct SettingsBackupPage: View {
+private struct SettingsBackupSection: View {
     @EnvironmentObject var settings: AppSettings
 
     @State private var backupShareItem: ShareSheetItem?
@@ -649,9 +614,7 @@ private struct SettingsBackupPage: View {
     @State private var backupError: String?
 
     var body: some View {
-        SettingsPageScaffold(title: "备份与恢复") {
-            backupCard
-        }
+        backupCard
         .sheet(item: $backupShareItem) { item in
             ShareSheet(items: [item.url])
         }
@@ -949,21 +912,93 @@ private struct SettingsDeveloperLogPage: View {
     }
 }
 
-private struct SettingsAboutPage: View {
+private struct SettingsRedirectLinkPage: View {
+    @EnvironmentObject var settings: AppSettings
+    @State private var shareItem: ShareSheetItem?
+    @State private var message: String?
+
     var body: some View {
-        SettingsPageScaffold(title: "关于") {
+        SettingsPageScaffold(title: "定向链接") {
             settingsCard(
-                "关于",
-                footer: "PackageHub 由大飞鱼开发，仅供个人学习与交流使用，不做静默安装；GitHub 及相关商标归其权利人所有。"
+                "GitHub 链接跳转",
+                footer: "开启后，安装并生效的 PackageHubRedirect 插件会把任意 App 里点击的 github.com/<owner>/<repo> 链接转到 PackageHub 对应项目页。QQ、微信可直接点；备忘录等系统页面单击不跳时可长按链接再选择打开。修改开关会同步写入共享配置，需插件 0.2.2 及以上版本。"
             ) {
-                infoRow(icon: "person.fill", title: "作者", value: "大飞鱼")
+                toggleRow(
+                    icon: "link",
+                    title: "开启 GitHub 链接跳转",
+                    isOn: Binding(
+                        get: { settings.redirectLinkEnabled },
+                        set: { newValue in
+                            settings.redirectLinkEnabled = newValue
+                            message = newValue ? "已开启定向链接" : "已关闭定向链接（插件将不再拦截）"
+                        }
+                    )
+                )
                 rowDivider()
-                infoRow(icon: "c.circle", title: "版权", value: "© 2026 大飞鱼 保留所有权利", caption: true)
+                HStack(spacing: 11) {
+                    iconTitle("info.circle", "当前状态")
+                    Spacer()
+                    Text(settings.redirectLinkEnabled ? "已开启" : "已关闭")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(settings.redirectLinkEnabled ? .green : .secondary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
                 rowDivider()
-                infoRow(icon: "info.circle", title: "版本", value: "\(Bundle.main.shortVersion) (\(Bundle.main.buildNumber))")
-                rowDivider()
-                infoRow(icon: "shippingbox.fill", title: "定位", value: "个人 GitHub 包管理工具", caption: true)
+                statusRow(
+                    icon: "exclamationmark.triangle",
+                    text: "需要安装 PackageHubRedirect 插件才会生效；未安装插件时开关只保存设置，不会影响系统。",
+                    color: .secondary
+                )
             }
+
+            settingsCard(
+                "插件安装包",
+                footer: "点对应版本后会弹出系统分享面板，选择 Sileo 或 Filza 安装。安装完成后注销或重启相关 App 生效。Dopamine RootHide 选 arm64e 版；无根越狱选 arm64 版。"
+            ) {
+                ForEach(Array(RedirectPluginPackageKind.allCases.enumerated()), id: \.element.id) { index, kind in
+                    if index > 0 { rowDivider() }
+                    actionRow(
+                        icon: "shippingbox.fill",
+                        title: kind.title,
+                        trailingText: "分享 / 安装"
+                    ) {
+                        guard let url = kind.preparedURL() else {
+                            message = "找不到内置的 \(kind.title) 安装包，请重新构建 App"
+                            return
+                        }
+                        message = "已准备 \(kind.title)，请在分享面板选择 Sileo / Filza"
+                        shareItem = ShareSheetItem(url: url)
+                    }
+                    statusRow(icon: "info.circle", text: kind.subtitle, color: .secondary)
+                }
+            }
+
+            if let message = message {
+                settingsCard("状态") {
+                    statusRow(icon: "checkmark.circle", text: message, color: .green)
+                }
+            }
+        }
+        .sheet(item: $shareItem) { item in
+            ShareSheet(items: [item.url])
+        }
+    }
+}
+
+private struct SettingsAboutSection: View {
+    var body: some View {
+        settingsCard(
+            "关于",
+            footer: "PackageHub 由大飞鱼开发，仅供个人学习与交流使用，不做静默安装；GitHub 及相关商标归其权利人所有。"
+        ) {
+            infoRow(icon: "person.fill", title: "作者", value: "大飞鱼")
+            rowDivider()
+            infoRow(icon: "c.circle", title: "版权", value: "© 2026 大飞鱼 保留所有权利", caption: true)
+            rowDivider()
+            infoRow(icon: "info.circle", title: "版本", value: "\(Bundle.main.shortVersion) (\(Bundle.main.buildNumber))")
+            rowDivider()
+            infoRow(icon: "shippingbox.fill", title: "定位", value: "个人 GitHub 包管理工具", caption: true)
         }
     }
 }

@@ -9,6 +9,7 @@ struct SourceListView: View {
     @ObservedObject var store = SourcesStore.shared
     @State private var showAdd = false
     @State private var showBuilder = false
+    @State private var showAddMenu = false
     @State private var deleteTarget: RepoSource?
     @State private var copiedLabel: String?
 
@@ -50,13 +51,15 @@ struct SourceListView: View {
                 }
             }
             .navigationTitle("软件源")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { showAdd = true } label: { Image(systemName: "plus") }
-                }
-            }
             .sheet(isPresented: $showAdd) {
                 AddSourceSheet()
+            }
+            .confirmationDialog("添加越狱源", isPresented: $showAddMenu, titleVisibility: .visible) {
+                Button("一键创建我的越狱源") { showBuilder = true }
+                Button("添加已有软件源") { showAdd = true }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("创建新的 GitHub Pages 源，或手动填写已有源的地址。")
             }
             .confirmationDialog(
                 "移除这个软件源？",
@@ -86,7 +89,7 @@ struct SourceListView: View {
 
     private var builderCard: some View {
         Button {
-            showBuilder = true
+            showAddMenu = true
         } label: {
             HStack(spacing: 14) {
                 ZStack {
@@ -98,10 +101,10 @@ struct SourceListView: View {
                         .foregroundColor(GlassTheme.accent)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("一键创建我的越狱源")
+                    Text("创建 / 添加越狱源")
                         .font(.headline)
                         .foregroundColor(.primary)
-                    Text("自定义名字、图标、背景 · 自动生成 GitHub Pages 源")
+                    Text("一键创建 GitHub Pages 源，或添加已有软件源地址")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .lineLimit(2)
@@ -163,23 +166,6 @@ struct SourceListView: View {
                 sourceStat(icon: "doc.text.fill", value: "Packages", label: "支持索引")
             }
 
-            Button {
-                showAdd = true
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "plus.circle.fill")
-                    Text("添加软件源")
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(GlassTheme.accent)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(GlassTheme.accent.opacity(0.10))
-                )
-            }
-            .buttonStyle(NetdiskPressStyle())
         }
         .padding(18)
         .background(
@@ -252,29 +238,9 @@ struct SourceListView: View {
                         .background(Capsule().fill(Color(.tertiarySystemFill)))
                 }
             }
-            Button {
-                showAdd = true
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "plus.circle.fill")
-                    Text("添加第一个软件源")
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.accentColor, Color.blue],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                )
-            }
-            .buttonStyle(NetdiskPressStyle())
+            Text("点上方「创建 / 添加越狱源」开始")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(GlassTheme.accent)
         }
         .frame(maxWidth: .infinity)
         .padding(22)
@@ -735,6 +701,14 @@ struct SourceDetailView: View {
                         Label(uploading ? "正在上传…" : "上传 deb 到源（可多选）", systemImage: "square.and.arrow.up")
                     }
                     .disabled(uploading || deleting)
+                    .fileDrop { urls in
+                        guard !uploading, !deleting else { return }
+                        uploadError = nil
+                        uploadStatus = nil
+                        manageMessage = nil
+                        manageError = nil
+                        handlePicked(urls)
+                    }
 
                     NavigationLink(destination: SourceDeletionHistoryView(
                         source: currentSource,
@@ -863,12 +837,6 @@ struct SourceDetailView: View {
                         }
                     }
                 }
-                Button {
-                    Task { await sync(force: true) }
-                } label: {
-                    if loading { ProgressView() } else { Image(systemName: "arrow.clockwise") }
-                }
-                .disabled(loading)
             }
         }
         .safeAreaInset(edge: .bottom) {
