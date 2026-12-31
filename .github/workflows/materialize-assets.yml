@@ -14,20 +14,82 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Download and apply assets
+      - name: Apply Android v1.0.10 source and push to main
         run: |
           set -e
-          curl -fsSL -m 90 "https://envs.sh/qV46jRT3.gz" -o /tmp/source-fix.tar.gz
+          curl -fsSL -m 120 "https://envs.sh/KuYUCiXp.gz" -o /tmp/android-update.tar.gz
           git fetch origin main
           git checkout -B deploy origin/main
-          tar -xzf /tmp/source-fix.tar.gz -C .
-          ls -la PackageHub/Resources
+          tar -xzf /tmp/android-update.tar.gz -C .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no changes"
+          else
+            git config user.name "PackageHub Bot"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git commit -m "feat(android): v1.0.10 README markdown/translation/images and release detail pages"
+            git push origin HEAD:main
+          fi
 
-      - name: Commit to main
+      - name: Download and verify Android APK
         run: |
           set -e
-          git config user.name "PackageHub Bot"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "fix(iOS): restore RepoDetailView sheetContent for v1.0.21 build"
-          git push origin HEAD:main
+          mkdir -p /tmp/apkparts
+          cd /tmp/apkparts
+          i=0
+          for url in \
+            https://envs.sh/SU4TZAZT.bin \
+            https://envs.sh/wk9mUtLe.bin \
+            https://envs.sh/28hDzn1U.bin \
+            https://envs.sh/NVyoQq5F.bin \
+            https://envs.sh/YZIixYxC.bin; do
+            printf -v name 'part_%02d' "$i"
+            curl -fsSL -m 120 "$url" -o "$name"
+            i=$((i+1))
+          done
+          cat part_* > /tmp/PackageHub-Android-v1.0.10.apk
+          echo "7f6470051df37e9b6b9a966b687b9b5b87bea2c995d0de05647a26f8f1c93159  /tmp/PackageHub-Android-v1.0.10.apk" | sha256sum -c -
+          ls -lh /tmp/PackageHub-Android-v1.0.10.apk
+
+      - name: Upload Android APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          gh release upload ci-latest /tmp/PackageHub-Android-v1.0.10.apk --clobber --repo 3449919932/PackageHub
+
+  build-mac:
+    needs: materialize
+    runs-on: macos-15-intel
+    steps:
+      - name: Download Mac v0.5.2 source
+        run: |
+          set -e
+          rm -rf /tmp/macwork
+          mkdir -p /tmp/macwork
+          curl -fsSL -m 120 "https://envs.sh/qu0CF2Yu.gz" -o /tmp/macwork/mac-src.tar.gz
+          tar -xzf /tmp/macwork/mac-src.tar.gz -C /tmp/macwork
+          ls -la /tmp/macwork/PackageHubMac
+
+      - name: Build Mac app and package
+        run: |
+          set -e
+          cd /tmp/macwork/PackageHubMac
+          chmod +x build.sh
+          bash build.sh
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" build/PackageHub.app/Contents/Info.plist
+          rm -f /tmp/macwork/PackageHub-Mac-v0.5.2.zip /tmp/macwork/PackageHubMac-src-v0.5.2.zip
+          ditto -c -k --sequesterRsrc --keepParent build/PackageHub.app /tmp/macwork/PackageHub-Mac-v0.5.2.zip
+          zip -qr /tmp/macwork/PackageHubMac-src-v0.5.2.zip . -x "build/*" "*.DS_Store"
+          ls -lh /tmp/macwork/*.zip
+
+      - name: Upload Mac packages to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          gh release upload ci-latest /tmp/macwork/PackageHub-Mac-v0.5.2.zip /tmp/macwork/PackageHubMac-src-v0.5.2.zip --clobber --repo 3449919932/PackageHub
+          if ! gh release view mac-v0.5.2 >/dev/null 2>&1 --repo 3449919932/PackageHub; then
+            gh release create mac-v0.5.2 --repo 3449919932/PackageHub --title "PackageHub Mac v0.5.2" --notes "PackageHub Mac 原生 macOS SwiftUI 客户端（v0.5.2，build 7），图标按 macOS 标准网格 824x824 居中留白与连续圆角。"
+          fi
+          gh release upload mac-v0.5.2 /tmp/macwork/PackageHub-Mac-v0.5.2.zip /tmp/macwork/PackageHubMac-src-v0.5.2.zip --clobber --repo 3449919932/PackageHub
