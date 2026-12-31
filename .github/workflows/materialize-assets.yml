@@ -80,7 +80,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" build/PackageHub.app/Contents/Info.plist
           rm -f /tmp/macwork/PackageHub-Mac-v0.5.2.zip /tmp/macwork/PackageHubMac-src-v0.5.2.zip
           ditto -c -k --sequesterRsrc --keepParent build/PackageHub.app /tmp/macwork/PackageHub-Mac-v0.5.2.zip
-          zip -qr /tmp/macwork/PackageHubMac-src-v0.5.2.zip . -x "build/*" "*.DS_Store"
+          (cd /tmp/macwork && zip -qr /tmp/macwork/PackageHubMac-src-v0.5.2.zip PackageHubMac -x "PackageHubMac/build/*" "*.DS_Store")
           ls -lh /tmp/macwork/*.zip
 
       - name: Upload Mac packages to GitHub Releases
