@@ -71,6 +71,7 @@ data class Release(
     val prerelease: Boolean = false,
     val createdAt: String = "",
     val publishedAt: String? = null,
+    val body: String? = null,
     val assets: List<ReleaseAsset> = emptyList()
 )
 

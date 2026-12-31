@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
@@ -45,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,17 +59,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.packagehub.app.AppViewModel
+import com.packagehub.app.Repo
 import com.packagehub.app.PublicDetail
 import com.packagehub.app.PublicTarget
 import com.packagehub.app.RepoContentItem
+import com.packagehub.app.Release
+import com.packagehub.app.ReadmeTranslationService
 import com.packagehub.app.formatBytes
 import com.packagehub.app.shareFile
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExploreScreen(
     vm: AppViewModel,
-    onOpenPublic: (PublicTarget) -> Unit
+    onOpenPublic: (PublicTarget) -> Unit,
+    onOpenStarred: () -> Unit
 ) {
     val results by vm.exploreResults.collectAsState()
     val loading by vm.exploreLoading.collectAsState()
@@ -84,7 +91,16 @@ fun ExploreScreen(
                 title = { Text("发现开源", fontWeight = FontWeight.Bold) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
-                )
+                ),
+                actions = {
+                    IconButton(onClick = onOpenStarred) {
+                        Text(
+                            text = "★",
+                            fontSize = 19.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
             )
         }
     ) { padding ->
@@ -275,14 +291,14 @@ fun PublicRepoDetailScreen(
     target: PublicTarget,
     onBack: () -> Unit
 ) {
-    BackHandler { onBack() }
-
     val context = LocalContext.current
     val downloads by vm.downloads.collectAsState()
+    val token by vm.token.collectAsState()
     var detail by remember { mutableStateOf<PublicDetail?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    var selectedRelease by remember { mutableStateOf<Release?>(null) }
     val install = rememberApkInstaller()
 
     LaunchedEffect(target.owner, target.name, reloadKey) {
@@ -293,6 +309,19 @@ fun PublicRepoDetailScreen(
             .onFailure { e -> error = e.message ?: "加载失败" }
         loading = false
     }
+
+    val selected = selectedRelease
+    val loadedDetail = detail
+    if (selected != null && loadedDetail != null) {
+        ReleaseDetailScreen(
+            vm = vm,
+            repo = loadedDetail.repo,
+            release = selected,
+            onBack = { selectedRelease = null }
+        )
+        return
+    }
+    BackHandler { onBack() }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -382,6 +411,7 @@ fun PublicRepoDetailScreen(
             val d = detail
             if (d != null) {
                 item { RepoHeaderCard(d.repo) }
+                item { RepoStarCard(vm = vm, repo = d.repo) }
 
                 if (d.contents.isNotEmpty()) {
                     item { RepoContentsCard(d.contents) }
@@ -389,14 +419,6 @@ fun PublicRepoDetailScreen(
 
                 if (!d.readme.isNullOrBlank()) {
                     item {
-                        val readmeText = remember(d.readme) {
-                            val raw = d.readme.orEmpty()
-                            if (raw.length > 9000) {
-                                raw.take(9000) + "\n\n…（内容较长，完整 README 请在 GitHub 查看）"
-                            } else {
-                                raw
-                            }
-                        }
                         Column {
                             Text(
                                 text = "README 说明",
@@ -404,20 +426,7 @@ fun PublicRepoDetailScreen(
                                 fontSize = 14.sp,
                                 modifier = Modifier.padding(start = 2.dp, bottom = 6.dp)
                             )
-                            ElevatedCard(
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                SelectionContainer {
-                                    Text(
-                                        text = readmeText,
-                                        fontSize = 12.sp,
-                                        lineHeight = 18.sp,
-                                        modifier = Modifier.padding(14.dp)
-                                    )
-                                }
-                            }
+                            PublicReadmeCard(vm = vm, repo = d.repo, raw = d.readme.orEmpty())
                         }
                     }
                 }
@@ -448,16 +457,179 @@ fun PublicRepoDetailScreen(
                     }
                 } else {
                     items(d.releases, key = { it.id }) { release ->
-                        ReleaseCard(
-                            repo = d.repo,
-                            release = release,
-                            downloads = downloads,
-                            vm = vm,
-                            onInstall = install,
-                            onShare = { path, name -> shareFile(context, path, name) }
+                        ReleaseVersionRow(release = release) {
+                            selectedRelease = release
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PublicReadmeCard(vm: AppViewModel, repo: Repo, raw: String) {
+    val token by vm.token.collectAsState()
+    val scope = rememberCoroutineScope()
+    var translated by remember(raw) { mutableStateOf<String?>(null) }
+    var showTranslated by remember(raw) { mutableStateOf(false) }
+    var translating by remember(raw) { mutableStateOf(false) }
+    var translateError by remember(raw) { mutableStateOf<String?>(null) }
+
+    ElevatedCard(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (showTranslated && translated != null) "README.md · 中文译文" else "README.md",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    enabled = !translating,
+                    onClick = {
+                        if (translated != null) {
+                            showTranslated = !showTranslated
+                            translateError = null
+                        } else if (raw.isNotBlank()) {
+                            translating = true
+                            translateError = null
+                            scope.launch {
+                                try {
+                                    translated = ReadmeTranslationService.translateToSimplifiedChinese(raw)
+                                    showTranslated = true
+                                } catch (e: Exception) {
+                                    translateError = e.message ?: "翻译失败，请稍后再试"
+                                } finally {
+                                    translating = false
+                                }
+                            }
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    if (translating) {
+                        CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.size(4.dp))
+                        Text("翻译中…", fontSize = 12.sp)
+                    } else {
+                        Text(
+                            when {
+                                translated == null -> "翻译为中文"
+                                showTranslated -> "查看原文"
+                                else -> "查看译文"
+                            },
+                            fontSize = 12.sp
                         )
                     }
                 }
+            }
+            if (!translateError.isNullOrBlank()) {
+                Text(
+                    text = "翻译失败：${translateError.orEmpty()}",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            MarkdownReadmeView(
+                text = if (showTranslated && translated != null) translated.orEmpty() else raw,
+                owner = repo.owner,
+                repoName = repo.repoName,
+                token = token
+            )
+        }
+    }
+}
+
+@Composable
+private fun RepoStarCard(vm: AppViewModel, repo: Repo) {
+    var starred by remember(repo.id) { mutableStateOf<Boolean?>(null) }
+    var working by remember(repo.id) { mutableStateOf(false) }
+    var error by remember(repo.id) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(repo.id) {
+        starred = null
+        error = null
+        vm.fetchRepoStarred(repo.owner, repo.repoName)
+            .onSuccess { starred = it }
+            .onFailure { error = it.message ?: "查询 Star 状态失败" }
+    }
+
+    ElevatedCard(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "我的收藏",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = when {
+                            error != null -> "登录后可 Star 到 GitHub 账号并收藏"
+                            starred == true -> "已 Star 到你的 GitHub 账号，同步显示在「我的收藏」"
+                            starred == false -> "Star 会同步到 GitHub 账号，相当于云端收藏"
+                            else -> "正在查询 GitHub Star 状态…"
+                        },
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.size(10.dp))
+                if (starred == null && error == null) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                } else {
+                    Button(
+                        onClick = {
+                            val current = starred ?: return@Button
+                            if (working) return@Button
+                            working = true
+                            error = null
+                            val target = !current
+                            scope.launch {
+                                vm.setRepoStarred(repo, target)
+                                    .onSuccess { starred = target }
+                                    .onFailure { error = it.message ?: "Star 操作失败" }
+                                working = false
+                            }
+                        },
+                        enabled = starred != null && !working
+                    ) {
+                        if (working) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Text(
+                                text = if (starred == true) "已 Star · 点按取消" else "★ Star 收藏",
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+            if (error != null && starred == null) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = error.orEmpty(),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.error
+                )
             }
         }
     }

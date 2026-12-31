@@ -1,6 +1,7 @@
 package com.packagehub.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +59,7 @@ import com.packagehub.app.DownloadState
 import com.packagehub.app.Release
 import com.packagehub.app.ReleaseAsset
 import com.packagehub.app.Repo
+import com.packagehub.app.ReadmeTranslationService
 import com.packagehub.app.formatBytes
 import com.packagehub.app.formatDateOnly
 import com.packagehub.app.openUrl
@@ -71,17 +73,28 @@ fun ProjectDetailScreen(
     repo: Repo,
     onBack: () -> Unit
 ) {
-    BackHandler { onBack() }
-
     val context = LocalContext.current
     val downloads by vm.downloads.collectAsState()
     var releases by remember { mutableStateOf<List<Release>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var selectedRelease by remember { mutableStateOf<Release?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
     val install = rememberApkInstaller()
     var showReadme by remember { mutableStateOf(false) }
     var showSourceBrowser by remember { mutableStateOf(false) }
+    val selected = selectedRelease
+
+    if (selected != null) {
+        ReleaseDetailScreen(
+            vm = vm,
+            repo = repo,
+            release = selected,
+            onBack = { selectedRelease = null }
+        )
+        return
+    }
+    BackHandler { onBack() }
 
     if (showSourceBrowser) {
         SourceBrowserScreen(vm = vm, repo = repo, onBack = { showSourceBrowser = false })
@@ -259,14 +272,9 @@ fun ProjectDetailScreen(
                 }
                 else -> {
                     items(releases, key = { it.id }) { release ->
-                        ReleaseCard(
-                            repo = repo,
-                            release = release,
-                            downloads = downloads,
-                            vm = vm,
-                            onInstall = install,
-                            onShare = { path, name -> shareFile(context, path, name) }
-                        )
+                        ReleaseVersionRow(release = release) {
+                            selectedRelease = release
+                        }
                     }
                 }
             }
@@ -502,5 +510,208 @@ private fun ReleaseAssetItem(
             onInstall = onInstall,
             onShare = { path -> onShare(path, asset.displayName) }
         )
+    }
+}
+@Composable
+fun ReleaseVersionRow(
+    release: Release,
+    onClick: () -> Unit
+) {
+    val totalSize = release.assets.sumOf { it.size }
+    ElevatedCard(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth().clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = release.tagName,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (release.prerelease) {
+                        Spacer(Modifier.size(6.dp))
+                        PillBadge("预发布", Color(0xFFD97706))
+                    }
+                }
+                if (!release.name.isNullOrBlank() && release.name != release.tagName) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = release.name,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = buildString {
+                        append("发布于 ${formatDateOnly(release.publishedAt ?: release.createdAt)}")
+                        append(" · ${release.assets.size} 个附件")
+                        if (totalSize > 0) append(" · ${formatBytes(totalSize)}")
+                    },
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.size(8.dp))
+            Text(
+                text = "›",
+                fontSize = 24.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReleaseDetailScreen(
+    vm: AppViewModel,
+    repo: Repo,
+    release: Release,
+    onBack: () -> Unit
+) {
+    BackHandler { onBack() }
+    val context = LocalContext.current
+    val downloads by vm.downloads.collectAsState()
+    val token by vm.token.collectAsState()
+    val install = rememberApkInstaller()
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                title = {
+                    Column {
+                        Text(
+                            text = release.tagName.ifBlank { "Release" },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = repo.fullName,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.padding(padding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                ElevatedCard(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = release.tagName.ifBlank { "Release" },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (release.prerelease) PillBadge("预发布", Color(0xFFD97706))
+                        }
+                        if (!release.name.isNullOrBlank() && release.name != release.tagName) {
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = release.name,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "发布于 ${formatDateOnly(release.publishedAt ?: release.createdAt)} · ${release.assets.size} 个附件",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!release.body.isNullOrBlank()) {
+                            Spacer(Modifier.height(12.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                            Spacer(Modifier.height(10.dp))
+                            MarkdownReadmeView(
+                                text = release.body.orEmpty(),
+                                owner = repo.owner,
+                                repoName = repo.repoName,
+                                token = token
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "附件（${release.assets.size}）",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(start = 2.dp, top = 2.dp)
+                )
+            }
+
+            if (release.assets.isEmpty()) {
+                item {
+                    ElevatedCard(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "这个 Release 没有附件",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            } else {
+                items(release.assets, key = { it.id }) { asset ->
+                    ElevatedCard(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            ReleaseAssetItem(
+                                repo = repo,
+                                asset = asset,
+                                state = downloads[vm.assetKey(asset)],
+                                vm = vm,
+                                onInstall = install,
+                                onShare = { path, name -> shareFile(context, path, name) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

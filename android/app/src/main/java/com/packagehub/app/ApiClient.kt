@@ -260,6 +260,7 @@ object Api {
             prerelease = o.optBoolean("prerelease", false),
             createdAt = o.optString("created_at"),
             publishedAt = o.nullableString("published_at"),
+            body = o.nullableString("body"),
             assets = assets
         )
     }
@@ -299,6 +300,52 @@ object Api {
         val total = obj.optInt("total_count", items.size)
         val hasNext = page * perPage < total && items.isNotEmpty()
         return items to if (hasNext) page + 1 else null
+    }
+
+    suspend fun starredRepos(token: String, page: Int, perPage: Int = 100): Pair<List<Repo>, Int?> {
+        val res = apiGet(
+            "/user/starred?sort=created&direction=desc&per_page=$perPage&page=$page",
+            token
+        )
+        val arr = JSONArray(res.text())
+        val items = ArrayList<Repo>(arr.length())
+        for (i in 0 until arr.length()) {
+            items.add(parseRepo(arr.getJSONObject(i)))
+        }
+        val hasNext = res.headers["link"]?.contains("rel=\"next\"") == true
+        return items to if (hasNext) page + 1 else null
+    }
+
+    suspend fun isRepoStarred(token: String?, owner: String, repo: String): Boolean {
+        val res = apiGet("/user/starred/${enc(owner)}/${enc(repo)}", token, allow404 = true)
+        return res.code in 200..299
+    }
+
+    suspend fun setRepoStarred(token: String, owner: String, repo: String, starred: Boolean) {
+        withContext(Dispatchers.IO) {
+            val url = "$API_BASE/user/starred/${enc(owner)}/${enc(repo)}"
+            val res = try {
+                httpRequest(
+                    url = url,
+                    method = if (starred) "PUT" else "DELETE",
+                    headers = gitHubHeaders(token),
+                    body = if (starred) ByteArray(0) else null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                throw e
+            } catch (e: Exception) {
+                throw ApiException(0, "网络错误：${e.message ?: e.javaClass.simpleName}")
+            }
+            notifyRateLimit(res.headers)
+            when (res.code) {
+                in 200..299 -> Unit
+                401 -> throw ApiException(401, "GitHub 登录已失效（401），请重新登录")
+                404 -> throw ApiException(404, "仓库不存在或无权访问（404）")
+                else -> throw ApiException(res.code, errorMessage(res))
+            }
+        }
     }
 
     suspend fun repoByFullName(token: String?, owner: String, repo: String): Repo {

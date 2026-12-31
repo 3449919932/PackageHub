@@ -41,6 +41,7 @@ import com.packagehub.app.ui.PublicRepoDetailScreen
 import com.packagehub.app.ui.SettingsScreen
 import com.packagehub.app.ui.SourceDetailScreen
 import com.packagehub.app.ui.SourcesScreen
+import com.packagehub.app.ui.StarredScreen
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -88,6 +89,7 @@ fun AppRoot(vm: AppViewModel) {
     var selectedRepo by remember { mutableStateOf<Repo?>(null) }
     var selectedSource by remember { mutableStateOf<RepoSource?>(null) }
     var publicTarget by remember { mutableStateOf<PublicTarget?>(null) }
+    var showStarred by rememberSaveable { mutableStateOf(false) }
     val token by vm.token.collectAsState()
 
     LaunchedEffect(token) {
@@ -96,6 +98,8 @@ fun AppRoot(vm: AppViewModel) {
             vm.loadRepos()
         } else {
             selectedRepo = null
+            publicTarget = null
+            showStarred = false
         }
     }
 
@@ -129,6 +133,13 @@ fun AppRoot(vm: AppViewModel) {
                 vm = vm,
                 target = target,
                 onBack = { publicTarget = null }
+            )
+        }
+        showStarred -> {
+            StarredScreen(
+                vm = vm,
+                onBack = { showStarred = false },
+                onOpenPublic = { publicTarget = it }
             )
         }
         else -> {
@@ -181,7 +192,8 @@ fun AppRoot(vm: AppViewModel) {
                         )
                         3 -> ExploreScreen(
                             vm = vm,
-                            onOpenPublic = { publicTarget = it }
+                            onOpenPublic = { publicTarget = it },
+                            onOpenStarred = { showStarred = true }
                         )
                         else -> SettingsScreen(
                             vm = vm,

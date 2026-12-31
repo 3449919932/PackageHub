@@ -39,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.packagehub.app.AppViewModel
+import com.packagehub.app.ReadmeTranslationService
 import com.packagehub.app.Repo
 import com.packagehub.app.RepoContentItem
 import com.packagehub.app.formatBytes
@@ -71,18 +73,50 @@ fun ReadmeViewerScreen(
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
+    val token by vm.token.collectAsState()
+    val scope = rememberCoroutineScope()
     var readme by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    var translated by remember(repo.fullName) { mutableStateOf<String?>(null) }
+    var showTranslated by remember(repo.fullName) { mutableStateOf(false) }
+    var translating by remember(repo.fullName) { mutableStateOf(false) }
+    var translateError by remember(repo.fullName) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(repo.fullName, reloadKey) {
         loading = true
         error = null
+        translated = null
+        showTranslated = false
+        translateError = null
         vm.fetchRepoReadme(repo)
             .onSuccess { readme = it }
             .onFailure { error = it.message ?: "读取说明失败" }
         loading = false
+    }
+
+    fun toggleTranslation() {
+        if (!readme.isNullOrBlank() && !translating) {
+            if (translated != null) {
+                showTranslated = !showTranslated
+                translateError = null
+            } else {
+                translating = true
+                translateError = null
+                scope.launch {
+                    try {
+                        val result = ReadmeTranslationService.translateToSimplifiedChinese(readme.orEmpty())
+                        translated = result
+                        showTranslated = true
+                    } catch (e: Exception) {
+                        translateError = e.message ?: "翻译失败，请稍后再试"
+                    } finally {
+                        translating = false
+                    }
+                }
+            }
+        }
     }
 
     Scaffold(
@@ -96,6 +130,27 @@ fun ReadmeViewerScreen(
                 },
                 title = { Text("项目说明", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
                 actions = {
+                    if (!readme.isNullOrBlank()) {
+                        TextButton(
+                            enabled = !loading && !translating,
+                            onClick = { toggleTranslation() }
+                        ) {
+                            if (translating) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.size(5.dp))
+                                Text("翻译中…", fontSize = 12.sp)
+                            } else {
+                                Text(
+                                    when {
+                                        translated == null -> "翻译为中文"
+                                        showTranslated -> "查看原文"
+                                        else -> "查看译文"
+                                    },
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
                     IconButton(onClick = { reloadKey += 1 }, enabled = !loading) {
                         Icon(Icons.Default.Refresh, contentDescription = "刷新")
                     }
@@ -151,16 +206,40 @@ fun ReadmeViewerScreen(
                                 Text("当前 Android 端只读展示，可在 GitHub 网页维护 README。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             else -> Column {
-                                Text("README.md", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.height(8.dp))
-                                SelectionContainer {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = readme.orEmpty(),
-                                        fontSize = 13.sp,
-                                        lineHeight = 20.sp,
-                                        modifier = Modifier.fillMaxWidth()
+                                        text = if (showTranslated && translated != null) "README.md · 中文译文" else "README.md",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (translated != null) {
+                                        Text(
+                                            text = "机器翻译",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (!translateError.isNullOrBlank()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = "翻译失败：${translateError.orEmpty()}",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.error
                                     )
                                 }
+                                Spacer(Modifier.height(8.dp))
+                                MarkdownReadmeView(
+                                    text = if (showTranslated && translated != null) translated.orEmpty() else readme.orEmpty(),
+                                    owner = repo.owner,
+                                    repoName = repo.repoName,
+                                    token = token
+                                )
                             }
                         }
                     }

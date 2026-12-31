@@ -100,6 +100,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private var exploreJob: Job? = null
 
+    // ---------- 我的收藏（GitHub Star） ----------
+    private val _starred = MutableStateFlow<List<Repo>>(emptyList())
+    val starred: StateFlow<List<Repo>> = _starred.asStateFlow()
+
+    private val _starredLoading = MutableStateFlow(false)
+    val starredLoading: StateFlow<Boolean> = _starredLoading.asStateFlow()
+
+    private val _starredLoadingMore = MutableStateFlow(false)
+    val starredLoadingMore: StateFlow<Boolean> = _starredLoadingMore.asStateFlow()
+
+    private val _starredLoaded = MutableStateFlow(false)
+    val starredLoaded: StateFlow<Boolean> = _starredLoaded.asStateFlow()
+
+    private val _starredError = MutableStateFlow<String?>(null)
+    val starredError: StateFlow<String?> = _starredError.asStateFlow()
+
+    private val _starredNextPage = MutableStateFlow<Int?>(null)
+    val starredNextPage: StateFlow<Int?> = _starredNextPage.asStateFlow()
+
     // ---------- 下载 ----------
     private val _downloads = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     val downloads: StateFlow<Map<String, DownloadState>> = _downloads.asStateFlow()
@@ -265,6 +284,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _exploreLoaded.value = false
         _exploreError.value = null
         _exploreQuery.value = ""
+        _starred.value = emptyList()
+        _starredLoaded.value = false
+        _starredError.value = null
+        _starredNextPage.value = null
+        _starredLoading.value = false
+        _starredLoadingMore.value = false
         _user.value = null
         saveUser(null)
         saveToken(null)
@@ -701,6 +726,92 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 _exploreLoading.value = false
             }
+        }
+    }
+
+    // ==================== 我的收藏（GitHub Star） ====================
+
+    fun loadStarred(force: Boolean = false) {
+        val t = _token.value
+        if (t.isNullOrBlank()) {
+            _starred.value = emptyList()
+            _starredLoaded.value = false
+            _starredError.value = "登录后可查看 GitHub Star 收藏"
+            return
+        }
+        if (_starredLoading.value || (_starredLoaded.value && !force)) return
+        _starredLoading.value = true
+        _starredError.value = null
+        viewModelScope.launch {
+            try {
+                val (list, next) = Api.starredRepos(t, 1)
+                _starred.value = list
+                _starredNextPage.value = next
+                _starredLoaded.value = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is ApiException && e.statusCode == 401) handleUnauthorized()
+                else _starredError.value = errText(e)
+            } finally {
+                _starredLoading.value = false
+            }
+        }
+    }
+
+    fun loadMoreStarred() {
+        val t = _token.value ?: return
+        val page = _starredNextPage.value ?: return
+        if (_starredLoading.value || _starredLoadingMore.value) return
+        _starredLoadingMore.value = true
+        _starredError.value = null
+        viewModelScope.launch {
+            try {
+                val (list, next) = Api.starredRepos(t, page)
+                val merged = LinkedHashMap<Long, Repo>()
+                _starred.value.forEach { merged[it.id] = it }
+                list.forEach { merged[it.id] = it }
+                _starred.value = merged.values.toList()
+                _starredNextPage.value = next
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is ApiException && e.statusCode == 401) handleUnauthorized()
+                else _starredError.value = errText(e)
+            } finally {
+                _starredLoadingMore.value = false
+            }
+        }
+    }
+
+    suspend fun fetchRepoStarred(owner: String, repo: String): Result<Boolean> {
+        return try {
+            Result.success(Api.isRepoStarred(_token.value, owner, repo))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is ApiException && e.statusCode == 401) handleUnauthorized()
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setRepoStarred(repo: Repo, starred: Boolean): Result<Unit> {
+        val t = _token.value ?: return Result.failure(ApiException(401, "请先登录 GitHub"))
+        return try {
+            Api.setRepoStarred(t, repo.owner, repo.repoName, starred)
+            if (_starredLoaded.value || _starred.value.isNotEmpty()) {
+                _starred.update { list ->
+                    if (starred) listOf(repo) + list.filter { it.id != repo.id }
+                    else list.filter { it.id != repo.id }
+                }
+            }
+            if (!starred) _starredError.value = null
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is ApiException && e.statusCode == 401) handleUnauthorized()
+            Result.failure(e)
         }
     }
 
