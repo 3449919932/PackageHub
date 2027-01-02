@@ -233,6 +233,7 @@ struct RootView: View {
             switch phase {
             case .active:
                 privacyShieldVisible = false
+                DownloadManager.shared.resumeDownloadsAfterForeground()
             case .inactive:
                 // 控制中心、多任务卡片、系统权限弹窗等瞬间先盖住内容；此时不强制上锁。
                 if settings.appLockEnabled && auth.isLoggedIn {

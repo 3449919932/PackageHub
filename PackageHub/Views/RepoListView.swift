@@ -308,7 +308,9 @@ struct RepoListView: View {
     private func load(force: Bool) async {
         guard let token = auth.token else { return }
 
-        if !force, let cached = CacheStore.shared.load(CachedRepoList.self, from: "repos.json") {
+        // 缓存必须属于当前账号才可用，换账号时旧缓存直接丢弃，避免串号看到别人的仓库。
+        if !force, let cached = CacheStore.shared.load(CachedRepoList.self, from: "repos.json"),
+           let cachedLogin = cached.login, cachedLogin == auth.user?.login {
             repos = cached.repos
             nextPage = cached.nextPage
             fromCache = true
@@ -1394,7 +1396,8 @@ struct NetdiskView: View {
 
     private func fetchRepos(force: Bool) async {
         guard let token = auth.token else { return }
-        if !force, repos.isEmpty, let cached = CacheStore.shared.load(CachedRepoList.self, from: "repos.json") {
+        if !force, repos.isEmpty, let cached = CacheStore.shared.load(CachedRepoList.self, from: "repos.json"),
+           let cachedLogin = cached.login, cachedLogin == auth.user?.login {
             repos = cached.repos
         }
         if repos.isEmpty { loadingRepos = true }

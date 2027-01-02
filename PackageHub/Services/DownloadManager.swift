@@ -137,6 +137,13 @@ struct FailedDownloadTask: Codable {
     let message: String
 }
 
+/// 任务失败信息：可重试错误（断网、408/429/5xx 等）保留分片断点，永久错误才清理。
+struct DownloadFailureInfo {
+    let message: String
+    let retryable: Bool
+    let retryAfter: TimeInterval?
+}
+
 final class DownloadManager: NSObject, ObservableObject {
     static let shared = DownloadManager()
 
@@ -145,8 +152,18 @@ final class DownloadManager: NSObject, ObservableObject {
     @Published var index: [String: String] = [:]
     @Published var completionQueue = DownloadCompletionQueue()
 
+    /// 全局同时下载上限：再多只会抢带宽、费电，还容易触发 GitHub 次级限流。
+    static let maxConcurrentDownloads = 2
+
     private var jobs: [String: ResumableDownloadJob] = [:]
     private var manifests: [String: DownloadResumeManifest] = [:]
+    private var queuedManifests: [String: DownloadResumeManifest] = [:]
+    private var queuedOrder: [String] = []
+    /// 因进后台被自动暂停的任务，回前台自动恢复；用户手动暂停的不在此列。
+    private var backgroundPausedKeys: Set<String> = []
+    private var isInBackground = false
+    private var slowHintLoggedKeys: Set<String> = []
+    private var progressSamples: [String: (time: TimeInterval, bytes: Int64)] = [:]
     private var failedTasks: [String: FailedDownloadTask] = [:]
     private var lastProgressPublish: [String: TimeInterval] = [:]
     private let indexFile: URL
@@ -173,27 +190,20 @@ final class DownloadManager: NSObject, ObservableObject {
 
         if let data = try? Data(contentsOf: manifestsFile),
            let dict = try? JSONDecoder().decode([String: DownloadResumeManifest].self, from: data) {
-            var invalidKeys: [String] = []
+            // 持久化的 manifest 都是未完成任务（排队/暂停/可重试失败），
+            // 即使还没下到字节也保留，重启后以暂停态出现，用户可继续或停止。
             for (key, manifest) in dict {
                 let directory = resumeRoot.appendingPathComponent(manifest.directoryName, isDirectory: true)
                 let existing = DownloadManager.resumeProgress(directory: directory, manifest: manifest)
-                if existing.received > 0 {
-                    let total = existing.total > 0 ? existing.total : 0
-                    let progress: Double = total > 0 ? min(max(Double(existing.received) / Double(total), 0), 1) : 0
-                    states[key] = DownloadState(
-                        phase: .paused,
-                        progress: progress,
-                        receivedBytes: existing.received,
-                        totalBytes: total
-                    )
-                    manifests[key] = manifest
-                } else {
-                    invalidKeys.append(key)
-                    try? FileManager.default.removeItem(at: directory)
-                }
-            }
-            if !invalidKeys.isEmpty {
-                saveManifests()
+                let total = existing.total > 0 ? existing.total : max(0, manifest.total)
+                let progress: Double = total > 0 ? min(max(Double(existing.received) / Double(total), 0), 1) : 0
+                states[key] = DownloadState(
+                    phase: .paused,
+                    progress: progress,
+                    receivedBytes: existing.received,
+                    totalBytes: total
+                )
+                manifests[key] = manifest
             }
         }
         if let data = try? Data(contentsOf: failedTasksFile),
@@ -295,7 +305,7 @@ final class DownloadManager: NSObject, ObservableObject {
 
     func activeDownloadInfos() -> [ActiveDownloadInfo] {
         states.compactMap { key, state in
-            let active = state.phase == .downloading || state.phase == .paused
+            let active = state.phase == .downloading || state.phase == .paused || state.phase == .queued
             let failed = failedTasks[key] != nil
             guard active || failed else { return nil }
             let name = manifests[key]?.pending.fileName
@@ -416,10 +426,20 @@ final class DownloadManager: NSObject, ObservableObject {
         return available >= needed
     }
 
+    /// 分片数按文件大小分档：小文件单连接足够，旧版 1.5MB 就开 4 分片纯属开销；
+    /// 大文件多分片能绕开单连接限速。配合全局并发上限 2，最多 8 条连接。
+    static func chunkCount(forSize size: Int64) -> Int {
+        switch size {
+        case ..<(8 * 1024 * 1024): return 1
+        case ..<(32 * 1024 * 1024): return 2
+        default: return 4
+        }
+    }
+
     @discardableResult
     func startReleaseAsset(asset: ReleaseAsset, repo: Repo, release: Release, token: String) -> String? {
         let key = "asset-\(asset.id)"
-        if let st = states[key], st.phase == .downloading || st.phase == .paused { return key }
+        if let st = states[key], st.phase == .downloading || st.phase == .paused || st.phase == .queued { return key }
         guard let url = URL(string: "https://api.github.com/repos/\(repo.fullName)/releases/assets/\(asset.id)") else { return nil }
 
         cancelJobArtifacts(key: key)
@@ -469,7 +489,7 @@ final class DownloadManager: NSObject, ObservableObject {
             primaryRequest: PersistedURLRequest(req),
             fallbackRequest: fallbackReq.map { PersistedURLRequest($0) },
             total: asset.size,
-            chunkCount: asset.size >= 1_500_000 ? 4 : 1,
+            chunkCount: Self.chunkCount(forSize: asset.size),
             expectedValidator: nil,
             directoryName: UUID().uuidString
         )
@@ -490,7 +510,7 @@ final class DownloadManager: NSObject, ObservableObject {
     @discardableResult
     func startRepoArchive(repo: Repo, token: String) -> String? {
         let key = "repo-source-\(repo.id)"
-        if let st = states[key], st.phase == .downloading || st.phase == .paused { return key }
+        if let st = states[key], st.phase == .downloading || st.phase == .paused || st.phase == .queued { return key }
         let branch = (repo.defaultBranch?.isEmpty == false ? repo.defaultBranch! : "main")
         let encoded = branch.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? branch
         guard let url = URL(string: "https://api.github.com/repos/\(repo.fullName)/zipball/\(encoded)") else { return nil }
@@ -546,7 +566,7 @@ final class DownloadManager: NSObject, ObservableObject {
     @discardableResult
     func startSourcePackage(_ pkg: SourcePackage, source: RepoSource) -> String? {
         let key = "source-\(source.id.uuidString)-\(pkg.filename)"
-        if let st = states[key], st.phase == .downloading || st.phase == .paused { return key }
+        if let st = states[key], st.phase == .downloading || st.phase == .paused || st.phase == .queued { return key }
         guard let base = SourceService.validatedSecureBase(source.baseUrl) else {
             states[key] = DownloadState(phase: .failed(SourceError.insecure.localizedDescription))
             LogStore.shared.error("拒绝从不安全软件源下载: \(source.baseUrl)")
@@ -594,17 +614,73 @@ final class DownloadManager: NSObject, ObservableObject {
         return key
     }
 
+    private var activeDownloadCount: Int {
+        states.values.filter { $0.phase == .downloading }.count
+    }
+
+    /// 入口统一排队：同时最多下 2 个，其余排队等空位；进后台期间不启动新任务。
+    /// 直连慢不擅自切第三方加速前缀（文件经第三方手，需用户在设置里主动开启），只打日志提示。
     private func beginDownload(manifest: DownloadResumeManifest) {
         let key = manifest.key
+        if states[key]?.phase == .downloading { return }
+        if isInBackground || activeDownloadCount >= Self.maxConcurrentDownloads {
+            queuedManifests[key] = manifest
+            if !queuedOrder.contains(key) { queuedOrder.append(key) }
+            manifests[key] = manifest
+            saveManifests()
+            let existing = Self.resumeProgress(directory: jobDirectory(for: manifest), manifest: manifest)
+            let total = existing.total > 0 ? existing.total : manifest.total
+            states[key] = DownloadState(
+                phase: .queued,
+                progress: total > 0 ? min(max(Double(existing.received) / Double(total), 0), 1) : 0,
+                receivedBytes: existing.received,
+                totalBytes: total
+            )
+            LogStore.shared.info("下载排队等待空位 \(manifest.pending.fileName)（同时最多 \(Self.maxConcurrentDownloads) 个）")
+            return
+        }
+        launchDownload(manifest: manifest)
+    }
+
+    private func scheduleQueuedDownloads() {
+        guard !isInBackground else { return }
+        while activeDownloadCount < Self.maxConcurrentDownloads, let key = queuedOrder.first {
+            queuedOrder.removeFirst()
+            guard let manifest = queuedManifests.removeValue(forKey: key) else { continue }
+            if let job = jobs[key] {
+                // 暂停的任务排队恢复：复用原 job，不能新建（新建会清掉断点目录）。
+                var next = states[key] ?? DownloadState()
+                next.phase = .downloading
+                states[key] = next
+                job.resume()
+                LogStore.shared.info("排队任务开始下载 \(manifest.pending.fileName)")
+            } else {
+                launchDownload(manifest: manifest)
+            }
+        }
+    }
+
+    private func removeFromQueue(key: String) {
+        queuedManifests[key] = nil
+        queuedOrder.removeAll { $0 == key }
+    }
+
+    private func launchDownload(manifest: DownloadResumeManifest) {
+        let key = manifest.key
+        removeFromQueue(key: key)
         guard let request = manifest.primaryRequest.buildRequest() else {
-            cancelJobArtifacts(key: key)
+            // 登录失效不删断点，重新登录后重试可从已下分片继续。
+            jobs[key]?.cancelKeepingArtifacts()
+            jobs[key] = nil
+            manifests[key] = manifest
+            saveManifests()
             let message = "登录状态已失效，请重新登录后重试下载"
             failedTasks[key] = FailedDownloadTask(manifest: manifest, message: message)
             saveFailedTasks()
             states[key] = DownloadState(phase: .failed(message))
             return
         }
-        jobs[key]?.cancelAndCleanup()
+        jobs[key]?.cancelKeepingArtifacts()
         jobs[key] = nil
 
         let directory = jobDirectory(for: manifest)
@@ -643,9 +719,9 @@ final class DownloadManager: NSObject, ObservableObject {
                     self?.handleJobComplete(key: key, location: location)
                 }
             },
-            onFailure: { [weak self] message in
+            onFailure: { [weak self] failure in
                 DispatchQueue.main.async {
-                    self?.handleJobFailure(key: key, message: message)
+                    self?.handleJobFailure(key: key, failure: failure)
                 }
             }
         )
@@ -674,14 +750,26 @@ final class DownloadManager: NSObject, ObservableObject {
         states[key] = next
         let name = manifests[key]?.pending.fileName ?? key
         LogStore.shared.info("已暂停下载 \(name)")
+        scheduleQueuedDownloads()
     }
 
     func resumeDownload(key: String) {
         guard let state = states[key], state.phase == .paused, let manifest = manifests[key] else { return }
-        var next = state
-        next.phase = .downloading
-        states[key] = next
+        backgroundPausedKeys.remove(key)
+        if isInBackground || activeDownloadCount >= Self.maxConcurrentDownloads {
+            // 并发已满先排队，空出位置由 scheduleQueuedDownloads 恢复。
+            queuedManifests[key] = manifest
+            if !queuedOrder.contains(key) { queuedOrder.append(key) }
+            var next = state
+            next.phase = .queued
+            states[key] = next
+            LogStore.shared.info("下载排队等待空位 \(manifest.pending.fileName)")
+            return
+        }
         if let job = jobs[key] {
+            var next = state
+            next.phase = .downloading
+            states[key] = next
             job.resume()
             LogStore.shared.info("继续下载 \(manifest.pending.fileName)")
         } else {
@@ -694,53 +782,82 @@ final class DownloadManager: NSObject, ObservableObject {
         guard let state = states[key] else { return }
         if case .failed(_) = state.phase {
             let name = failedTasks[key]?.manifest.pending.fileName ?? key
+            // 可重试失败保留了分片，用户主动移除任务时一并清理。
+            if let manifest = failedTasks[key]?.manifest {
+                cleanupDirectory(jobDirectory(for: manifest))
+            }
+            cancelJobArtifacts(key: key)
             clearFailedTask(key: key)
+            removeFromQueue(key: key)
+            backgroundPausedKeys.remove(key)
             states[key] = nil
             verifyStates[key] = nil
             LogStore.shared.info("已移除下载任务 \(name)")
             return
         }
-        guard state.phase == .downloading || state.phase == .paused else { return }
+        guard state.phase == .downloading || state.phase == .paused || state.phase == .queued else { return }
         let name = manifests[key]?.pending.fileName ?? failedTasks[key]?.manifest.pending.fileName ?? key
         cancelJobArtifacts(key: key)
         clearFailedTask(key: key)
+        removeFromQueue(key: key)
+        backgroundPausedKeys.remove(key)
         states[key] = nil
         verifyStates[key] = nil
         LogStore.shared.info("已停止下载 \(name)")
+        scheduleQueuedDownloads()
     }
 
-    /// 失败任务重试时清空旧的 ETag / Last-Modified，允许远端更新后重新校验，而不是反复报版本变化。
+    /// 重试保留 ETag / Last-Modified：已下分片还在时必须校验远端没换版本，
+    /// 否则新旧分片拼在一起。版本真变了会报 validatorChanged，用户停止任务后重新下载即可。
     static func retryManifest(from manifest: DownloadResumeManifest) -> DownloadResumeManifest {
-        var retry = manifest
-        retry.expectedValidator = nil
-        return retry
+        manifest
     }
 
     func retryDownload(key: String) {
         guard let record = failedTasks[key] else { return }
         failedTasks[key] = nil
         saveFailedTasks()
+        let existing = Self.resumeProgress(directory: jobDirectory(for: record.manifest), manifest: record.manifest)
+        let total = existing.total > 0 ? existing.total : max(0, record.manifest.total)
         states[key] = DownloadState(
             phase: .queued,
-            progress: 0,
-            receivedBytes: 0,
-            totalBytes: max(0, record.manifest.total)
+            progress: total > 0 ? min(max(Double(existing.received) / Double(total), 0), 1) : 0,
+            receivedBytes: existing.received,
+            totalBytes: total
         )
         verifyStates[key] = nil
+        // beginDownload 以 phase == .downloading 判重，queued 状态可正常进入排队/启动。
         beginDownload(manifest: Self.retryManifest(from: record.manifest))
-        LogStore.shared.info("重试下载 \(record.manifest.pending.fileName)")
+        LogStore.shared.info("重试下载 \(record.manifest.pending.fileName)（断点 \(Fmt.bytes(existing.received))）")
     }
 
-    /// App 进入后台时调用：暂停全部下载并落盘分片，回到前台后由用户继续，避免系统挂起导致从 0 重下。
+    /// App 进入后台时调用：暂停全部下载并落盘分片。取舍：不迁移后台 URLSession
+    /// （分片 Range 逻辑与后台 session 不兼容，改动风险大），改为回前台自动恢复。
     func pauseAllActiveDownloadsForBackground() {
+        isInBackground = true
         let activeKeys = states.compactMap { key, state -> String? in
             state.phase == .downloading ? key : nil
         }
         guard !activeKeys.isEmpty else { return }
         for key in activeKeys {
+            backgroundPausedKeys.insert(key)
             pauseDownload(key: key)
         }
-        LogStore.shared.info("App 进入后台，已自动暂停 \(activeKeys.count) 个下载任务并保存断点")
+        LogStore.shared.info("App 进入后台，已自动暂停 \(activeKeys.count) 个下载任务并保存断点，回前台自动继续")
+    }
+
+    /// 回到前台：只自动恢复因进后台被暂停的任务，用户手动暂停的不动。
+    func resumeDownloadsAfterForeground() {
+        isInBackground = false
+        let keys = backgroundPausedKeys.filter { states[$0]?.phase == .paused }
+        backgroundPausedKeys.removeAll()
+        for key in keys {
+            resumeDownload(key: key)
+        }
+        if !keys.isEmpty {
+            LogStore.shared.info("App 回到前台，已自动恢复 \(keys.count) 个下载任务")
+        }
+        scheduleQueuedDownloads()
     }
 
     private func cancelJobArtifacts(key: String) {
@@ -752,6 +869,8 @@ final class DownloadManager: NSObject, ObservableObject {
             saveManifests()
         }
         lastProgressPublish[key] = nil
+        progressSamples[key] = nil
+        slowHintLoggedKeys.remove(key)
     }
 
     private func updateProgress(key: String, received: Int64, total: Int64) {
@@ -764,6 +883,29 @@ final class DownloadManager: NSObject, ObservableObject {
             receivedBytes: max(received, 0),
             totalBytes: totalBytes
         )
+        checkSlowDirectDownload(key: key, received: max(received, 0))
+    }
+
+    /// 直连持续低速时提示一次：不擅自切第三方加速前缀（需用户在设置主动开启），
+    /// 只在日志里说明可开启。已走加速前缀的任务不提示。
+    private func checkSlowDirectDownload(key: String, received: Int64) {
+        guard !slowHintLoggedKeys.contains(key),
+              !GitHubDownloadProxyConfig.isEnabled,
+              let manifest = manifests[key],
+              manifest.primaryRequest.url.hasPrefix("https://api.github.com/") else { return }
+        let now = Date().timeIntervalSinceReferenceDate
+        guard let sample = progressSamples[key] else {
+            progressSamples[key] = (now, received)
+            return
+        }
+        let elapsed = now - sample.time
+        guard elapsed >= 20 else { return }
+        let speed = Double(max(0, received - sample.bytes)) / elapsed
+        progressSamples[key] = (now, received)
+        if speed < 100 * 1024 {
+            slowHintLoggedKeys.insert(key)
+            LogStore.shared.info("下载较慢（约 \(Fmt.bytes(Int64(speed)))/s）\(manifest.pending.fileName)：公开仓库可在设置开启「GitHub 加速前缀」再重试，私有仓库只能直连")
+        }
     }
 
     private func recordValidator(key: String, validator: String) {
@@ -789,7 +931,7 @@ final class DownloadManager: NSObject, ObservableObject {
             let actual = DownloadManager.fileSize(location)
             if actual != expected {
                 try? fm.removeItem(at: location)
-                handleJobFailure(key: key, message: "下载文件大小不一致（\(actual)/\(expected)）")
+                handleJobFailure(key: key, failure: DownloadFailureInfo(message: "下载文件大小不一致（\(actual)/\(expected)）", retryable: false, retryAfter: nil))
                 return
             }
         }
@@ -819,25 +961,30 @@ final class DownloadManager: NSObject, ObservableObject {
                 expectedSHA256: pending.expectedSHA256
             ))
             LogStore.shared.info("下载完成: \(pending.fileName) -> \(saved.relativePath)")
+            scheduleQueuedDownloads()
         } catch {
             try? fm.removeItem(at: location)
             LogStore.shared.error("保存下载文件失败: \(DownloadManager.describe(error))")
             LogStore.shared.error("Documents=(\(CacheStore.shared.documents.path)) 诊断: \(DownloadManager.diagnostics())")
-            handleJobFailure(key: key, message: "保存文件失败: \(error.localizedDescription)")
+            handleJobFailure(key: key, failure: DownloadFailureInfo(message: "保存文件失败: \(error.localizedDescription)", retryable: false, retryAfter: nil))
         }
     }
 
-    private func handleJobFailure(key: String, message: String) {
-        jobs[key]?.cancelAndCleanup()
+    private func handleJobFailure(key: String, failure: DownloadFailureInfo) {
+        // 先只停任务不删目录：可重试错误要保留 .part 分片和 manifest，手动重试从断点续。
+        jobs[key]?.cancelKeepingArtifacts()
         jobs[key] = nil
+        let message = failure.message
         guard let manifest = manifests[key] else {
             states[key] = DownloadState(phase: .failed(message))
+            scheduleQueuedDownloads()
             return
         }
-        cleanupDirectory(jobDirectory(for: manifest))
         if let fallback = manifest.fallbackRequest,
            fallback.url != manifest.primaryRequest.url,
            fallback.buildRequest() != nil {
+            // 换路线（加速 -> 直连）分片来源不同、validator 对不上，清理后从头下，避免拼错文件。
+            cleanupDirectory(jobDirectory(for: manifest))
             LogStore.shared.info("加速下载失败，自动回退直连 \(manifest.pending.fileName): \(message)")
             let retryManifest = DownloadResumeManifest(
                 key: key,
@@ -850,21 +997,45 @@ final class DownloadManager: NSObject, ObservableObject {
                 directoryName: UUID().uuidString
             )
             manifests[key] = retryManifest
+            // 状态先脱离 downloading，beginDownload 的判重才不会把回退任务挡掉。
+            states[key] = DownloadState(phase: .queued, totalBytes: max(0, manifest.total))
             beginDownload(manifest: retryManifest)
             return
         }
-        manifests[key] = nil
-        saveManifests()
-        failedTasks[key] = FailedDownloadTask(manifest: manifest, message: message)
-        saveFailedTasks()
+        if failure.retryable {
+            // 保留分片与 manifest（含 validator），失败列表重试即断点续传。
+            manifests[key] = manifest
+            saveManifests()
+            let existing = Self.resumeProgress(directory: jobDirectory(for: manifest), manifest: manifest)
+            let total = existing.total > 0 ? existing.total : max(0, manifest.total)
+            failedTasks[key] = FailedDownloadTask(manifest: manifest, message: message)
+            saveFailedTasks()
+            states[key] = DownloadState(
+                phase: .failed(message),
+                progress: total > 0 ? min(max(Double(existing.received) / Double(total), 0), 1) : 0,
+                receivedBytes: existing.received,
+                totalBytes: total
+            )
+            LogStore.shared.error("下载失败（已保留断点 \(Fmt.bytes(existing.received))，重试可续传）\(manifest.pending.fileName): \(message)")
+        } else {
+            cleanupDirectory(jobDirectory(for: manifest))
+            manifests[key] = nil
+            saveManifests()
+            failedTasks[key] = FailedDownloadTask(manifest: manifest, message: message)
+            saveFailedTasks()
+            states[key] = DownloadState(phase: .failed(message), progress: 0, receivedBytes: 0, totalBytes: max(0, manifest.total))
+            LogStore.shared.error("下载失败 \(manifest.pending.fileName): \(message)")
+        }
         lastProgressPublish[key] = nil
-        states[key] = DownloadState(phase: .failed(message), progress: 0, receivedBytes: 0, totalBytes: max(0, manifest.total))
-        LogStore.shared.error("下载失败 \(manifest.pending.fileName): \(message)")
+        progressSamples[key] = nil
+        scheduleQueuedDownloads()
     }
 
     func deleteLocal(key: String) {
         cancelJobArtifacts(key: key)
         clearFailedTask(key: key)
+        removeFromQueue(key: key)
+        backgroundPausedKeys.remove(key)
         if let rel = index[key] {
             let url = CacheStore.shared.documents.appendingPathComponent(rel)
             try? FileManager.default.removeItem(at: url)
@@ -890,6 +1061,11 @@ final class DownloadManager: NSObject, ObservableObject {
         }
         jobs.removeAll()
         manifests.removeAll()
+        queuedManifests.removeAll()
+        queuedOrder.removeAll()
+        backgroundPausedKeys.removeAll()
+        progressSamples.removeAll()
+        slowHintLoggedKeys.removeAll()
         saveManifests()
         failedTasks.removeAll()
         saveFailedTasks()
@@ -954,7 +1130,7 @@ private struct RangeChunkResult {
 private final class RangeChunkDownloader: NSObject, URLSessionDataDelegate {
     enum ChunkError: LocalizedError {
         case unsupportedRange
-        case badStatus(Int)
+        case badStatus(Int, retryAfter: TimeInterval?)
         case badContentRange(expected: String, actual: String)
         case missingValidator
         case validatorChanged
@@ -964,7 +1140,7 @@ private final class RangeChunkDownloader: NSObject, URLSessionDataDelegate {
         var errorDescription: String? {
             switch self {
             case .unsupportedRange: return "服务器不支持断点续传"
-            case .badStatus(let code): return "下载返回 HTTP \(code)"
+            case .badStatus(let code, _): return "下载返回 HTTP \(code)"
             case .badContentRange(let expected, let actual):
                 return "断点 Content-Range 不一致（期望 \(expected)，实际 \(actual)）"
             case .missingValidator:
@@ -1132,6 +1308,21 @@ private final class RangeChunkDownloader: NSObject, URLSessionDataDelegate {
         return nil
     }
 
+    /// 解析 Retry-After：秒数或 HTTP 日期，限流（429/503）时按服务器要求等。
+    private func retryAfter(_ http: HTTPURLResponse) -> TimeInterval? {
+        guard let raw = http.value(forHTTPHeaderField: "Retry-After")?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        if let seconds = TimeInterval(raw) { return max(0, seconds) }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let date = formatter.date(from: raw) {
+            return max(0, date.timeIntervalSinceNow)
+        }
+        return nil
+    }
+
     private func contentLength(_ http: HTTPURLResponse) -> Int64? {
         if let raw = http.value(forHTTPHeaderField: "Content-Length"), let value = Int64(raw) {
             return value
@@ -1193,7 +1384,7 @@ private final class RangeChunkDownloader: NSObject, URLSessionDataDelegate {
                         resetToZero = true
                     }
                 } else {
-                    throw ChunkError.badStatus(status)
+                    throw ChunkError.badStatus(status, retryAfter: retryAfter(http))
                 }
             } else {
                 // 未知总大小：首次可接受 200；续传时若服务器忽略 Range 返回 200，则清空后从头写。
@@ -1215,7 +1406,7 @@ private final class RangeChunkDownloader: NSObject, URLSessionDataDelegate {
                         responseTotal = len
                     }
                 } else {
-                    throw ChunkError.badStatus(status)
+                    throw ChunkError.badStatus(status, retryAfter: retryAfter(http))
                 }
             }
 
@@ -1353,7 +1544,7 @@ private final class ResumableDownloadJob {
     private let onProgress: (Int64, Int64) -> Void
     private let onValidator: (String) -> Void
     private let onComplete: (URL) -> Void
-    private let onFailure: (String) -> Void
+    private let onFailure: (DownloadFailureInfo) -> Void
 
     private let lock = NSLock()
     private var chunks: [Int: RangeChunkDownloader] = [:]
@@ -1373,7 +1564,7 @@ private final class ResumableDownloadJob {
          onProgress: @escaping (Int64, Int64) -> Void,
          onValidator: @escaping (String) -> Void,
          onComplete: @escaping (URL) -> Void,
-         onFailure: @escaping (String) -> Void) {
+         onFailure: @escaping (DownloadFailureInfo) -> Void) {
         self.key = manifest.key
         self.directory = directory
         self.request = request
@@ -1453,6 +1644,16 @@ private final class ResumableDownloadJob {
         lock.unlock()
         active.forEach { $0.cancel() }
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// 只停任务、保留 .part 分片目录，供可重试失败后断点续传。
+    func cancelKeepingArtifacts() {
+        lock.lock()
+        finished = true
+        let active = Array(chunks.values)
+        chunks.removeAll()
+        lock.unlock()
+        active.forEach { $0.cancel() }
     }
 
     private func launchRemainingChunks() {
@@ -1642,15 +1843,29 @@ private final class ResumableDownloadJob {
             let ns = error as NSError
             if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
             var permanent = false
+            var retryAfter: TimeInterval?
             if let ce = error as? RangeChunkDownloader.ChunkError {
                 switch ce {
-                case .badStatus(let code):
+                case .badStatus(let code, let after):
                     permanent = !(code == 408 || code == 429 || code >= 500)
+                    retryAfter = after
                 case .unsupportedRange, .badContentRange, .missingValidator, .validatorChanged:
                     permanent = true
                 case .wrongLength, .emptyFile:
                     permanent = false
                 }
+            } else if ns.domain == NSURLErrorDomain {
+                // 断网/超时/连接中断可重试；坏 URL、不支持协议等永久错误不重试。
+                let retryableCodes: Set<Int> = [
+                    NSURLErrorTimedOut, NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost,
+                    NSURLErrorNetworkConnectionLost, NSURLErrorDNSLookupFailed,
+                    NSURLErrorNotConnectedToInternet, NSURLErrorInternationalRoamingOff,
+                    NSURLErrorCallIsActive, NSURLErrorDataNotAllowed,
+                    NSURLErrorResourceUnavailable, NSURLErrorCannotLoadFromNetwork
+                ]
+                permanent = !retryableCodes.contains(ns.code)
+            } else {
+                permanent = true
             }
             lock.lock()
             guard !finished else {
@@ -1658,16 +1873,19 @@ private final class ResumableDownloadJob {
                 return
             }
             let tries = retries[index, default: 0]
-            if !permanent, tries < 1 {
+            if !permanent, tries < 3 {
                 retries[index] = tries + 1
                 lock.unlock()
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                // 退避 2/5/15 秒，服务器给了 Retry-After 就按它等（上限 120 秒防挂死）。
+                let backoff: TimeInterval = [2, 5, 15][tries]
+                let delay = min(max(backoff, retryAfter ?? 0), 120)
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) { [weak self] in
                     self?.retryChunk(index: index)
                 }
                 return
             }
             lock.unlock()
-            failJob(error.localizedDescription)
+            failJob(error.localizedDescription, retryable: !permanent, retryAfter: retryAfter)
         }
     }
 
@@ -1687,7 +1905,7 @@ private final class ResumableDownloadJob {
         launchChunk(index: index, range: range, existingBytes: existing)
     }
 
-    private func failJob(_ message: String) {
+    private func failJob(_ message: String, retryable: Bool = false, retryAfter: TimeInterval? = nil) {
         lock.lock()
         if finished {
             lock.unlock()
@@ -1698,7 +1916,7 @@ private final class ResumableDownloadJob {
         chunks.removeAll()
         lock.unlock()
         active.forEach { $0.cancel() }
-        onFailure(message)
+        onFailure(DownloadFailureInfo(message: message, retryable: retryable, retryAfter: retryAfter))
     }
 
     private func mergeChunks() {
@@ -1708,11 +1926,11 @@ private final class ResumableDownloadJob {
             let size = DownloadManager.fileSize(part)
             let expected = total > 0 ? total : (runtimeTotal > 0 ? runtimeTotal : size)
             guard size > 0 else {
-                onFailure("下载到的文件为空")
+                onFailure(DownloadFailureInfo(message: "下载到的文件为空", retryable: false, retryAfter: nil))
                 return
             }
             if expected > 0, size != expected {
-                onFailure("下载大小不一致（\(size)/\(expected)）")
+                onFailure(DownloadFailureInfo(message: "下载大小不一致（\(size)/\(expected)）", retryable: false, retryAfter: nil))
                 return
             }
             publishProgress(sum: size, totalOverride: max(expected, size))
@@ -1741,7 +1959,7 @@ private final class ResumableDownloadJob {
             let actual = DownloadManager.fileSize(merged)
             guard actual == total else {
                 try? fm.removeItem(at: merged)
-                onFailure("分段合并后大小不一致（\(actual)/\(total)）")
+                onFailure(DownloadFailureInfo(message: "分段合并后大小不一致（\(actual)/\(total)）", retryable: false, retryAfter: nil))
                 return
             }
             try? fm.removeItem(at: directory)
@@ -1749,7 +1967,7 @@ private final class ResumableDownloadJob {
             onComplete(merged)
         } catch {
             try? fm.removeItem(at: merged)
-            onFailure("分段合并失败：\(error.localizedDescription)")
+            onFailure(DownloadFailureInfo(message: "分段合并失败：\(error.localizedDescription)", retryable: false, retryAfter: nil))
         }
     }
 }

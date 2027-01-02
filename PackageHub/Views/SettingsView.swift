@@ -415,7 +415,7 @@ private struct SettingsDownloadCachePage: View {
     private var downloadCard: some View {
         settingsCard(
             "下载行为",
-            footer: "ipa 下载后弹出系统分享面板，选择 TrollStore 安装，不再依赖 apple-magnifier://。自动安装/自动分享前强制校验 SHA256（即使关闭下方预校验开关也不会绕过）；校验不匹配、缺少期望摘要或失败时只提示并阻断自动流程。加速前缀默认关闭：开启后仅公开仓库的 Release 附件和源码 ZIP 优先走 HTTPS 加速前缀（只拼接原始链接，不会把 GitHub Token 发给第三方）；失败会自动回退官方直连，私有仓库始终直连官方 API。"
+            footer: "ipa 下载后弹出系统分享面板，选择 TrollStore 安装，不再依赖 apple-magnifier://。自动安装/自动分享前强制校验 SHA256（即使关闭下方预校验开关也不会绕过）；校验不匹配、缺少期望摘要或失败时只提示并阻断自动流程。加速前缀默认关闭：本地网络直连 GitHub 有时很慢，公开仓库下载慢时建议开启。开启后仅公开仓库的 Release 附件和源码 ZIP 优先走 HTTPS 加速前缀（只拼接原始链接，不会把 GitHub Token 发给第三方，文件经第三方转发）；失败会自动回退官方直连，私有仓库始终直连官方 API。"
         ) {
             toggleRow(icon: "checkmark.seal", title: "下载后自动校验 SHA256", isOn: $settings.autoVerify)
             rowDivider()

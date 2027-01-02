@@ -199,6 +199,18 @@ struct DownloadControlBar: View {
             controls(isPaused: false)
         } else if dm.states[key]?.phase == .paused {
             controls(isPaused: true)
+        } else if dm.states[key]?.phase == .queued {
+            HStack(spacing: 8) {
+                Label("排队中", systemImage: "hourglass")
+                Button(role: .destructive) {
+                    dm.stopDownload(key: key)
+                } label: {
+                    Label("停止", systemImage: "stop.fill")
+                }
+            }
+            .font(.caption)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         } else if isFailed {
             failedControls
         }

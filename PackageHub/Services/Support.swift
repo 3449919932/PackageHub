@@ -10,17 +10,25 @@ enum KeychainStore {
     private static let service = "com.packagehub.app"
     private static let account = "github_token"
 
-    static func saveToken(_ token: String) {
-        deleteToken()
-        guard let data = token.data(using: .utf8) else { return }
+    /// 保存令牌并返回是否成功。优先 SecItemUpdate 原地更新，避免先删后加失败时旧令牌也丢了。
+    @discardableResult
+    static func saveToken(_ token: String) -> Bool {
+        guard let data = token.data(using: .utf8) else { return false }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: account
+        ]
+        let attributes: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
-        SecItemAdd(query as CFDictionary, nil)
+        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if updateStatus == errSecSuccess { return true }
+        guard updateStatus == errSecItemNotFound else { return false }
+        var addQuery = query
+        for (key, value) in attributes { addQuery[key] = value }
+        return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
     }
 
     static func readToken() -> String? {

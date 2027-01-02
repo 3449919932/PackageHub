@@ -455,7 +455,7 @@ final class DownloadResumePersistenceTests: XCTestCase {
         XCTAssertEqual(decoded.message, "network timeout")
     }
 
-    func testRetryManifestClearsStaleValidator() {
+    func testRetryManifestKeepsValidatorForResume() {
         let pending = PendingDownload(
             key: "asset-10",
             relativePath: "Downloads/repo/v1/app.ipa",
@@ -476,7 +476,7 @@ final class DownloadResumePersistenceTests: XCTestCase {
             directoryName: "dir"
         )
         let retry = DownloadManager.retryManifest(from: manifest)
-        XCTAssertNil(retry.expectedValidator)
+        XCTAssertEqual(retry.expectedValidator, manifest.expectedValidator)
         XCTAssertEqual(retry.directoryName, manifest.directoryName)
         XCTAssertEqual(retry.pending.fileName, manifest.pending.fileName)
     }

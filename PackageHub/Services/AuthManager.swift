@@ -43,7 +43,7 @@ final class AuthManager: ObservableObject {
             LogStore.shared.info("令牌校验通过：\(u.login)")
         } catch APIError.unauthorized {
             LogStore.shared.error("本地令牌已失效，清除登录状态")
-            clearSession(clearCache: false)
+            clearSession(clearCache: true)
         } catch {
             LogStore.shared.error("恢复会话失败（保留离线登录状态）: \(error.localizedDescription)")
         }
@@ -156,10 +156,17 @@ final class AuthManager: ObservableObject {
                 case .success(let accessToken):
                     // 取消登录后不再写入 Keychain / token，避免轮询响应和取消操作竞态。
                     guard !Task.isCancelled else { return }
-                    KeychainStore.saveToken(accessToken)
+                    let saved = KeychainStore.saveToken(accessToken)
                     self.token = accessToken
-                    LogStore.shared.info("Device Flow 授权成功，令牌已写入 Keychain")
+                    if saved {
+                        LogStore.shared.info("Device Flow 授权成功，令牌已写入 Keychain")
+                    } else {
+                        LogStore.shared.error("Device Flow 授权成功，但令牌写入 Keychain 失败，重启后需重新登录")
+                    }
                     await self.finishLogin()
+                    if !saved {
+                        self.loginError = "登录成功，但令牌保存失败，重启 App 后需重新登录"
+                    }
                     return
                 case .pending:
                     continue
